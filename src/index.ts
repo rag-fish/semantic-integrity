@@ -1,0 +1,41 @@
+import { analyzeContent } from "./analyze/analyzeContent.js";
+import { analyzeIntegrity } from "./analyze/analyzeIntegrity.js";
+import { analyzeMetadata } from "./analyze/analyzeMetadata.js";
+import { analyzeStructuredData } from "./analyze/analyzeStructuredData.js";
+import { fetchPage, validateUrl, type FetchOptions } from "./fetch/fetchPage.js";
+import { parsePage } from "./parse/parsePage.js";
+import { computeScore } from "./score/score.js";
+import type { AuditResult, PageSnapshot } from "./types.js";
+
+export type { AuditResult, Finding, LLMReadinessScore, PageSnapshot } from "./types.js";
+export { validateUrl } from "./fetch/fetchPage.js";
+
+/** Audit a live URL: fetch, parse, analyze, score. */
+export async function audit(rawUrl: string, options: FetchOptions = {}): Promise<AuditResult> {
+  const url = validateUrl(rawUrl);
+  const snapshot = await fetchPage(url, options);
+  return auditSnapshot(snapshot);
+}
+
+/**
+ * Pure audit over an already-fetched snapshot. No network.
+ * This is the seam used by tests and by any caller that supplies its own HTML.
+ */
+export function auditSnapshot(snapshot: PageSnapshot): AuditResult {
+  const parsed = parsePage(snapshot.html);
+
+  const reports = [
+    analyzeMetadata(parsed, snapshot),
+    analyzeStructuredData(parsed),
+    analyzeContent(parsed),
+    analyzeIntegrity(parsed),
+  ];
+
+  return {
+    url: snapshot.requestedUrl,
+    finalUrl: snapshot.finalUrl,
+    fetchedAt: snapshot.fetchedAt,
+    score: computeScore(reports),
+    findings: reports.flatMap((r) => r.findings),
+  };
+}

@@ -1,0 +1,13 @@
+flowchart TD
+    A[Target URL] --> B[validateUrl]
+    B --> C[fetchPage + fetchLlmsTxt]
+    C --> D[parsePage  cheerio]
+    D --> E1[analyzeMetadata]
+    D --> E2[analyzeStructuredData]
+    D --> E3[analyzeContent]
+    D --> E4[analyzeIntegrity]
+    E1 --> F[computeScore]
+    E2 --> F
+    E3 --> F
+    E4 --> F
+    F --> G[renderText / renderJson]
