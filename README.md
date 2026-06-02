@@ -1,8 +1,12 @@
+<p align="center">
+  <img src="https://raw.githubusercontent.com/rag-fish/semantic-integrity/main/docs/banner.svg" alt="semantic-integrity — understandable, citable, truthful to an AI" width="100%">
+</p>
+
 # semantic-integrity
 
 [![CI](https://github.com/rag-fish/semantic-integrity/actions/workflows/ci.yml/badge.svg)](https://github.com/rag-fish/semantic-integrity/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Node](https://img.shields.io/badge/node-%3E%3D18.17-339933.svg)](https://nodejs.org)
+[![Node](https://img.shields.io/badge/node-%3E%3D20-339933.svg)](https://nodejs.org)
 
 > **Is your website understandable, citable, and truthful — to an AI?**
 > `semantic-integrity` audits how well a page is represented to LLM-powered
