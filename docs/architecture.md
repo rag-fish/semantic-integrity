@@ -82,9 +82,15 @@ deliberately simple so its verdicts are explainable.
 
 ## Trade-offs
 
-- **No headless browser (Playwright) in MVP.** We fetch static HTML only.
-  *Trade-off:* SPA / client-rendered pages will under-report. Mitigation path:
-  optional `--render` flag backed by Playwright later (see ADR-0002).
+- **No headless browser (Playwright) in MVP.** We fetch static HTML only, so
+  SPA / client-rendered pages can still under-report. To stay honest about this,
+  the parser runs a conservative client-rendering heuristic (`renderingHint`):
+  when a framework fingerprint (`__NEXT_DATA__`, `__NUXT__`, an empty `#root`
+  mount node, a "enable JavaScript" `noscript`, etc.) coincides with a thin
+  body, the audit emits a non-scoring **advisory** telling the reader the score
+  may understate the page. The score itself is never penalized for being CSR —
+  that would conflate a measurement limit with a page defect. Full rendering
+  remains a future opt-in `--render` flag backed by Playwright (see ADR-0002).
 - **Product-centric scoring.** Optimized for e-commerce product pages. Non-product
   pages cannot earn the Integrity name-consistency points and are reported as
   "no Product to verify." A future page-type detector could swap rubrics.

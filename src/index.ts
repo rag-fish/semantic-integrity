@@ -31,11 +31,23 @@ export function auditSnapshot(snapshot: PageSnapshot): AuditResult {
     analyzeIntegrity(parsed),
   ];
 
+  const advisories: string[] = [];
+  if (parsed.renderingHint.likelyClientRendered) {
+    advisories.push(
+      "This page looks client-rendered (CSR/SPA). The static HTML audited here " +
+        "may be missing content that only appears after JavaScript runs, so the " +
+        "score can understate the page. Signals: " +
+        parsed.renderingHint.signals.join("; ") +
+        ".",
+    );
+  }
+
   return {
     url: snapshot.requestedUrl,
     finalUrl: snapshot.finalUrl,
     fetchedAt: snapshot.fetchedAt,
     score: computeScore(reports),
     findings: reports.flatMap((r) => r.findings),
+    advisories,
   };
 }

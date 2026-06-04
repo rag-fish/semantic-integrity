@@ -18,7 +18,9 @@ network layer and the pure analysis core.
 ### ParsedPage
 Normalized, network-free view of the HTML:
 `title`, `metaDescription`, `canonicalUrl`, `robots`, `headings[]`,
-`visibleText`, `jsonLd[]` (untyped until validated), `faqVisible`.
+`visibleText`, `jsonLd[]` (untyped until validated), `faqVisible`,
+`renderingHint` (`{ likelyClientRendered, signals[] }` — a conservative
+CSR/SPA heuristic).
 
 ### Finding
 One observation: `id`, `category`, `severity` (`pass` | `warn` | `fail` | `info`),
@@ -31,7 +33,9 @@ Output of one analyzer: `category`, `findings[]`, `earned`, `possible`.
 `total` (0–100) plus `byCategory[]` breakdown.
 
 ### AuditResult
-The public result: `url`, `finalUrl`, `fetchedAt`, `score`, `findings[]`.
+The public result: `url`, `finalUrl`, `fetchedAt`, `score`, `findings[]`,
+`advisories[]` (non-scoring notices about measurement limitations, e.g. a
+likely client-rendered page).
 
 ## JSON-LD normalization
 

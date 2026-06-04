@@ -31,6 +31,14 @@ export function renderText(result: AuditResult): string {
     lines.push("");
   }
 
+  if (result.advisories.length > 0) {
+    lines.push("Advisories (do not affect score)");
+    for (const advisory of result.advisories) {
+      lines.push(`  ⚑ ${advisory}`);
+    }
+    lines.push("");
+  }
+
   return lines.join("\n").trimEnd();
 }
 

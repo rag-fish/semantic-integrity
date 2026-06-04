@@ -53,6 +53,18 @@ export interface Heading {
   text: string;
 }
 
+/**
+ * Heuristic assessment of whether the page is client-rendered (CSR/SPA).
+ * This is a measurement-limitation signal, not a page defect: when true, the
+ * static HTML we fetched likely lacks the real content, so scores should be
+ * read with caution. It is surfaced as an advisory, never as a score penalty.
+ */
+export interface RenderingHint {
+  likelyClientRendered: boolean;
+  /** Human-readable reasons that fired, e.g. "empty #root", "__NEXT_DATA__". */
+  signals: string[];
+}
+
 /** Normalized, network-free view of the page produced by the parser. */
 export interface ParsedPage {
   title: string | null;
@@ -67,6 +79,8 @@ export interface ParsedPage {
   jsonLd: unknown[];
   /** Heuristic: a visible FAQ-like structure was detected. */
   faqVisible: boolean;
+  /** Heuristic: is this page likely client-rendered? */
+  renderingHint: RenderingHint;
 }
 
 export interface CategoryScore {
@@ -87,4 +101,10 @@ export interface AuditResult {
   fetchedAt: string;
   score: LLMReadinessScore;
   findings: Finding[];
+  /**
+   * Non-scoring notices about measurement limitations (e.g. the page looks
+   * client-rendered, so the static-HTML audit may be incomplete). Advisories
+   * never affect the score; they tell the reader how much to trust it.
+   */
+  advisories: string[];
 }

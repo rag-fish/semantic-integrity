@@ -1,5 +1,8 @@
 import * as cheerio from "cheerio";
-import type { Heading, ParsedPage } from "../types.js";
+import type { Heading, ParsedPage, RenderingHint } from "../types.js";
+
+/** Below this visible word count, body text is considered "thin". */
+const THIN_CONTENT_WORDS = 50;
 
 /**
  * Parse raw HTML into a normalized, network-free ParsedPage.
@@ -17,13 +20,70 @@ export function parsePage(html: string): ParsedPage {
   const headings = extractHeadings($);
   const jsonLd = extractJsonLd($);
 
+  // Collect client-rendering signals from the full DOM BEFORE scripts/noscript
+  // are stripped below — that is where the framework fingerprints live.
+  const frameworkSignals = collectFrameworkSignals($);
+
   // Remove non-visible nodes before reading body text.
   $("script, style, noscript, template").remove();
   const visibleText = collapseWhitespace($("body").text());
 
   const faqVisible = detectVisibleFaq($, headings);
+  const renderingHint = assessRendering(frameworkSignals, visibleText);
 
-  return { title, metaDescription, canonicalUrl, robots, headings, visibleText, jsonLd, faqVisible };
+  return { title, metaDescription, canonicalUrl, robots, headings, visibleText, jsonLd, faqVisible, renderingHint };
+}
+
+/**
+ * Look for fingerprints of client-side rendering frameworks and empty mount
+ * nodes. Must run before scripts/noscript are removed from the DOM.
+ */
+function collectFrameworkSignals($: cheerio.CheerioAPI): string[] {
+  const signals: string[] = [];
+
+  if ($("script#__NEXT_DATA__").length > 0) signals.push("Next.js __NEXT_DATA__ payload");
+  if ($("[ng-version]").length > 0) signals.push("Angular ng-version attribute");
+
+  const inlineScripts = $("script:not([src])")
+    .map((_, el) => $(el).contents().text())
+    .get()
+    .join("\n");
+  if (/window\.__NUXT__/.test(inlineScripts)) signals.push("Nuxt __NUXT__ payload");
+  if (/window\.__remixContext/.test(inlineScripts)) signals.push("Remix context payload");
+
+  // A common SPA shell: a mount node that is present but empty pre-hydration.
+  for (const selector of ["#root", "#app", "[data-reactroot]"]) {
+    const node = $(selector).first();
+    if (node.length > 0 && collapseWhitespace(node.text()).length === 0) {
+      signals.push(`empty mount node "${selector}"`);
+      break;
+    }
+  }
+
+  const noscript = $("noscript").text().toLowerCase();
+  if (/enable javascript|requires javascript|need to enable/.test(noscript)) {
+    signals.push("noscript \"enable JavaScript\" notice");
+  }
+
+  return signals;
+}
+
+/**
+ * Decide whether the page is likely client-rendered.
+ * Conservative by design (favor precision): we only flag when a framework
+ * fingerprint is present AND the visible body is thin. A framework marker on a
+ * content-rich page means it was server-rendered (fine); a thin page with no
+ * marker is just a short page (also fine). Neither is flagged.
+ */
+function assessRendering(frameworkSignals: string[], visibleText: string): RenderingHint {
+  const wordCount = visibleText.split(/\s+/).filter(Boolean).length;
+  const thin = wordCount < THIN_CONTENT_WORDS;
+  const likelyClientRendered = frameworkSignals.length > 0 && thin;
+
+  const signals = [...frameworkSignals];
+  if (thin) signals.push(`thin visible content (${wordCount} words)`);
+
+  return { likelyClientRendered, signals };
 }
 
 function extractHeadings($: cheerio.CheerioAPI): Heading[] {
