@@ -19,7 +19,7 @@ describe("analyzeMetadata", () => {
     const snap = snapshotFrom("good-page.html", {
       llmsTxt: { present: true, url: "https://example.com/llms.txt", statusCode: 200 },
     });
-    expect(analyzeMetadata(good(), snap).earned).toBe(25);
+    expect(analyzeMetadata(good(), snap).earned).toBe(22);
   });
 
   it("penalizes noindex and missing metadata", () => {

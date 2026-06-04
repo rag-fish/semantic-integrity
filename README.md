@@ -80,10 +80,14 @@ semantic-integrity https://example.com --min-score 70
 
 | Category         | Points | Signals |
 |------------------|--------|---------|
-| Metadata         | 25     | title, description, canonical, indexability, `llms.txt` |
+| Metadata         | 22     | title, description, canonical, indexability, `llms.txt`¹ |
 | Structured Data  | 30     | valid JSON-LD, `Product` schema, supporting entities |
 | Content          | 25     | headings, visible FAQ, factual density (heuristic) |
 | Integrity        | 20     | structured ↔ visible consistency, provenance, offer data |
+
+¹ `llms.txt` is a real, forward-looking proposal ([llmstxt.org](https://llmstxt.org)),
+not yet a formal standard or honored by major LLMs — so it's checked but weighted
+low (2 pts). An auditor about truthfulness should be honest about its own metrics.
 
 Scoring rationale and weights live in [`docs/architecture.md`](docs/architecture.md).
 

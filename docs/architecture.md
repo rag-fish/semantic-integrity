@@ -47,13 +47,31 @@ contributes a fixed `possible` budget:
 
 | Category         | Budget | Checks (points) |
 |------------------|--------|-----------------|
-| Metadata         | 25     | title (5), description (5), canonical (5), indexable (5), llms.txt (5) |
+| Metadata         | 22     | title (5), description (5), canonical (5), indexable (5), llms.txt (2) |
 | Structured Data  | 30     | valid JSON-LD (10), Product (10), rich entities (10) |
 | Content          | 25     | h1 (5), sections (5), visible FAQ (5), factual density (10) |
 | Integrity        | 20     | name consistency (10), provenance (5), offer data (5) |
 
 Weights are intentionally **transparent and editable**: they live as constants
 in each analyzer, not in a config DSL.
+
+### Signal maturity
+
+Not every signal carries the same evidentiary weight, and the scoring reflects
+that on purpose. Title, meta description, canonical, and indexability are
+established, widely-honored web signals, so each is worth 5 points. `llms.txt`
+is different: it is a real, published proposal (introduced September 2024 at
+[llmstxt.org](https://llmstxt.org)) and a useful forward-looking convention, but
+as of mid-2026 it remains community-managed, is not a formal standard, and is
+not yet honored by the major LLM providers. Checking for it is legitimate — it
+is a sound future proposal, not fiction — but weighting it equally with proven
+signals would overstate its current impact. It is therefore scored at 2 points,
+and its findings say so explicitly.
+
+This is a deliberate stance for a tool that markets truthfulness: an honest
+auditor should be honest about the maturity of its own metrics. As adoption data
+shifts, these weights are meant to be revisited — they are constants in one
+analyzer, by design (see ADR-0003).
 
 ### Factual density is a heuristic
 

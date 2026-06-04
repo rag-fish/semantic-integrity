@@ -1,12 +1,17 @@
 import type { AnalyzerReport, Finding, PageSnapshot, ParsedPage } from "../types.js";
 
 const CATEGORY = "metadata" as const;
-const POSSIBLE = 25;
+const POSSIBLE = 22;
 
 /**
- * Metadata analyzer (25 pts).
+ * Metadata analyzer (22 pts).
  * Basic crawl/citation hygiene: title, description, canonical, indexability,
  * and the emerging llms.txt convention.
+ *
+ * Signal maturity note: title/description/canonical/robots are established,
+ * widely-honored signals (5 pts each). llms.txt is an emerging community
+ * convention not yet honored by major LLM providers, so it is weighted lower
+ * (2 pts) to avoid overstating its current impact. See docs/architecture.md.
  */
 export function analyzeMetadata(parsed: ParsedPage, snapshot: PageSnapshot): AnalyzerReport {
   const findings: Finding[] = [];
@@ -42,10 +47,10 @@ export function analyzeMetadata(parsed: ParsedPage, snapshot: PageSnapshot): Ana
   }
 
   if (snapshot.llmsTxt.present) {
-    earned += 5;
-    findings.push(pass("metadata.llmstxt", "llms.txt found", snapshot.llmsTxt.url));
+    earned += 2;
+    findings.push(pass("metadata.llmstxt", "llms.txt found (emerging convention)", snapshot.llmsTxt.url));
   } else {
-    findings.push(warn("metadata.llmstxt", "No llms.txt", snapshot.llmsTxt.url));
+    findings.push(warn("metadata.llmstxt", "No llms.txt (emerging convention; not yet honored by major LLMs)", snapshot.llmsTxt.url));
   }
 
   return { category: CATEGORY, findings, earned, possible: POSSIBLE };
