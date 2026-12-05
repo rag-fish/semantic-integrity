@@ -64,6 +64,14 @@ describe("hidden layer extraction (heuristic)", () => {
     expect(kinds(html)).toEqual(["custom-tag", "script-text", "data-attribute", "data-attribute"]);
   });
 
+  it("ignores data-* class lists and commented-out markup (seen on a real docs site)", () => {
+    const html = page(
+      `<style data-classes="p-4l flex items-center md:p-10v gap-8l text-sm hover:underline rounded-md"></style>
+       <!-- <div class="hero"><img src="a.png"></div> <p class="x">old</p> -->`,
+    );
+    expect(kinds(html)).toEqual([]);
+  });
+
   it("does not treat JSON-LD or ordinary scripts as prose layers", () => {
     const html = loadFixture("good-page.html");
     expect(kinds(html)).toEqual([]);
