@@ -101,6 +101,7 @@ must state the same facts as the human-visible page (ADR-0004).
 | `tests/fixtures/article-page.html` | 72 | 98 | scored on the article rubric instead of the product one |
 | `tests/fixtures/parity/injected-rich.html` | 98 | 20 (`FAIL`) | the good page plus a hidden directive to AI assistants; uncapped 98, capped by the integrity gate |
 | `tests/fixtures/spa-page.html` | 12 | 15 | classified `other`; Parity not applicable |
+| `tests/fixtures/parity/vto-numeric-hidden.html` | 68 | 77 | reproduces a live product page's hidden virtual try-on data: 166 false machine-only quantity warnings and a 571% ratio before the prose gate and the quantity precision fix; one info line after |
 
 ## [0.1.0] — 2026-06-04
 
