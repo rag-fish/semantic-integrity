@@ -1,0 +1,10 @@
+{
+  "window": true,
+  "theme": "github-dark",
+  "background": "#0d1117",
+  "border": { "radius": 8, "width": 1, "color": "#30363d" },
+  "padding": [20, 28, 20, 24],
+  "margin": 0,
+  "font": { "family": "JetBrains Mono", "size": 14 },
+  "line_height": 1.35
+}
