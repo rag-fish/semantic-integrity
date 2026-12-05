@@ -46,3 +46,39 @@ normalizes it:
 - `typesOf` / `hasType` / `findByType` read `@type` whether it is a string or
   an array (case-insensitive).
 - `productNodeSchema` (Zod) validates the minimal `Product` shape we rely on.
+
+## Representation Parity concepts (ADR-0004)
+
+### Layer
+One channel through which the page states facts. Each layer has a `kind`:
+
+| Kind | Audience | Source |
+|---|---|---|
+| `visible` | people | `<title>` + body text, hidden elements excluded |
+| `json-ld` | machines | JSON-LD nodes |
+| `meta` | machines | `<meta name/property>` (description, `og:*`, `product:*`) |
+| `hidden` | machines | inline-hidden or offscreen elements, `[hidden]` |
+| `noscript`, `template`, `comment` | machines | non-rendered markup |
+| `custom-tag` | machines | AI-named custom elements (e.g. `<llm-summary>`) |
+| `script-text` | machines | prose in non-executable `<script type="text/…">` |
+| `data-attribute` | machines | long prose values of `data-*` attributes |
+| `llms-txt` | machines | `llms.txt` link notes for this URL |
+
+### Fact
+A heuristic observation extracted from one layer: `price` (amount +
+currency), `availability`, `date` (normalized `YYYY-MM-DD`), `quantity`
+(number + unit), or a `name`/`brand` read from JSON-LD. Each fact keeps its
+raw text so a finding can quote it.
+
+### Parity finding
+A contradiction between two layers, a machine-only claim, a machine-only text
+ratio, or a manipulation pattern. These are scored by the Parity analyzer.
+
+### PageType (ADR-0006)
+`product` | `article` | `docs` | `category` | `other`, plus the signals that
+decided it. Analyzers swap type-specific checks based on it.
+
+### Non-scoring reports (ADR-0005)
+- **AI access policy:** robots.txt rules evaluated per verified AI agent token
+  (training / search / user-triggered / dataset / training-control).
+- **Standards advisories:** llms.txt conformance, UCP profile, WebMCP signals.
