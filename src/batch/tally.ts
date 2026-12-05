@@ -1,12 +1,17 @@
+import type { UrlSource } from "../localSnapshot.js";
 import type { AuditResult, Severity } from "../types.js";
 
-/** One audited page, or one that could not be audited, in a batch. */
+/**
+ * One audited page, or one that could not be audited, in a batch.
+ * `urlSource` says where the page's URL came from: a listed URL (live
+ * batches), the --base-url mapping, or the page's canonical.
+ */
 export type BatchItem =
-  | { source: string; result: AuditResult }
+  | { source: string; urlSource: UrlSource; result: AuditResult }
   | { source: string; error: BatchError };
 
 export interface BatchError {
-  /** FetchError kind, "io" for an unreadable file, or "skipped". */
+  /** FetchError kind, "io" for an unreadable file, "too-large", or "skipped" (after a 429, or no URL). */
   kind: string;
   message: string;
   advisories: string[];
@@ -18,6 +23,7 @@ export interface BatchError {
 export interface BatchRow {
   source: string;
   url: string | null;
+  urlSource: UrlSource | null;
   pageType: string | null;
   score: number | null;
   verdict: "PASS" | "FAIL" | "ERROR";
@@ -41,12 +47,15 @@ export interface BatchSummary {
   distribution: { range: string; pages: number }[];
   /** Finding ids (warn, fail, critical) by the number of pages they appear on. */
   topFindings: { id: string; pages: number }[];
+  /** Audited pages per origin of their URL, most pages first. */
+  origins: { origin: string; pages: number }[];
 }
 
 /** Running totals; memory grows by one small row per page. */
 export interface Tally {
   rows: BatchRow[];
   findingPages: Map<string, number>;
+  origins: Map<string, number>;
   blocked: number;
   advisories: Set<string>;
 }
@@ -64,11 +73,11 @@ const BUCKETS: [string, number, number][] = [
 ];
 
 export function newTally(): Tally {
-  return { rows: [], findingPages: new Map(), blocked: 0, advisories: new Set() };
+  return { rows: [], findingPages: new Map(), origins: new Map(), blocked: 0, advisories: new Set() };
 }
 
 export function addToTally(tally: Tally, item: BatchItem): BatchRow {
-  const row = "result" in item ? auditedRow(item.source, item.result) : errorRow(item.source, item.error);
+  const row = "result" in item ? auditedRow(item.source, item.urlSource, item.result) : errorRow(item.source, item.error);
   tally.rows.push(row);
   if ("error" in item) {
     if (item.error.blocked) tally.blocked += 1;
@@ -77,17 +86,20 @@ export function addToTally(tally: Tally, item: BatchItem): BatchRow {
   if ("result" in item) {
     const ids = new Set(item.result.findings.filter((f) => NOTEWORTHY.has(f.severity)).map((f) => f.id));
     for (const id of ids) tally.findingPages.set(id, (tally.findingPages.get(id) ?? 0) + 1);
+    const origin = new URL(item.result.finalUrl).origin;
+    tally.origins.set(origin, (tally.origins.get(origin) ?? 0) + 1);
   }
   return row;
 }
 
-function auditedRow(source: string, result: AuditResult): BatchRow {
+function auditedRow(source: string, urlSource: UrlSource, result: AuditResult): BatchRow {
   const ranked = result.findings
     .filter((f) => NOTEWORTHY.has(f.severity))
     .sort((a, b) => RANK[a.severity] - RANK[b.severity]);
   return {
     source,
     url: result.finalUrl,
+    urlSource,
     pageType: result.pageType.type,
     score: result.score.total,
     verdict: result.verdict,
@@ -96,7 +108,8 @@ function auditedRow(source: string, result: AuditResult): BatchRow {
 }
 
 function errorRow(source: string, error: BatchError): BatchRow {
-  return { source, url: null, pageType: null, score: null, verdict: "ERROR", top: [`${error.kind}: ${error.message}`] };
+  const top = [`${error.kind}: ${error.message}`];
+  return { source, url: null, urlSource: null, pageType: null, score: null, verdict: "ERROR", top };
 }
 
 export function summarize(tally: Tally, failUnder: number | null): BatchSummary {
@@ -120,6 +133,9 @@ export function summarize(tally: Tally, failUnder: number | null): BatchSummary 
       .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
       .slice(0, TOP_FINDINGS)
       .map(([id, pages]) => ({ id, pages })),
+    origins: [...tally.origins]
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .map(([origin, pages]) => ({ origin, pages })),
   };
 }
 

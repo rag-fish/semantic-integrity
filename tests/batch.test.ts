@@ -173,8 +173,19 @@ describe("file batch over the fixture site", () => {
     const { output } = await run(items(), "jsonl", 50);
     const lines = output.trimEnd().split("\n").map((line) => JSON.parse(line));
     expect(lines.map((line) => line.type)).toEqual(["page", "page", "page", "page", "summary"]);
-    expect(lines[0]).toMatchObject({ source: join(SITE, "blog/2026/launch-notes.htm"), schemaVersion: SCHEMA_VERSION, verdict: "PASS" });
-    expect(lines[4]).toMatchObject({ type: "summary", fail: 1, failUnder: 50, belowFailUnder: 2 });
+    expect(lines[0]).toMatchObject({
+      source: join(SITE, "blog/2026/launch-notes.htm"),
+      urlSource: "base-url",
+      schemaVersion: SCHEMA_VERSION,
+      verdict: "PASS",
+    });
+    expect(lines[4]).toMatchObject({
+      type: "summary",
+      fail: 1,
+      failUnder: 50,
+      belowFailUnder: 2,
+      origins: [{ origin: "https://example.com", pages: 4 }],
+    });
   });
 
   it("turns --fail-under into exit 1 and an unreadable file into exit 2", async () => {
@@ -187,7 +198,7 @@ describe("file batch over the fixture site", () => {
     const { summary, output } = await run(audit(missing));
     expect(summary.errors).toBe(1);
     expect(batchExitCode(summary)).toBe(2);
-    expect(output).toMatch(/gone\.html\s+—\s+—\s+ERROR\s+io: ENOENT/);
+    expect(output).toMatch(/gone\.html\s+—\s+—\s+ERROR\s+—\s+io: ENOENT/);
   });
 
   it("refuses an oversized file without reading it", () => {
@@ -226,6 +237,24 @@ describe("file batch without --base-url", () => {
       ["no-canonical.html", `skipped: ${NO_PAGE_URL}`],
       ["relative-canonical.html", `skipped: ${NO_PAGE_URL}`],
       ["shop-a/kettle.html", "https://shop-a.example/products/enamel-kettle"],
+    ]);
+  });
+
+  it("reports where each URL came from and counts pages per origin", async () => {
+    let output = "";
+    const write = (chunk: string) => void (output += chunk);
+    const summary = await runBatch(items(), { format: "jsonl", details: false, failUnder: null, write });
+    const lines = output.trimEnd().split("\n").map((line) => JSON.parse(line));
+    expect(lines.map((line) => [line.type, line.urlSource ?? null])).toEqual([
+      ["page", "canonical"],
+      ["error", null],
+      ["error", null],
+      ["page", "canonical"],
+      ["summary", null],
+    ]);
+    expect(summary.origins).toEqual([
+      { origin: "https://journal-b.example", pages: 1 },
+      { origin: "https://shop-a.example", pages: 1 },
     ]);
   });
 

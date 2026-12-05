@@ -38,9 +38,9 @@ line. Every object has a `type`:
 
 | `type` | Fields |
 |---|---|
-| `page` | `source` (file path or URL as listed), then every `AuditResult` field above |
-| `error` | `source`, `schemaVersion`, `error: { kind, message, advisories[], blocked? }`. `kind` is a fetch error kind (`dns`, `http-status`, `timeout`, …), `io` (unreadable file), `too-large`, or `skipped` (not requested: the origin answered 429 earlier). `blocked` marks 401/403/429, timeouts and skips. |
-| `summary` | `schemaVersion`, `pages`, `audited`, `pass`, `fail`, `errors`, `blocked`, `advisories[]`, `failUnder` (number or null), `belowFailUnder`, `scores` (`{ min, median, mean, max }` or null), `distribution[]` (`{ range, pages }` for 0–19 … 80–100), `topFindings[]` (`{ id, pages }`: warn/fail/critical ids by the number of pages they appear on, top 5) |
+| `page` | `source` (file path or URL as listed), `urlSource` (2.3.0: `url` for a listed URL, `base-url` for a `--base-url` mapping, `canonical` for the page's own `<link rel="canonical">`), then every `AuditResult` field above |
+| `error` | `source`, `schemaVersion`, `error: { kind, message, advisories[], blocked? }`. `kind` is a fetch error kind (`dns`, `http-status`, `timeout`, …), `io` (unreadable file), `too-large`, or `skipped` (not requested: the origin answered 429 earlier; or, in a file batch, no URL: no `--base-url` and no absolute canonical). `blocked` marks 401/403/429, timeouts and skips. |
+| `summary` | `schemaVersion`, `pages`, `audited`, `pass`, `fail`, `errors`, `blocked`, `advisories[]`, `failUnder` (number or null), `belowFailUnder`, `scores` (`{ min, median, mean, max }` or null), `distribution[]` (`{ range, pages }` for 0–19 … 80–100), `topFindings[]` (`{ id, pages }`: warn/fail/critical ids by the number of pages they appear on, top 5), `origins[]` (2.3.0: `{ origin, pages }`, audited pages per origin of their URL, most first) |
 
 Exit codes match the text format: `2` if any line is an `error`, else `1` if
 any page has `verdict: "FAIL"` or a score under `--fail-under`, else `0`.
@@ -86,6 +86,10 @@ prints at most 10 lines per section.
 | `parity.not-applicable` | info | no comparable machine claim; the parity entry in `score.byCategory` has `possible: 0` (ratio finding then says "not scored") |
 
 ## Changes in 2.3.0 (0.2.1)
+
+- Batch JSONL: `page` lines carry `urlSource`; the `summary` line carries
+  `origins[]`. An `error` line of kind `skipped` can also mean a file
+  without a URL.
 
 - Offline audits (`--file`, `--stdin`): a site file that was not supplied is
   "not checked". `metadata.llmstxt` is then `info` and its 2 points leave

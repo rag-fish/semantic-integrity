@@ -36,7 +36,8 @@ export function* auditFiles(files: PageFile[], options: FileBatchOptions): Gener
         yield fileError(file.path, "skipped", NO_PAGE_URL);
         continue;
       }
-      yield { source: file.path, result: auditSnapshot(localSnapshot(html, pageUrl.url, options.site)) };
+      const result = auditSnapshot(localSnapshot(html, pageUrl.url, options.site));
+      yield { source: file.path, urlSource: pageUrl.source, result };
     } catch (error) {
       yield fileError(file.path, "io", error instanceof Error ? error.message : String(error));
     }
