@@ -32,6 +32,7 @@ describe("fetchPage (network stubbed at the fetch boundary)", () => {
       "https://example.com/products/taurillon-tote.md": text("", 200),
       "https://example.com/docs/care.md": text("", 404),
       "https://example.com/about.md": text("", 200),
+      "https://example.com/.well-known/ucp": text(loadFixture("ucp/profile-valid.json")),
     });
 
     const snapshot = await fetchPage(new URL("https://example.com/p"));
@@ -43,6 +44,7 @@ describe("fetchPage (network stubbed at the fetch boundary)", () => {
     expect(snapshot.llmsLinkChecks?.filter((c) => !c.ok).map((c) => c.url)).toEqual([
       "https://example.com/docs/care.md",
     ]);
+    expect(snapshot.ucpProfile?.body).toContain('"version": "2026-08-25"');
     expect(calls.some((c) => c.method === "HEAD")).toBe(true);
   });
 

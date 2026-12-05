@@ -33,7 +33,8 @@ export function validateUrl(raw: string): URL {
 
 /**
  * Fetch the page HTML, then the site-level resources the analyzers need:
- * llms.txt (+ a bounded probe of its links), llms-full.txt and robots.txt.
+ * llms.txt (+ a bounded probe of its links), llms-full.txt, robots.txt and
+ * the UCP business profile.
  * Only the page fetch may throw; every auxiliary probe degrades to "absent".
  */
 export async function fetchPage(url: URL, options: FetchOptions = {}): Promise<PageSnapshot> {
@@ -68,17 +69,25 @@ export async function fetchPage(url: URL, options: FetchOptions = {}): Promise<P
   }
 }
 
-type SiteResources = Pick<PageSnapshot, "llmsTxt" | "llmsFullTxt" | "llmsLinkChecks" | "robotsTxt">;
+type SiteResources = Pick<PageSnapshot, "llmsTxt" | "llmsFullTxt" | "llmsLinkChecks" | "robotsTxt" | "ucpProfile">;
+
+/** UCP business profiles are JSON documents; 64 KiB is ample. */
+const UCP_PROFILE_MAX_BYTES = 64 * 1024;
 
 async function fetchSiteResources(url: URL, userAgent: string, timeoutMs: number): Promise<SiteResources> {
   const origin = url.origin;
-  const [llmsTxt, llmsFullTxt, robotsTxt] = await Promise.all([
+  const [llmsTxt, llmsFullTxt, robotsTxt, ucpProfile] = await Promise.all([
     fetchLlmsTxt(url, userAgent, timeoutMs),
     fetchResource(new URL("/llms-full.txt", origin).toString(), { userAgent, timeoutMs, maxBytes: 0 }),
     fetchResource(new URL("/robots.txt", origin).toString(), { userAgent, timeoutMs }),
+    fetchResource(new URL("/.well-known/ucp", origin).toString(), {
+      userAgent,
+      timeoutMs,
+      maxBytes: UCP_PROFILE_MAX_BYTES,
+    }),
   ]);
   const llmsLinkChecks = await checkLlmsTxtLinks(llmsTxt, userAgent, timeoutMs);
-  return { llmsTxt, llmsFullTxt, llmsLinkChecks, robotsTxt };
+  return { llmsTxt, llmsFullTxt, llmsLinkChecks, robotsTxt, ucpProfile };
 }
 
 async function checkLlmsTxtLinks(llmsTxt: LlmsTxtResult, userAgent: string, timeoutMs: number): Promise<LinkCheck[]> {

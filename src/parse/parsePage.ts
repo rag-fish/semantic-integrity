@@ -1,5 +1,5 @@
 import * as cheerio from "cheerio";
-import type { Heading, ParsedPage, RenderingHint } from "../types.js";
+import type { Heading, ParsedPage, RenderingHint, WebMcpSignals } from "../types.js";
 import { extractHiddenBlocks, extractMeta } from "./extractMachineLayers.js";
 
 /**
@@ -32,6 +32,7 @@ export function parsePage(html: string): ParsedPage {
   // Collect client-rendering signals from the full DOM BEFORE scripts/noscript
   // are stripped below — that is where the framework fingerprints live.
   const frameworkSignals = collectFrameworkSignals($);
+  const webMcp = collectWebMcpSignals($);
 
   $(BLOCK_ELEMENTS).after(" ");
   const meta = extractMeta($);
@@ -57,7 +58,25 @@ export function parsePage(html: string): ParsedPage {
     jsonLd,
     faqVisible,
     renderingHint,
+    webMcp,
   };
+}
+
+/**
+ * Static WebMCP signals. Must run before scripts are removed. Attribute names
+ * come from the WebMCP spec (iframe allow="tools") and its declarative-API
+ * explainer (form toolname); see docs/standards-landscape.md.
+ */
+function collectWebMcpSignals($: cheerio.CheerioAPI): WebMcpSignals {
+  const declarativeToolForms = $("form[toolname]")
+    .map((_, el) => $(el).attr("toolname") ?? "")
+    .get()
+    .filter(Boolean);
+  const toolsIframes = $("iframe[allow]").filter((_, el) => /(^|;)\s*tools(\s|;|$)/.test($(el).attr("allow") ?? "")).length;
+  const imperativeRegistrationText = $("script:not([src])")
+    .toArray()
+    .some((el) => /modelContext\s*\.\s*registerTool\s*\(/.test($(el).contents().text()));
+  return { declarativeToolForms, toolsIframes, imperativeRegistrationText };
 }
 
 /**

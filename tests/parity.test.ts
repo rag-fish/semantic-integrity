@@ -85,6 +85,18 @@ describe("analyzeParity", () => {
     expect(report.findings.map((f) => f.id)).toEqual(expect.arrayContaining(["parity.contradiction.price", "parity.machine-only.quantity"]));
   });
 
+  it("compares AggregateOffer price ranges with the visible range", () => {
+    const html = (visible: string) => `<html><head><script type="application/ld+json">
+      {"@type":"Product","name":"Belt","offers":{"@type":"AggregateOffer","lowPrice":"90","highPrice":"120","priceCurrency":"EUR"}}
+      </script></head><body><h1>Belt</h1><p>${visible}</p></body></html>`;
+    const agree = analyzeParity({ parsed: parsePage(html("From €90 to €120")), llmsTxtNotes: [] });
+    expect(ids(agree, "parity.contradiction")).toEqual([]);
+    const differ = analyzeParity({ parsed: parsePage(html("From €90 to €150")), llmsTxtNotes: [] });
+    expect(differ.findings.filter((f) => f.id === "parity.contradiction.price").map((f) => f.detail)).toEqual([
+      "json-ld Offer: 120 EUR ≠ visible: €90, €150",
+    ]);
+  });
+
   it("earns no comparison points when there is nothing to compare", () => {
     const report = parity("bad-page.html");
     expect(report.findings.find((f) => f.id === "parity.consistency")?.severity).toBe("info");

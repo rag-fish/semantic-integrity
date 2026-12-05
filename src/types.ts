@@ -89,6 +89,8 @@ export interface PageSnapshot {
   /** Bounded reachability probe of links listed in llms.txt. */
   llmsLinkChecks?: LinkCheck[];
   robotsTxt?: FetchedResource;
+  /** UCP business profile probe at /.well-known/ucp (detection only). */
+  ucpProfile?: FetchedResource;
 }
 
 export interface Heading {
@@ -134,6 +136,19 @@ export interface HiddenBlock {
   where: string;
 }
 
+/**
+ * WebMCP signals visible in static HTML (W3C Web Machine Learning CG draft).
+ * Detection only: tools registered by script cannot be seen without running it.
+ */
+export interface WebMcpSignals {
+  /** `toolname` values on <form> (declarative explainer proposal, not in the spec). */
+  declarativeToolForms: string[];
+  /** <iframe allow="tools"> delegations (Permissions Policy feature in the spec). */
+  toolsIframes: number;
+  /** Heuristic: inline script text mentions modelContext.registerTool. */
+  imperativeRegistrationText: boolean;
+}
+
 /** Normalized, network-free view of the page produced by the parser. */
 export interface ParsedPage {
   title: string | null;
@@ -154,6 +169,7 @@ export interface ParsedPage {
   faqVisible: boolean;
   /** Heuristic: is this page likely client-rendered? */
   renderingHint: RenderingHint;
+  webMcp: WebMcpSignals;
 }
 
 export type PageType = "product" | "article" | "docs" | "category" | "other";

@@ -1,3 +1,4 @@
+import { analyzeAgentStandards } from "./analyze/analyzeAgentStandards.js";
 import { analyzeAiAccess } from "./analyze/analyzeAiAccess.js";
 import { analyzeContent } from "./analyze/analyzeContent.js";
 import { detectPageType } from "./analyze/detectPageType.js";
@@ -62,7 +63,7 @@ export function auditSnapshot(snapshot: PageSnapshot): AuditResult {
       pageUrl: snapshot.finalUrl,
       llmsTxtPresent: snapshot.llmsTxt.present,
     }),
-    standards: analyzeLlmsTxt(snapshot),
+    standards: [...analyzeLlmsTxt(snapshot), ...analyzeAgentStandards(parsed, snapshot.ucpProfile)],
   };
 }
 
