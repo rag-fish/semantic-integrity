@@ -16,11 +16,14 @@ export type FetchErrorKind =
 
 export class FetchError extends Error {
   readonly kind: FetchErrorKind;
+  /** HTTP status, for kind "http-status". */
+  readonly status?: number;
 
-  constructor(kind: FetchErrorKind, message: string) {
+  constructor(kind: FetchErrorKind, message: string, status?: number) {
     super(message);
     this.name = "FetchError";
     this.kind = kind;
+    if (status !== undefined) this.status = status;
   }
 }
 
@@ -61,7 +64,7 @@ export function timeoutError(url: URL, timeoutMs: number): FetchError {
 
 export function httpStatusError(url: URL, status: number, statusText: string): FetchError {
   const text = statusText ? ` ${statusText}` : "";
-  return new FetchError("http-status", `HTTP ${status}${text} from ${url.toString()}; the page was not audited`);
+  return new FetchError("http-status", `HTTP ${status}${text} from ${url.toString()}; the page was not audited`, status);
 }
 
 export function tooLargeError(url: URL, maxBytes: number): FetchError {

@@ -1,5 +1,5 @@
 import type { LlmsTxtResult } from "../types.js";
-import { fetchResource } from "./fetchResource.js";
+import { fetchResource, type ResourceRequest } from "./fetchResource.js";
 
 /**
  * Probe the site origin for /llms.txt (https://llmstxt.org/). Absence is not
@@ -7,13 +7,9 @@ import { fetchResource } from "./fetchResource.js";
  * audit. Only the root file is probed: the spec also allows subpath files
  * (e.g. /docs/llms.txt), which this tool does not discover.
  */
-export async function fetchLlmsTxt(
-  pageUrl: URL,
-  userAgent: string,
-  timeoutMs: number,
-): Promise<LlmsTxtResult> {
+export async function fetchLlmsTxt(pageUrl: URL, request: ResourceRequest): Promise<LlmsTxtResult> {
   const llmsUrl = new URL("/llms.txt", pageUrl.origin).toString();
-  const result = await fetchResource(llmsUrl, { userAgent, timeoutMs });
+  const result = await fetchResource(llmsUrl, request);
   const present = result.statusCode !== undefined && result.statusCode >= 200 && result.statusCode < 300;
   return {
     present,

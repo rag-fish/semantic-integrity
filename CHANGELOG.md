@@ -57,6 +57,10 @@ must state the same facts as the human-visible page (ADR-0004).
   `--ucp-profile` for fully offline audits.
 - `--max-bytes` (default 5 MB): oversized pages are refused, and a streamed
   body is aborted as soon as it passes the limit.
+- **Polite fetching**: auxiliary requests (stylesheets, robots.txt,
+  llms.txt, llms-full.txt, UCP, link checks) run one at a time with a pause
+  before each (`--delay`, default 250 ms). A 429 with `Retry-After` of at
+  most 10 s is retried once.
 - JSON `schemaVersion` (2.2.0) and `docs/json-output.md`.
 
 ### Changed

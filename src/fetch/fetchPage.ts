@@ -4,7 +4,16 @@ import type { FetchedResource, LinkCheck, LlmsTxtResult, PageSnapshot } from "..
 import { checkLinks } from "./checkLinks.js";
 import { classifyFetchError, httpStatusError, tooLargeError } from "./fetchErrors.js";
 import { fetchLlmsTxt } from "./fetchLlmsTxt.js";
-import { fetchResource } from "./fetchResource.js";
+import { fetchResource, type ResourceRequest } from "./fetchResource.js";
+import {
+  DEFAULT_DELAY_MS,
+  fetchHonoringRetryAfter,
+  pacer,
+  realSleep,
+  requestTimer,
+  type Pace,
+  type Sleep,
+} from "./polite.js";
 
 const DEFAULT_USER_AGENT =
   "semantic-integrity/0.2 (+https://github.com/rag-fish/semantic-integrity)";
@@ -17,6 +26,10 @@ export interface FetchOptions {
   timeoutMs?: number;
   /** Page body size limit in bytes (default 5 MB). */
   maxBytes?: number;
+  /** Pause before each auxiliary request, in ms (default 250). */
+  delayMs?: number;
+  /** Clock seam for the pauses and Retry-After waits; tests replace it. */
+  sleep?: Sleep;
 }
 
 /**
@@ -39,22 +52,27 @@ export function validateUrl(raw: string): URL {
 
 /**
  * Fetch the page HTML, then the site-level resources the analyzers need:
- * llms.txt (+ a bounded probe of its links), llms-full.txt, robots.txt,
- * the UCP business profile, and same-origin stylesheets.
- * Only the page fetch may throw; every auxiliary probe degrades to "absent".
+ * same-origin stylesheets, robots.txt, llms.txt (+ a bounded probe of its
+ * links), llms-full.txt and the UCP business profile.
+ *
+ * Politeness: auxiliary requests run one at a time with a pause before each
+ * (`delayMs`), and any request answered 429 with a Retry-After of at most
+ * 10 s is retried once. Only the page fetch may throw; every auxiliary probe
+ * degrades to "absent".
  */
 export async function fetchPage(url: URL, options: FetchOptions = {}): Promise<PageSnapshot> {
   const userAgent = options.userAgent ?? DEFAULT_USER_AGENT;
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const sleep = options.sleep ?? realSleep;
   // Stylesheets share the page's time budget: they are part of rendering it.
   const deadline = Date.now() + timeoutMs;
 
   const maxBytes = options.maxBytes ?? DEFAULT_MAX_PAGE_BYTES;
-  const page = await fetchHtml(url, { userAgent, timeoutMs, maxBytes });
-  const [site, stylesheets] = await Promise.all([
-    fetchSiteResources(url, userAgent, timeoutMs),
-    fetchStylesheets(page.html, page.finalUrl, userAgent, deadline),
-  ]);
+  const page = await fetchHtml(url, { userAgent, timeoutMs, maxBytes, sleep });
+  const pace = pacer(options.delayMs ?? DEFAULT_DELAY_MS, sleep);
+  const request: ResourceRequest = { userAgent, timeoutMs, sleep };
+  const stylesheets = await fetchStylesheets(page.html, page.finalUrl, request, deadline, pace);
+  const site = await fetchSiteResources(url, request, pace);
   return {
     requestedUrl: url.toString(),
     fetchedAt: new Date().toISOString(),
@@ -74,6 +92,7 @@ interface PageRequest {
   userAgent: string;
   timeoutMs: number;
   maxBytes: number;
+  sleep: Sleep;
 }
 
 /**
@@ -81,14 +100,13 @@ interface PageRequest {
  * reset connection, TLS, timeout, HTTP status >= 400, or a body over maxBytes.
  */
 async function fetchHtml(url: URL, request: PageRequest): Promise<FetchedPage> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), request.timeoutMs);
+  const timer = requestTimer(request.timeoutMs);
   try {
-    const response = await fetch(url, {
+    const init: RequestInit = {
       headers: { "user-agent": request.userAgent, accept: "text/html,application/xhtml+xml" },
       redirect: "follow",
-      signal: controller.signal,
-    });
+    };
+    const response = await fetchHonoringRetryAfter(url, init, timer, request.sleep);
     if (response.status >= 400) {
       await response.body?.cancel();
       throw httpStatusError(url, response.status, response.statusText);
@@ -98,7 +116,7 @@ async function fetchHtml(url: URL, request: PageRequest): Promise<FetchedPage> {
   } catch (error) {
     throw classifyFetchError(error, url, request.timeoutMs);
   } finally {
-    clearTimeout(timer);
+    timer.stop();
   }
 }
 
@@ -130,15 +148,18 @@ async function readCapped(response: Response, url: URL, maxBytes: number): Promi
 async function fetchStylesheets(
   html: string,
   pageUrl: string,
-  userAgent: string,
+  request: ResourceRequest,
   deadline: number,
+  pace: Pace,
 ): Promise<FetchedResource[]> {
-  const remainingMs = deadline - Date.now();
-  if (remainingMs <= 0) return [];
-  const urls = stylesheetUrls(html, pageUrl);
-  return Promise.all(
-    urls.map((url) => fetchResource(url, { userAgent, timeoutMs: remainingMs, maxBytes: STYLESHEET_MAX_BYTES })),
-  );
+  const sheets: FetchedResource[] = [];
+  for (const url of stylesheetUrls(html, pageUrl)) {
+    await pace();
+    const remainingMs = deadline - Date.now();
+    if (remainingMs <= 0) break;
+    sheets.push(await fetchResource(url, { ...request, timeoutMs: remainingMs, maxBytes: STYLESHEET_MAX_BYTES }));
+  }
+  return sheets;
 }
 
 type SiteResources = Pick<PageSnapshot, "llmsTxt" | "llmsFullTxt" | "llmsLinkChecks" | "robotsTxt" | "ucpProfile">;
@@ -149,26 +170,24 @@ const STYLESHEET_MAX_BYTES = 500 * 1024;
 /** UCP business profiles are JSON documents; 64 KiB is ample. */
 const UCP_PROFILE_MAX_BYTES = 64 * 1024;
 
-async function fetchSiteResources(url: URL, userAgent: string, timeoutMs: number): Promise<SiteResources> {
-  const origin = url.origin;
-  const [llmsTxt, llmsFullTxt, robotsTxt, ucpProfile] = await Promise.all([
-    fetchLlmsTxt(url, userAgent, timeoutMs),
-    fetchResource(new URL("/llms-full.txt", origin).toString(), { userAgent, timeoutMs, maxBytes: 0 }),
-    fetchResource(new URL("/robots.txt", origin).toString(), { userAgent, timeoutMs }),
-    fetchResource(new URL("/.well-known/ucp", origin).toString(), {
-      userAgent,
-      timeoutMs,
-      maxBytes: UCP_PROFILE_MAX_BYTES,
-    }),
-  ]);
-  const llmsLinkChecks = await checkLlmsTxtLinks(llmsTxt, userAgent, timeoutMs);
+async function fetchSiteResources(url: URL, request: ResourceRequest, pace: Pace): Promise<SiteResources> {
+  const at = (path: string) => new URL(path, url.origin).toString();
+  await pace();
+  const robotsTxt = await fetchResource(at("/robots.txt"), request);
+  await pace();
+  const llmsTxt = await fetchLlmsTxt(url, request);
+  await pace();
+  const llmsFullTxt = await fetchResource(at("/llms-full.txt"), { ...request, maxBytes: 0 });
+  await pace();
+  const ucpProfile = await fetchResource(at("/.well-known/ucp"), { ...request, maxBytes: UCP_PROFILE_MAX_BYTES });
+  const llmsLinkChecks = await checkLlmsTxtLinks(llmsTxt, request, pace);
   return { llmsTxt, llmsFullTxt, llmsLinkChecks, robotsTxt, ucpProfile };
 }
 
-async function checkLlmsTxtLinks(llmsTxt: LlmsTxtResult, userAgent: string, timeoutMs: number): Promise<LinkCheck[]> {
+async function checkLlmsTxtLinks(llmsTxt: LlmsTxtResult, request: ResourceRequest, pace: Pace): Promise<LinkCheck[]> {
   if (!llmsTxt.present || llmsTxt.body === undefined) return [];
   const urls = allLinks(parseLlmsTxt(llmsTxt.body, llmsTxt.url))
     .map((link) => link.resolvedUrl)
     .filter((resolved): resolved is string => resolved !== null);
-  return checkLinks(urls, userAgent, timeoutMs);
+  return checkLinks(urls, request, pace);
 }

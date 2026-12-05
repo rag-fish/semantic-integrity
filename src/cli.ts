@@ -13,6 +13,7 @@ interface CliOptions {
   minScore?: number;
   timeout?: number;
   maxBytes?: number;
+  delay?: number;
   file?: boolean;
   url?: string;
   llmsTxt?: string;
@@ -31,6 +32,7 @@ program
   .option("--min-score <n>", "exit with code 1 if the score is below this threshold (0-100)", parseScore)
   .option("--timeout <ms>", "network timeout in milliseconds", (v) => Number.parseInt(v, 10))
   .option("--max-bytes <n>", "refuse pages larger than this many bytes (default 5 MB)", parsePositiveInt)
+  .option("--delay <ms>", "pause before each auxiliary request (robots.txt, llms.txt, CSS, links); default 250", parseDelay)
   .option("--file", "audit a local HTML file without any network access")
   .option("--url <url>", "with --file: the URL the page would be served at (default http://localhost/<file>)")
   .option("--llms-txt <path>", "with --file: local llms.txt to use for the site")
@@ -40,7 +42,7 @@ program
     try {
       const result = opts.file
         ? auditFile(target, opts)
-        : await audit(target, { timeoutMs: opts.timeout, maxBytes: opts.maxBytes });
+        : await audit(target, { timeoutMs: opts.timeout, maxBytes: opts.maxBytes, delayMs: opts.delay });
       process.stdout.write((opts.json ? renderJson(result) : renderText(result)) + "\n");
       if (opts.minScore !== undefined && result.score.total < opts.minScore) {
         process.exitCode = 1;
@@ -82,6 +84,12 @@ function auditFile(path: string, opts: CliOptions): AuditResult {
 function parsePositiveInt(value: string): number {
   const n = Number.parseInt(value, 10);
   if (Number.isNaN(n) || n <= 0) throw new Error("--max-bytes must be a positive integer");
+  return n;
+}
+
+function parseDelay(value: string): number {
+  const n = Number.parseInt(value, 10);
+  if (Number.isNaN(n) || n < 0) throw new Error("--delay must be a non-negative integer (milliseconds)");
   return n;
 }
 

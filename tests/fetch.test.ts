@@ -20,6 +20,9 @@ function stubFetch(routes: Record<string, Route>) {
 
 const text = (body: string, status = 200) => () => new Response(body, { status });
 
+/** No pauses between auxiliary requests: politeness has its own tests. */
+const FAST = { delayMs: 0 };
+
 afterEach(() => vi.unstubAllGlobals());
 
 describe("fetchPage (network stubbed at the fetch boundary)", () => {
@@ -35,7 +38,7 @@ describe("fetchPage (network stubbed at the fetch boundary)", () => {
       "https://example.com/.well-known/ucp": text(loadFixture("ucp/profile-valid.json")),
     });
 
-    const snapshot = await fetchPage(new URL("https://example.com/p"));
+    const snapshot = await fetchPage(new URL("https://example.com/p"), FAST);
 
     expect(snapshot.llmsTxt.present).toBe(true);
     expect(snapshot.llmsTxt.body).toContain("# Maison Example");
@@ -50,7 +53,7 @@ describe("fetchPage (network stubbed at the fetch boundary)", () => {
 
   it("degrades every auxiliary probe to 'absent' instead of failing the audit", async () => {
     stubFetch({ "https://example.com/p": text("<html><body>x</body></html>") });
-    const snapshot = await fetchPage(new URL("https://example.com/p"));
+    const snapshot = await fetchPage(new URL("https://example.com/p"), FAST);
     expect(snapshot.llmsTxt.present).toBe(false);
     expect(snapshot.robotsTxt?.statusCode).toBeUndefined();
     expect(snapshot.llmsLinkChecks).toEqual([]);
@@ -62,7 +65,7 @@ describe("fetchPage (network stubbed at the fetch boundary)", () => {
         init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
       }),
     );
-    await expect(fetchPage(new URL("https://example.com/slow"), { timeoutMs: 10 })).rejects.toThrow(
+    await expect(fetchPage(new URL("https://example.com/slow"), { ...FAST, timeoutMs: 10 })).rejects.toThrow(
       /timed out after 10ms/,
     );
   });
@@ -76,7 +79,7 @@ describe("fetchPage (network stubbed at the fetch boundary)", () => {
       "https://example.com/p": text("<html><body>x</body></html>"),
       "https://example.com/robots.txt": hang,
     });
-    const snapshot = await fetchPage(new URL("https://example.com/p"), { timeoutMs: 20 });
+    const snapshot = await fetchPage(new URL("https://example.com/p"), { ...FAST, timeoutMs: 20 });
     expect(snapshot.robotsTxt).toEqual({ url: "https://example.com/robots.txt" });
   });
 });
@@ -89,7 +92,7 @@ describe("stylesheet fetching (CSS-hidden detection)", () => {
       "https://example.com/p": text(page),
       "https://example.com/s.css": text(".llm{display:none}"),
     });
-    const snapshot = await fetchPage(new URL("https://example.com/p"));
+    const snapshot = await fetchPage(new URL("https://example.com/p"), FAST);
     expect(snapshot.stylesheets).toEqual([{ url: "https://example.com/s.css", statusCode: 200, body: ".llm{display:none}" }]);
     expect(calls.some((c) => c.url.startsWith("https://cdn.example.net"))).toBe(false);
   });
@@ -103,7 +106,7 @@ describe("stylesheet fetching (CSS-hidden detection)", () => {
         }),
     });
     const started = Date.now();
-    const snapshot = await fetchPage(new URL("https://example.com/p"), { timeoutMs: 40 });
+    const snapshot = await fetchPage(new URL("https://example.com/p"), { ...FAST, timeoutMs: 40 });
     expect(snapshot.stylesheets).toEqual([{ url: "https://example.com/s.css" }]);
     expect(Date.now() - started).toBeLessThan(1000);
   });
@@ -113,7 +116,7 @@ describe("checkLinks", () => {
   it("caps the number of probes", async () => {
     const urls = Array.from({ length: MAX_LINK_CHECKS + 5 }, (_, i) => `https://example.com/${i}`);
     stubFetch(Object.fromEntries(urls.map((u) => [u, text("", 200)])));
-    expect(await checkLinks(urls, "ua", 100)).toHaveLength(MAX_LINK_CHECKS);
+    expect(await checkLinks(urls, { userAgent: "ua", timeoutMs: 100 })).toHaveLength(MAX_LINK_CHECKS);
   });
 
   it("never probes loopback, private or link-local hosts listed by the site", async () => {
@@ -128,8 +131,7 @@ describe("checkLinks", () => {
         "http://[::1]/",
         "https://example.com/ok",
       ],
-      "ua",
-      100,
+      { userAgent: "ua", timeoutMs: 100 },
     );
     expect(calls.map((c) => c.url)).toEqual(["https://example.com/ok"]);
     expect(results).toHaveLength(1);
@@ -139,7 +141,7 @@ describe("checkLinks", () => {
     stubFetch({
       "https://example.com/x": (init) => new Response("", { status: init?.method === "HEAD" ? 405 : 200 }),
     });
-    const [result] = await checkLinks(["https://example.com/x"], "ua", 100);
+    const [result] = await checkLinks(["https://example.com/x"], { userAgent: "ua", timeoutMs: 100 });
     expect(result).toEqual({ url: "https://example.com/x", statusCode: 200, ok: true });
   });
 });

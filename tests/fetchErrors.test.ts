@@ -73,7 +73,15 @@ describe("page fetch errors name their cause", () => {
 
 describe("page size limit", () => {
   it("rejects a declared Content-Length over the limit without reading the body", async () => {
-    const body = new ReadableStream({ pull: () => { throw new Error("body must not be read"); } });
+    // highWaterMark 0: pull runs only when the body is actually read.
+    const body = new ReadableStream(
+      {
+        pull: () => {
+          throw new Error("body must not be read");
+        },
+      },
+      { highWaterMark: 0 },
+    );
     vi.stubGlobal("fetch", async () => new Response(body, { headers: { "content-length": String(6 * 1024 * 1024) } }));
     const error = await failure();
     expect(error.kind).toBe("too-large");
@@ -104,7 +112,7 @@ describe("page size limit", () => {
     vi.stubGlobal("fetch", async (url: string | URL) =>
       url.toString() === PAGE.toString() ? new Response("x".repeat(1000)) : Promise.reject(new TypeError("fetch failed")),
     );
-    const snapshot = await fetchPage(PAGE, { maxBytes: 1000 });
+    const snapshot = await fetchPage(PAGE, { maxBytes: 1000, delayMs: 0 });
     expect(snapshot.html).toHaveLength(1000);
   });
 });

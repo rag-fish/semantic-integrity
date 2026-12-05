@@ -1,4 +1,5 @@
 import type { FetchedResource } from "../types.js";
+import { fetchHonoringRetryAfter, realSleep, requestTimer, type Sleep } from "./polite.js";
 
 /** RFC 9309 §2.5 asks parsers to read at least 500 KiB; we use that as the cap. */
 export const DEFAULT_MAX_BYTES = 512 * 1024;
@@ -9,6 +10,8 @@ export interface ResourceRequest {
   method?: "GET" | "HEAD";
   /** Bytes of body to keep; 0 skips reading the body. */
   maxBytes?: number;
+  /** Waits out a 429 Retry-After; replaced in tests. */
+  sleep?: Sleep;
 }
 
 /**
@@ -17,15 +20,14 @@ export interface ResourceRequest {
  * never abort the audit.
  */
 export async function fetchResource(url: string, request: ResourceRequest): Promise<FetchedResource> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), request.timeoutMs);
+  const timer = requestTimer(request.timeoutMs);
   try {
-    const response = await fetch(url, {
+    const init: RequestInit = {
       method: request.method ?? "GET",
       headers: { "user-agent": request.userAgent },
       redirect: "follow",
-      signal: controller.signal,
-    });
+    };
+    const response = await fetchHonoringRetryAfter(url, init, timer, request.sleep ?? realSleep);
     const maxBytes = request.maxBytes ?? DEFAULT_MAX_BYTES;
     const body = maxBytes > 0 && request.method !== "HEAD" ? await readLimited(response, maxBytes) : undefined;
     if (body === undefined) await response.body?.cancel();
@@ -33,7 +35,7 @@ export async function fetchResource(url: string, request: ResourceRequest): Prom
   } catch {
     return { url };
   } finally {
-    clearTimeout(timer);
+    timer.stop();
   }
 }
 

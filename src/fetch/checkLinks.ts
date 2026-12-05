@@ -1,27 +1,41 @@
 import type { LinkCheck } from "../types.js";
-import { fetchResource } from "./fetchResource.js";
+import { fetchResource, type ResourceRequest } from "./fetchResource.js";
+import type { Pace } from "./polite.js";
 
 /** Upper bound on links probed per audit, to keep the run fast and polite. */
 export const MAX_LINK_CHECKS = 10;
 
 /**
- * Probe the reachability of up to MAX_LINK_CHECKS links. HEAD first; servers
- * that reject HEAD (405/501) get one GET that does not read the body.
+ * Probe the reachability of up to MAX_LINK_CHECKS links, one at a time with
+ * `pace` before each request. HEAD first; servers that reject HEAD (405/501)
+ * get one GET that does not read the body.
  *
  * Security: these URLs come from the audited site, not the operator, so
  * links to loopback, private or link-local literal hosts are never probed.
  * Hostnames that resolve to such addresses via DNS are not caught here (see
  * docs/architecture.md, SSRF).
  */
-export async function checkLinks(urls: string[], userAgent: string, timeoutMs: number): Promise<LinkCheck[]> {
+export async function checkLinks(
+  urls: string[],
+  request: Pick<ResourceRequest, "userAgent" | "timeoutMs" | "sleep">,
+  pace: Pace = async () => {},
+): Promise<LinkCheck[]> {
   const unique = [...new Set(urls)].filter(isPublicLiteralHost).slice(0, MAX_LINK_CHECKS);
-  return Promise.all(unique.map((url) => checkOne(url, userAgent, timeoutMs)));
+  const results: LinkCheck[] = [];
+  for (const url of unique) results.push(await checkOne(url, request, pace));
+  return results;
 }
 
-async function checkOne(url: string, userAgent: string, timeoutMs: number): Promise<LinkCheck> {
-  let result = await fetchResource(url, { userAgent, timeoutMs, method: "HEAD" });
+async function checkOne(
+  url: string,
+  request: Pick<ResourceRequest, "userAgent" | "timeoutMs" | "sleep">,
+  pace: Pace,
+): Promise<LinkCheck> {
+  await pace();
+  let result = await fetchResource(url, { ...request, method: "HEAD" });
   if (result.statusCode === 405 || result.statusCode === 501) {
-    result = await fetchResource(url, { userAgent, timeoutMs, maxBytes: 0 });
+    await pace();
+    result = await fetchResource(url, { ...request, maxBytes: 0 });
   }
   const status = result.statusCode;
   return { url, statusCode: status, ok: status !== undefined && status < 400 };

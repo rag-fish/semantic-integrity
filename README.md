@@ -100,8 +100,9 @@ semantic-integrity https://example.com --json
 # CI gate: exit 1 if the score is below a threshold
 semantic-integrity https://example.com --min-score 70
 
-# limits: refuse pages over 2 MB, give up after 10 s
-semantic-integrity https://example.com --max-bytes 2097152 --timeout 10000
+# limits: refuse pages over 2 MB, give up after 10 s, pause 1 s between
+# auxiliary requests (robots.txt, llms.txt, stylesheets, link checks)
+semantic-integrity https://example.com --max-bytes 2097152 --timeout 10000 --delay 1000
 
 # offline: audit a local file, with optional site files, no network at all
 semantic-integrity --file page.html --url https://example.com/products/tote \

@@ -122,12 +122,18 @@ deliberately simple so its verdicts are explainable.
 
 ## Failure points & latency
 
-- Network fetch is the dominant latency cost: the page, then `llms.txt`,
-  `llms-full.txt`, `robots.txt` and `/.well-known/ucp` in parallel, then up
-  to 10 `llms.txt` links (HEAD). Up to 5 same-origin stylesheets are fetched
-  alongside, within what remains of the page's own timeout. Each request is bounded by the timeout
-  (default 15s) with `AbortController`, and auxiliary bodies are capped
-  (512 KiB, UCP 64 KiB). A failed auxiliary probe never aborts the audit.
+- Network fetch is the dominant latency cost. The page is fetched first.
+  Then, **one at a time with a pause before each** (`--delay`, default
+  250 ms), come up to 5 same-origin stylesheets (within what remains of the
+  page's timeout), `robots.txt`, `llms.txt`, `llms-full.txt`,
+  `/.well-known/ucp`, and up to 10 `llms.txt` links (HEAD). A typical audit
+  makes 5–20 requests, so it takes a few seconds longer than a parallel
+  crawl would. That is the price of being a polite client.
+- Each request is bounded by the timeout (default 15 s) with
+  `AbortController`, and auxiliary bodies are capped (512 KiB, UCP 64 KiB).
+  A 429 with `Retry-After` of at most 10 s is retried once after waiting;
+  the timeout does not run during the wait. A longer `Retry-After` is not
+  retried early. A failed auxiliary probe never aborts the audit.
 - Parsing/analysis is O(size of HTML) and CPU-bound; negligible for typical pages.
 - Malformed JSON-LD is swallowed at parse time and surfaces as "no valid JSON-LD"
   rather than crashing.
