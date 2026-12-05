@@ -1,6 +1,6 @@
 # JSON output (`--json`)
 
-`schemaVersion`: **2.1.0**. The major version changes on breaking changes
+`schemaVersion`: **2.2.0**. The major version changes on breaking changes
 (removed or renamed fields, changed meaning); the minor version changes on
 additions. Types are defined in `src/types.ts` (`AuditResult`).
 
@@ -10,7 +10,7 @@ additions. Types are defined in `src/types.ts` (`AuditResult`).
 
 | Field | Type | Notes |
 |---|---|---|
-| `schemaVersion` | `"2.1.0"` | |
+| `schemaVersion` | `"2.2.0"` | |
 | `verdict` | `"PASS"` \| `"FAIL"` | `FAIL` when the integrity gate fired (manipulation found). `PASS` only means it did not; it is not a quality rating. |
 | `url` | string | URL as requested |
 | `finalUrl` | string | URL after redirects |
@@ -19,7 +19,7 @@ additions. Types are defined in `src/types.ts` (`AuditResult`).
 | `score` | `{ total, uncappedTotal, gate, byCategory[] }` | `total` is after the gate; `gate` is `null` or `{ reason: "injection", cap: 20, findingIds[] }`; `byCategory[]`: `{ category, earned, possible }`, `possible` may vary by page type |
 | `findings` | `Finding[]` | scoring findings: metadata, structured-data, content, integrity, parity |
 | `advisories` | string[] | measurement-limit notices (e.g. client-rendered page) |
-| `parity` | `{ layers: { kind, where, words }[] }` | non-visible layers that were compared. `kind` adds `css-hidden` and `sr-only` in 2.1.0 (heuristic CSS detection); their `where` ends with `[css <selector>, heuristic]` |
+| `parity` | `{ layers: { kind, where, words, nonProse? }[] }` | non-visible layers that were found. `kind` adds `css-hidden` and `sr-only` in 2.1.0 (heuristic CSS detection); their `where` ends with `[css <selector>, heuristic]`. `nonProse: true` (2.2.0) marks a hidden block set aside as data by the prose gate |
 | `aiAccess` | `AiAccessReport` | non-scoring, see below |
 | `standards` | `Finding[]` | non-scoring: llms.txt conformance, UCP, WebMCP |
 
@@ -51,7 +51,13 @@ additions. Types are defined in `src/types.ts` (`AuditResult`).
 | `parity.not-shown.<availability\|date>` | info | a structured value commonly left off the visible page; not penalized |
 | `parity.injection.<pattern-id>` | critical | manipulation pattern in a machine layer (see `src/data/injectionPatterns.ts`) |
 | `parity.consistency`, `parity.support`, `parity.hidden-ratio` | pass/warn/fail/info | scoring checks |
+| `parity.non-prose` | info | hidden block(s) that read as data, not prose; excluded from claims and the ratio (heuristic, unscored) |
 | `parity.not-applicable` | info | no comparable machine claim; the parity entry in `score.byCategory` has `possible: 0` (ratio finding then says "not scored") |
+
+## Changes in 2.2.0
+
+- `parity.layers[].nonProse` and finding `parity.non-prose` (prose gate,
+  ADR-0004 addendum D).
 
 ## Changes in 2.1.0
 

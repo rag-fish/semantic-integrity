@@ -92,5 +92,6 @@ function summarizeLayers(parsed: ParsedPage): AuditResult["parity"]["layers"] {
     kind: block.kind,
     where: block.where,
     words: block.text.split(/\s+/).filter(Boolean).length,
+    ...(block.nonProse ? { nonProse: true } : {}),
   }));
 }

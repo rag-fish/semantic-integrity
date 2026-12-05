@@ -73,6 +73,10 @@ One channel through which the page states facts. Each layer has a `kind`:
 | `aria-hidden` | people (not assistive tech) | scanned for manipulation only; not machine-only |
 | `llms-txt` | machines | `llms.txt` link notes for this URL |
 
+A `hidden`, `offscreen`, `css-hidden` or `sr-only` block of 8 or more words
+that does not read as prose is flagged `nonProse` (heuristic, ADR-0004
+addendum D). It is scanned for injection only.
+
 ### Fact
 A heuristic observation extracted from one layer: `price` (amount +
 currency), `availability`, `date` (normalized `YYYY-MM-DD`), `quantity`

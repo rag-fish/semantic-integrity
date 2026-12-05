@@ -141,6 +141,12 @@ export interface HiddenBlock {
   text: string;
   /** Short locator for the report, e.g. "div#promo". */
   where: string;
+  /**
+   * Heuristic: a large hidden block that reads as data (numbers, tokens),
+   * not prose. Excluded from claim extraction and the machine-only ratio;
+   * still scanned for injection.
+   */
+  nonProse?: boolean;
 }
 
 /**
@@ -250,13 +256,15 @@ export interface AiAccessReport {
  * Version of the JSON output shape (docs/json-output.md). Bump the major
  * version on breaking changes, the minor version on additions.
  */
-export const SCHEMA_VERSION = "2.1.0";
+export const SCHEMA_VERSION = "2.2.0";
 
 /** One non-visible layer as summarized in the report (text omitted). */
 export interface LayerSummary {
   kind: HiddenBlockKind;
   where: string;
   words: number;
+  /** Present (true) when the prose gate set the block aside as data. */
+  nonProse?: boolean;
 }
 
 export interface AuditResult {

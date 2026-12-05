@@ -27,6 +27,12 @@ must state the same facts as the human-visible page (ADR-0004).
 - **Heuristic CSS-hidden detection**: simple selectors in inline `<style>` and
   up to 5 same-origin stylesheets (500 KB each, sharing the page timeout);
   `display:none`, `visibility:hidden`, sr-only clip pattern. No cascade.
+- **Prose gate for hidden elements**: a hidden block of 8+ words that reads
+  as data (over 40% numeric tokens, or under 60% plain words) is marked
+  non-prose. It is skipped for claims and the machine-only ratio, still
+  scanned for injection, and reported as one info line (ADR-0004
+  addendum D). Fixes about 160 false "machine-only quantity" warnings on a
+  virtual try-on payload.
 - **Page-type detection** (`product` / `article` / `docs` / `category` /
   `other`) with type-specific rubrics (ADR-0006).
 - **llms.txt conformance** to the llmstxt.org v2.1 spec, HTML soft-404
@@ -40,7 +46,7 @@ must state the same facts as the human-visible page (ADR-0004).
   `--ucp-profile` for fully offline audits.
 - `--max-bytes` (default 5 MB): oversized pages are refused, and a streamed
   body is aborted as soon as it passes the limit.
-- JSON `schemaVersion` (2.1.0) and `docs/json-output.md`.
+- JSON `schemaVersion` (2.2.0) and `docs/json-output.md`.
 
 ### Changed
 - Hidden elements no longer count as visible text for any analyzer.

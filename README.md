@@ -201,6 +201,9 @@ above, or a page over the size limit (default 5 MB).
   is no cascade: complex selectors, JS-toggled classes and cross-origin CSS
   are not seen. Breakpoint-shown and interactive-UI elements are left
   visible.
+- **Large hidden blocks must read as prose.** A hidden block of 8+ words
+  made mostly of numbers or tokens (widget data, coordinates) is reported
+  once and otherwise ignored, except for the injection scan.
 - **Fact extraction is heuristic and English-centric.** Prices, stock
   phrases, dates and units are matched by regular expressions. Precision is
   favored over recall, so unusual formats are missed rather than guessed.

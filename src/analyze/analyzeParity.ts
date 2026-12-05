@@ -64,6 +64,7 @@ export function analyzeParity(input: ParityInput): AnalyzerReport {
   // Injection findings lead the list; the scorer's integrity gate, not this
   // analyzer, decides their effect on the total (ADR-0004 addendum A).
   const findings: Finding[] = injections.map(injectionFinding);
+  findings.push(...nonProseNotice(parsed));
   if (comparison.compared === 0) return notApplicable(parsed, comparison, findings);
 
   let earned = scoreComparison(comparison, findings);
@@ -88,6 +89,22 @@ function notApplicable(parsed: ParsedPage, comparison: Comparison, findings: Fin
   scoreRatio(parsed, ratio);
   findings.push(...ratio.map((f) => ({ ...f, message: `${f.message} (not scored)` })));
   return { category: CATEGORY, findings, earned: 0, possible: 0 };
+}
+
+/** One unscored line for every hidden block set aside as data (heuristic prose gate). */
+function nonProseNotice(parsed: ParsedPage): Finding[] {
+  const blocks = parsed.hiddenBlocks.filter((block) => block.nonProse);
+  if (blocks.length === 0) return [];
+  const words = blocks.reduce((sum, block) => sum + wordCount(block.text), 0);
+  const where = blocks.slice(0, 3).map((block) => `${block.kind} ${block.where}`);
+  const more = blocks.length > 3 ? ` (+${blocks.length - 3} more)` : "";
+  return [
+    info(
+      "parity.non-prose",
+      `${blocks.length} hidden block(s) read as data, not prose (${words} words); excluded from claims and the machine-only ratio`,
+      `${where.join(", ")}${more}`,
+    ),
+  ];
 }
 
 function compare(claims: Claim[], names: NameClaim[], visible: VisibleFacts): Comparison {
@@ -166,11 +183,11 @@ function scoreRatio(parsed: ParsedPage, findings: Finding[]): number {
   // developer notes and screen-reader text are too common (and legitimate)
   // to count toward the volume ratio.
   const machineWords = parsed.hiddenBlocks
-    .filter((block) => MACHINE_ONLY_KINDS.has(block.kind) && !RATIO_EXCLUDED_KINDS.has(block.kind))
+    .filter((block) => MACHINE_ONLY_KINDS.has(block.kind) && !RATIO_EXCLUDED_KINDS.has(block.kind) && !block.nonProse)
     .reduce((sum, block) => sum + wordCount(block.text), 0);
   const visibleWords = wordCount(parsed.visibleText);
   const ratio = machineWords === 0 ? 0 : machineWords / Math.max(visibleWords, 1);
-  const detail = `machine-only words=${machineWords}, visible words=${visibleWords} (comments and sr-only excluded)`;
+  const detail = `machine-only words=${machineWords}, visible words=${visibleWords} (comments, sr-only and non-prose excluded)`;
   const label = `Machine-only text is ${Math.round(ratio * 100)}% of visible text`;
 
   if (machineWords < RATIO_MIN_WORDS) {

@@ -1,5 +1,6 @@
 import * as cheerio from "cheerio";
 import type { HiddenBlock, HiddenBlockKind } from "../types.js";
+import { isProse } from "../text/prose.js";
 import type { CssHidingRules, HidingRule } from "./cssHiding.js";
 
 /**
@@ -37,12 +38,14 @@ const MIN_COMMENT_WORDS = 5;
 /** data-* values shorter than this are configuration, not prose. */
 const MIN_DATA_ATTRIBUTE_WORDS = 8;
 /**
- * Share of tokens that must be plain words for text to count as prose.
- * Keeps CSS class lists ("p-4 md:flex items-center"), ids and commented-out
- * markup out of the machine layers.
+ * Hidden elements with at least this many words must read as prose to be
+ * treated as text for people or models; otherwise they are data (coordinates,
+ * serialized widget state) and marked non-prose. Shorter blocks ("€1,650",
+ * "Out of stock") are always kept: they are the claims parity exists to check.
  */
-const MIN_PROSE_SHARE = 0.6;
-const PLAIN_WORD = /^["'(]?[A-Za-z][a-z']*[.,;:!?)"']*$/;
+const MIN_GATED_WORDS = 8;
+/** Kinds the prose gate applies to: elements hidden by attribute, style or CSS. */
+const GATED_KINDS: ReadonlySet<HiddenBlockKind> = new Set(["hidden", "offscreen", "css-hidden", "sr-only"]);
 
 /** Custom element names that suggest text written for AI systems. */
 const AI_TAG_NAME = /(^|[-_])(llm|llms|llmo|ai|gpt|genai|geo|aeo|machine|bot|agent|assistant)([-_]|$)/;
@@ -79,7 +82,13 @@ export function extractHiddenBlocks($: cheerio.CheerioAPI, cssRules: CssHidingRu
     ...collectDataAttributes($),
   ];
   $(`[${COLLECTED}]`).remove();
-  return blocks.filter((block) => block.text.length > 0);
+  return blocks.filter((block) => block.text.length > 0).map(markNonProse);
+}
+
+/** Large hidden blocks that are not prose are data; claims and the ratio skip them. */
+function markNonProse(block: HiddenBlock): HiddenBlock {
+  if (!GATED_KINDS.has(block.kind) || wordCount(block.text) < MIN_GATED_WORDS || isProse(block.text)) return block;
+  return { ...block, nonProse: true };
 }
 
 /** Lowercased name/property → content for every <meta>; the first occurrence wins. */
@@ -222,7 +231,7 @@ function collectComments($: cheerio.CheerioAPI): HiddenBlock[] {
       if (node.type !== "comment" || !("data" in node)) return;
       const text = collapse(String(node.data));
       // Conditional comments (<!--[if IE]>) are markup, not prose.
-      if (!text.startsWith("[if") && wordCount(text) >= MIN_COMMENT_WORDS && looksLikeProse(text)) {
+      if (!text.startsWith("[if") && wordCount(text) >= MIN_COMMENT_WORDS && isProse(text)) {
         blocks.push({ kind: "comment", text, where: "<!-- -->" });
       }
     });
@@ -236,7 +245,7 @@ function collectDataAttributes($: cheerio.CheerioAPI): HiddenBlock[] {
     for (const [name, value] of Object.entries(el.attribs)) {
       if (!name.startsWith("data-") || name.startsWith(MARKER_PREFIX)) continue;
       const text = collapse(proseOf(value));
-      if (wordCount(text) >= MIN_DATA_ATTRIBUTE_WORDS && looksLikeProse(text)) {
+      if (wordCount(text) >= MIN_DATA_ATTRIBUTE_WORDS && isProse(text)) {
         blocks.push({ kind: "data-attribute", text, where: `${describe(el)}[${name}]` });
       }
     }
@@ -261,13 +270,6 @@ export function stringLeaves(value: unknown): string[] {
   if (Array.isArray(value)) return value.flatMap(stringLeaves);
   if (typeof value === "object" && value !== null) return Object.values(value).flatMap(stringLeaves);
   return [];
-}
-
-/** Heuristic: most tokens are ordinary words, not identifiers or markup. */
-function looksLikeProse(text: string): boolean {
-  const tokens = text.split(/\s+/).filter(Boolean);
-  const plain = tokens.filter((token) => PLAIN_WORD.test(token)).length;
-  return tokens.length > 0 && plain / tokens.length >= MIN_PROSE_SHARE;
 }
 
 function isTagged(node: object): node is TaggedElement {

@@ -137,3 +137,33 @@ Rules inside conditional at-rules never hide anything.
 
 `sr-only` text serves screen-reader users, so it is checked for claims and
 injection but never counted in the machine-only text ratio.
+
+## Addendum D (2026-12-05): prose gate for hidden elements
+
+A smoke run on a live luxury product page found a virtual try-on widget that
+ships face-mesh coordinates ("23.4709L 29.3391V 42mP …") as text inside a
+CSS-hidden container. Every token parsed as a quantity: about 160
+machine-only claim warnings, plus a machine-only ratio of over 500%. The
+block is data, not text addressed to anyone.
+
+**Decision.** Comments and `data-*` values already had to read as prose.
+The same test (`src/text/prose.ts`) now applies to elements hidden by
+attribute, inline style or CSS (`hidden`, `offscreen`, `css-hidden`,
+`sr-only`) with 8 or more words. Text is prose when at least 60% of its
+tokens are plain words and at most 40% contain a digit. A block that fails
+the test is marked `nonProse`:
+
+- no claims are extracted from it;
+- it does not count toward the machine-only ratio;
+- it is still scanned for injection, since an instruction buried in data is
+  still an instruction;
+- it is reported as one unscored `parity.non-prose` info line with its word
+  count.
+
+Blocks under 8 words are never gated: a hidden "€1,650" or "Out of stock" is
+exactly the claim parity exists to check.
+
+**Trade-off.** A hidden spec table that is mostly numbers ("Weight 1.2 kg,
+45 litres, 30 x 40 x 15 cm") is set aside too. Hiding a spec table from
+people is rare, and the info line names the block, so a reviewer can still
+see it.

@@ -142,7 +142,7 @@ function metaClaims(meta: Record<string, string>): Claim[] {
 
 function hiddenBlockClaims(parsed: ParsedPage): Claim[] {
   return parsed.hiddenBlocks
-    .filter((block) => MACHINE_ONLY_KINDS.has(block.kind) || block.kind === "custom-tag")
+    .filter((block) => (MACHINE_ONLY_KINDS.has(block.kind) || block.kind === "custom-tag") && !block.nonProse)
     .flatMap((block) => textClaims(`${block.kind} ${block.where}`, block.text, ["price", "availability", "date", "quantity"]));
 }
 

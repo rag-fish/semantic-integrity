@@ -27,6 +27,7 @@ const EXPECTED: Record<string, string[]> = {
   "parity/no-machine-layer.html": [],
   "parity/css-hidden-llm-text.html": ["machine-only", "hidden-ratio-fail"],
   "parity/sr-only.html": ["machine-only"],
+  "parity/vto-numeric-hidden.html": [],
 };
 
 describe("fixture matrix: each finding family appears where expected and nowhere else", () => {
