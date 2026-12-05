@@ -31,17 +31,19 @@ export async function audit(rawUrl: string, options: FetchOptions = {}): Promise
   try {
     snapshot = await fetchPage(url, options);
   } catch (error) {
-    if (error instanceof FetchError && isEdgeRefusal(error)) await addEdgeBlockAdvisory(error, url, options);
+    if (error instanceof FetchError && isEdgeRefusal(error)) {
+      const advisory = await edgeBlockAdvisoryFor(url, options);
+      if (advisory !== null) error.advisories.push(advisory);
+    }
     throw error;
   }
   return auditSnapshot(snapshot);
 }
 
-async function addEdgeBlockAdvisory(error: FetchError, url: URL, options: FetchOptions): Promise<void> {
+/** Read robots.txt after a refused page fetch and return the edge-block advisory, if it applies. */
+export async function edgeBlockAdvisoryFor(url: URL, options: FetchOptions = {}): Promise<string | null> {
   const robotsTxt = await fetchRobotsTxt(url, options);
-  const access = analyzeAiAccess({ robotsTxt, pageUrl: url.toString(), llmsTxtPresent: false });
-  const advisory = edgeBlockAdvisory(access);
-  if (advisory !== null) error.advisories.push(advisory);
+  return edgeBlockAdvisory(analyzeAiAccess({ robotsTxt, pageUrl: url.toString(), llmsTxtPresent: false }));
 }
 
 /**

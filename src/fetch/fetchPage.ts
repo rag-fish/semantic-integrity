@@ -61,25 +61,43 @@ export function validateUrl(raw: string): URL {
  * degrades to "absent".
  */
 export async function fetchPage(url: URL, options: FetchOptions = {}): Promise<PageSnapshot> {
-  const userAgent = options.userAgent ?? DEFAULT_USER_AGENT;
-  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  const sleep = options.sleep ?? realSleep;
-  // Stylesheets share the page's time budget: they are part of rendering it.
-  const deadline = Date.now() + timeoutMs;
+  const page = await fetchPageOnly(url, options);
+  const site = await fetchSite(url, options);
+  return { ...page, ...site };
+}
 
+/** One page and its stylesheets, without the site-level resources. */
+export type PageOnly = Omit<PageSnapshot, keyof SiteResources>;
+
+/**
+ * The page and its same-origin stylesheets. Batch audits pair this with
+ * fetchSite() once per origin instead of once per page.
+ */
+export async function fetchPageOnly(url: URL, options: FetchOptions = {}): Promise<PageOnly> {
+  const request = resourceRequest(options);
+  // Stylesheets share the page's time budget: they are part of rendering it.
+  const deadline = Date.now() + request.timeoutMs;
   const maxBytes = options.maxBytes ?? DEFAULT_MAX_PAGE_BYTES;
-  const page = await fetchHtml(url, { userAgent, timeoutMs, maxBytes, sleep });
-  const pace = pacer(options.delayMs ?? DEFAULT_DELAY_MS, sleep);
-  const request: ResourceRequest = { userAgent, timeoutMs, sleep };
-  const stylesheets = await fetchStylesheets(page.html, page.finalUrl, request, deadline, pace);
-  const site = await fetchSiteResources(url, request, pace);
+  const page = await fetchHtml(url, { ...request, maxBytes, sleep: request.sleep ?? realSleep });
+  const stylesheets = await fetchStylesheets(page.html, page.finalUrl, request, deadline, paceFor(options));
+  return { requestedUrl: url.toString(), fetchedAt: new Date().toISOString(), ...page, stylesheets };
+}
+
+/** robots.txt, llms.txt (+ link checks), llms-full.txt and UCP for the URL's origin. */
+export async function fetchSite(url: URL, options: FetchOptions = {}): Promise<SiteResources> {
+  return fetchSiteResources(url, resourceRequest(options), paceFor(options));
+}
+
+function resourceRequest(options: FetchOptions): ResourceRequest & { timeoutMs: number } {
   return {
-    requestedUrl: url.toString(),
-    fetchedAt: new Date().toISOString(),
-    ...page,
-    ...site,
-    stylesheets,
+    userAgent: options.userAgent ?? DEFAULT_USER_AGENT,
+    timeoutMs: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+    sleep: options.sleep ?? realSleep,
   };
+}
+
+function paceFor(options: FetchOptions): Pace {
+  return pacer(options.delayMs ?? DEFAULT_DELAY_MS, options.sleep ?? realSleep);
 }
 
 /**
@@ -87,13 +105,8 @@ export async function fetchPage(url: URL, options: FetchOptions = {}): Promise<P
  * used to tell whether AI agents are invited although the edge blocks.
  */
 export async function fetchRobotsTxt(url: URL, options: FetchOptions = {}): Promise<FetchedResource> {
-  const sleep = options.sleep ?? realSleep;
-  await pacer(options.delayMs ?? DEFAULT_DELAY_MS, sleep)();
-  return fetchResource(new URL("/robots.txt", url.origin).toString(), {
-    userAgent: options.userAgent ?? DEFAULT_USER_AGENT,
-    timeoutMs: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
-    sleep,
-  });
+  await paceFor(options)();
+  return fetchResource(new URL("/robots.txt", url.origin).toString(), resourceRequest(options));
 }
 
 interface FetchedPage {
@@ -176,7 +189,7 @@ async function fetchStylesheets(
   return sheets;
 }
 
-type SiteResources = Pick<PageSnapshot, "llmsTxt" | "llmsFullTxt" | "llmsLinkChecks" | "robotsTxt" | "ucpProfile">;
+export type SiteResources = Pick<PageSnapshot, "llmsTxt" | "llmsFullTxt" | "llmsLinkChecks" | "robotsTxt" | "ucpProfile">;
 
 /** Per-stylesheet cap; a truncated sheet is still parsed up to the cap. */
 const STYLESHEET_MAX_BYTES = 500 * 1024;
