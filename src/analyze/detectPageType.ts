@@ -27,8 +27,11 @@ export function detectPageType(parsed: ParsedPage, pageUrl: string): PageTypeRes
 }
 
 function fromJsonLd(parsed: ParsedPage): PageTypeResult | null {
-  const types = flattenNodes(parsed.jsonLd).flatMap(typesOf);
-  const productCount = types.filter((t) => t === "product").length;
+  const nodes = flattenNodes(parsed.jsonLd);
+  const types = nodes.flatMap(typesOf);
+  // A ProductGroup is one product with variants; its variant Products are not a listing.
+  if (types.includes("productgroup")) return result("product", ["JSON-LD @type productgroup"]);
+  const productCount = nodes.filter((node) => typesOf(node).includes("product") && node["isVariantOf"] === undefined).length;
   const found = (list: string[]) => types.find((t) => list.includes(t));
 
   if (productCount >= LISTING_PRODUCT_COUNT) return result("category", [`JSON-LD: ${productCount} Product nodes`]);

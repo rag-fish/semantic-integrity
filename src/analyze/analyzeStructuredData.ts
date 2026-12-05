@@ -13,7 +13,7 @@ const RICH_TYPES = ["organization", "offer", "faqpage", "breadcrumblist", "websi
  * expected type.
  */
 const PRIMARY_TYPES: Record<PageType, readonly string[] | null> = {
-  product: ["product"],
+  product: ["product", "productgroup"],
   article: ["article", "newsarticle", "blogposting", "report", "scholarlyarticle"],
   docs: ["techarticle", "apireference", "article", "webpage"],
   category: ["collectionpage", "itemlist", "offercatalog", "searchresultspage"],

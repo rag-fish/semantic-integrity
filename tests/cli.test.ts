@@ -96,3 +96,13 @@ describe("CLI live batch usage errors (no request is made)", { timeout: 30_000 }
     expect(stderr).toMatch(message);
   });
 });
+
+describe("CLI --file without --url", { timeout: 30_000 }, () => {
+  it("audits the page as its canonical URL and reports the source", () => {
+    const { status, stdout } = cli(["--file", "tests/fixtures/realworld/product-group.html", "--json"], "");
+    expect(status).toBe(0);
+    const result = JSON.parse(stdout);
+    expect(result.finalUrl).toBe("https://shop.example.com/products/linen-shirt");
+    expect(result.advisories[0]).toMatch(/taken from <link rel="canonical">/);
+  });
+});

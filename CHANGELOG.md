@@ -24,6 +24,18 @@ Each pattern is reproduced by a minimal synthetic fixture in
   Offer per size) equals the visible price, the layer's other prices are
   info `parity.not-shown.price`, not contradictions. A different layer
   stating a different price is still one (ADR-0004 addendum E).
+- **ProductGroup** (and its variants via `hasVariant` or `isVariantOf`)
+  marks a product page and counts as its primary entity. Name, offers,
+  brand and the parity price checks read the group and its variants.
+  Variant `Product` nodes no longer make the page look like a listing
+  (ADR-0006 addendum A).
+- **Offline page URL**: `--file`/`--stdin` without `--url` audits the page
+  as its absolute `<link rel="canonical">` URL and says so in an advisory.
+  The operator's `--url`/`--base-url` still wins.
+
+### Removed
+- The unused `zod` dependency. Its only use, a Product shape check, was
+  replaced by the ProductGroup-aware lookup.
 
 ## [0.2.0] — 2026-12-05
 

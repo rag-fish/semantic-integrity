@@ -108,6 +108,7 @@ semantic-integrity https://example.com --max-bytes 2097152 --timeout 10000 --del
 semantic-integrity https://example.com --user-agent "acme-audit/1.0 (+https://acme.example/bot)"
 
 # offline: audit a local file, with optional site files, no network at all
+# (without --url, the page's own <link rel="canonical"> is used as its URL)
 semantic-integrity --file page.html --url https://example.com/products/tote \
   --llms-txt llms.txt --robots-txt robots.txt
 

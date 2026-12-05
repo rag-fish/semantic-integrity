@@ -1,4 +1,11 @@
-import { findByType, flattenNodes, typesOf, type JsonLdNode } from "../schema/jsonld.js";
+import {
+  flattenNodes,
+  primaryProduct,
+  productOffers,
+  productProperty,
+  typesOf,
+  type JsonLdNode,
+} from "../schema/jsonld.js";
 import type { HiddenBlockKind, ParsedPage } from "../types.js";
 import {
   extractTextFacts,
@@ -55,7 +62,8 @@ export function collectClaims(parsed: ParsedPage, llmsTxtNotes: string[]): Claim
 export function collectNameClaims(parsed: ParsedPage): NameClaim[] {
   const nodes = flattenNodes(parsed.jsonLd);
   const claims: NameClaim[] = [];
-  const brand = brandName(findByType(nodes, "Product")?.["brand"]);
+  const product = primaryProduct(nodes);
+  const brand = product === null ? null : brandName(productProperty(product, "brand"));
   if (brand) claims.push({ layer: "json-ld Product.brand", kind: "brand", value: brand });
 
   for (const faq of nodes.filter((n) => typesOf(n).includes("faqpage"))) {
@@ -89,16 +97,18 @@ function jsonLdClaims(nodes: JsonLdNode[]): Claim[] {
     }
   }
 
-  const description = findByType(nodes, "Product")?.["description"];
+  const product = primaryProduct(nodes);
+  const description = product === null ? undefined : productProperty(product, "description");
   if (typeof description === "string") {
     claims.push(...textClaims("json-ld Product.description", description, ["quantity"]));
   }
   return claims;
 }
 
-/** Price and availability facts from every Offer/AggregateOffer of the first Product. */
+/** Price and availability facts from every Offer/AggregateOffer of the main product and its variants. */
 function offerFacts(nodes: JsonLdNode[]): Fact[] {
-  const offers = asArray(findByType(nodes, "Product")?.["offers"]).filter(isNode);
+  const product = primaryProduct(nodes);
+  const offers = product === null ? [] : productOffers(product);
   const facts: Fact[] = [];
   for (const offer of offers) {
     const currency = typeof offer["priceCurrency"] === "string" ? offer["priceCurrency"].toUpperCase() : null;

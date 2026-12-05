@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { analyzeParity } from "../src/analyze/analyzeParity.js";
+import { detectPageType } from "../src/analyze/detectPageType.js";
+import { auditSnapshot } from "../src/index.js";
+import { localPageUrl, localSnapshot, pageUrlAdvisory } from "../src/localSnapshot.js";
 import { extractPrices, parseAmount } from "../src/parity/facts.js";
 import { parsePage } from "../src/parse/parsePage.js";
 import { loadFixture } from "./helpers.js";
@@ -110,5 +113,44 @@ describe("2. reference prices", () => {
       llmsTxtNotes: ["Sample Wool Coat, ¥59,000"],
     });
     expect(ids(report, "parity.contradiction")).toEqual(["parity.contradiction.price"]);
+  });
+});
+
+describe("3. ProductGroup pages and the canonical URL offline", () => {
+  const audit = (fixture: string, url = "http://localhost/page.html") =>
+    auditSnapshot(localSnapshot(loadFixture(fixture), url, {}));
+
+  it("detects a ProductGroup page as a product page and takes it as the primary entity", () => {
+    const result = audit("realworld/product-group.html");
+    expect(result.pageType).toMatchObject({ type: "product", signals: ["JSON-LD @type productgroup"] });
+    const severity = (id: string) => result.findings.find((f) => f.id === id)?.severity;
+    expect(severity("structured.primary-entity")).toBe("pass");
+    expect(severity("integrity.name-match")).toBe("pass");
+    expect(severity("integrity.offers")).toBe("pass");
+    expect(result.findings.filter((f) => f.id.startsWith("parity.contradiction"))).toEqual([]);
+  });
+
+  it("does not read a ProductGroup with top-level isVariantOf Products as a listing", () => {
+    const variant = (size: string) => `{"@type":"Product","sku":"${size}","isVariantOf":{"@id":"#group"}}`;
+    const html = `<html><head><script type="application/ld+json">{"@graph":[
+      {"@type":"ProductGroup","@id":"#group","name":"Shirt"},${["S", "M", "L"].map(variant).join(",")}]}</script></head>
+      <body><h1>Shirt</h1></body></html>`;
+    expect(detectPageType(parsePage(html), "http://localhost/x.html").type).toBe("product");
+  });
+
+  it("uses the canonical URL when no --url is given, and says so", () => {
+    const html = loadFixture("realworld/product-group.html");
+    const pageUrl = localPageUrl(html, undefined, "http://localhost/product-group.html");
+    expect(pageUrl).toEqual({ url: "https://shop.example.com/products/linen-shirt", source: "canonical" });
+    expect(pageUrlAdvisory(pageUrl)).toMatch(/page URL taken from <link rel="canonical">.*pass --url to override/);
+  });
+
+  it("prefers the operator's URL, and falls back when the canonical is relative", () => {
+    const html = loadFixture("realworld/product-group.html");
+    const given = { url: "https://staging.example.com/p", source: "--url" as const };
+    expect(localPageUrl(html, given, "http://localhost/x.html")).toBe(given);
+    const relative = '<html><head><link rel="canonical" href="/products/x"></head></html>';
+    expect(localPageUrl(relative, undefined, "http://localhost/x.html")).toEqual({ url: "http://localhost/x.html", source: "default" });
+    expect(pageUrlAdvisory({ url: "http://localhost/x.html", source: "default" })).toMatch(/no --url and no absolute canonical/);
   });
 });

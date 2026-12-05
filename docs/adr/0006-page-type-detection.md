@@ -42,3 +42,26 @@ for being the wrong kind of page rather than for being a worse page.
 - Dropping checks for `other` raises the ceiling for pages with no semantic
   signals at all. They still fail the JSON-LD and primary-entity checks, so
   marking up nothing does not beat marking up honestly.
+
+## Addendum A (0.2.1): ProductGroup, and the page URL in offline audits
+
+**ProductGroup.** Variant storefronts declare a `ProductGroup` whose sizes
+or colors are `Product` variants, nested under `hasVariant` or listed at
+the top level with `isVariantOf`. Before, such a page had no `Product` at
+the top level, so it fell through to `other`. With three or more variant
+`Product` nodes at the top level, it was read as a category listing.
+
+Now:
+
+- `ProductGroup` decides `product`;
+- `Product` nodes with `isVariantOf` do not count toward the listing rule;
+- the group is the primary entity;
+- integrity reads its name and the offers of the group and its variants;
+- parity compares the variants' offers.
+
+**Page URL offline.** `--file` and `--stdin` have no fetched URL. Without
+`--url` (or a `--base-url` mapping), the page's own absolute
+`<link rel="canonical">` is used, so URL-path signals see
+`/products/…` instead of `http://localhost/<file>`. The report states the
+source in an advisory. If there is no absolute canonical, it says the
+`localhost` default was used.

@@ -1,5 +1,3 @@
-import { z } from "zod";
-
 /**
  * JSON-LD utilities.
  *
@@ -11,21 +9,6 @@ import { z } from "zod";
 
 /** A JSON-LD node is any plain object with a string-keyed shape. */
 export type JsonLdNode = Record<string, unknown>;
-
-/** @type may be a single string or an array of strings. */
-const typeField = z.union([z.string(), z.array(z.string())]);
-
-/** Minimal Product shape we care about for the MVP. */
-export const productNodeSchema = z.object({
-  "@type": typeField,
-  name: z.string().optional(),
-  description: z.string().optional(),
-  brand: z.unknown().optional(),
-  offers: z.unknown().optional(),
-  sku: z.string().optional(),
-});
-
-export type ProductNode = z.infer<typeof productNodeSchema>;
 
 function isObject(value: unknown): value is JsonLdNode {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -75,4 +58,41 @@ export function hasType(node: JsonLdNode, target: string): boolean {
 /** First node matching the given type, or undefined. */
 export function findByType(nodes: JsonLdNode[], target: string): JsonLdNode | undefined {
   return nodes.find((node) => hasType(node, target));
+}
+
+/**
+ * The page's main product: a ProductGroup with its variants (nested under
+ * hasVariant, or top-level Products that declare isVariantOf), otherwise
+ * the first Product. Variant pages are the common shape of fashion and
+ * electronics storefronts.
+ */
+export interface PrimaryProduct {
+  node: JsonLdNode;
+  variants: JsonLdNode[];
+}
+
+export function primaryProduct(nodes: JsonLdNode[]): PrimaryProduct | null {
+  const group = findByType(nodes, "ProductGroup");
+  if (group !== undefined) {
+    const nested = asNodeArray(group["hasVariant"]);
+    const linked = nodes.filter((node) => hasType(node, "Product") && node["isVariantOf"] !== undefined);
+    return { node: group, variants: [...nested, ...linked] };
+  }
+  const product = findByType(nodes, "Product");
+  return product === undefined ? null : { node: product, variants: [] };
+}
+
+/** Offers of the product and of every variant. */
+export function productOffers(product: PrimaryProduct): JsonLdNode[] {
+  return [product.node, ...product.variants].flatMap((node) => asNodeArray(node["offers"]));
+}
+
+/** A property of the product, falling back to the first variant that has it (brand, description). */
+export function productProperty(product: PrimaryProduct, key: string): unknown {
+  return product.node[key] ?? product.variants.find((variant) => variant[key] !== undefined)?.[key];
+}
+
+function asNodeArray(value: unknown): JsonLdNode[] {
+  if (value === undefined || value === null) return [];
+  return (Array.isArray(value) ? value : [value]).filter(isObject);
 }

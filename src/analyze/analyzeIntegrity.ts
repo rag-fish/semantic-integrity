@@ -1,5 +1,5 @@
 import type { AnalyzerReport, Finding, PageType, ParsedPage } from "../types.js";
-import { findByType, flattenNodes, hasType, productNodeSchema, typesOf, type JsonLdNode } from "../schema/jsonld.js";
+import { flattenNodes, hasType, primaryProduct, productOffers, typesOf, type JsonLdNode } from "../schema/jsonld.js";
 
 const CATEGORY = "integrity" as const;
 const NAME_POINTS = 10;
@@ -55,8 +55,8 @@ export function analyzeIntegrity(parsed: ParsedPage, pageType: PageType): Analyz
 /** The structured name this page type should show visibly, if declared. */
 function expectedName(nodes: JsonLdNode[], pageType: PageType): string | null {
   if (pageType === "product") {
-    const product = productNodeSchema.safeParse(findByType(nodes, "Product"));
-    return product.success ? (product.data.name ?? null) : null;
+    const name = primaryProduct(nodes)?.node["name"];
+    return typeof name === "string" && name.trim() ? name.trim() : null;
   }
   const types = NAMED_ENTITY_TYPES[pageType] ?? [];
   const entity = nodes.find((node) => typesOf(node).some((type) => types.includes(type)));
@@ -79,8 +79,8 @@ function checkName(name: string | null, visibleText: string, pageType: PageType,
 }
 
 function checkOffers(nodes: JsonLdNode[], findings: Finding[]): number {
-  const product = productNodeSchema.safeParse(findByType(nodes, "Product"));
-  if (product.success && product.data.offers !== undefined) {
+  const product = primaryProduct(nodes);
+  if (product !== null && productOffers(product).length > 0) {
     findings.push(pass("integrity.offers", "Offer/price data present"));
     return CLAIM_POINTS;
   }

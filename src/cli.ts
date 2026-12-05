@@ -12,7 +12,13 @@ import { urlForFile } from "./batch/urlForFile.js";
 import { UsageError } from "./batch/usageError.js";
 import { FetchError } from "./fetch/fetchErrors.js";
 import { DEFAULT_MAX_PAGE_BYTES } from "./fetch/fetchPage.js";
-import { localSnapshot, type LocalSiteFiles } from "./localSnapshot.js";
+import {
+  localPageUrl,
+  localSnapshot,
+  pageUrlAdvisory,
+  type LocalPageUrl,
+  type LocalSiteFiles,
+} from "./localSnapshot.js";
 import { batchBlockedGuidance, blockedGuidance } from "./report/renderFetchError.js";
 import { renderJson } from "./report/renderJson.js";
 import { renderText } from "./report/renderText.js";
@@ -182,13 +188,17 @@ async function auditOne(targets: string[], opts: CliOptions): Promise<AuditResul
       throw new UsageError("--stdin reads the page from standard input; give no target and no --file");
     }
     const html = await readStdin(opts.maxBytes ?? DEFAULT_MAX_PAGE_BYTES);
-    return auditSnapshot(localSnapshot(html, singlePageUrl(opts, "stdin.html"), readSiteFiles(opts)));
+    return auditLocal(html, opts, operatorUrl(opts), "http://localhost/stdin.html");
   }
   const [target] = targets;
   if (target === undefined) throw new UsageError("missing target: a URL, files with --file, or --stdin");
   if (opts.file) {
-    const html = readFileSync(target, "utf8");
-    return auditSnapshot(localSnapshot(html, singlePageUrl(opts, basename(target), target), readSiteFiles(opts)));
+    return auditLocal(
+      readFileSync(target, "utf8"),
+      opts,
+      operatorUrl(opts, target),
+      `http://localhost/${basename(target)}`,
+    );
   }
   if (targets.length > 1) throw new UsageError("one URL at a time; for several, list them in a file and use --urls");
   return audit(target, {
@@ -199,13 +209,24 @@ async function auditOne(targets: string[], opts: CliOptions): Promise<AuditResul
   });
 }
 
-/** --url wins; with --base-url the file path is mapped; otherwise http://localhost/<name>. */
-function singlePageUrl(opts: CliOptions, name: string, path?: string): string {
-  if (opts.url !== undefined) return opts.url;
+/**
+ * One local page: --url, else its canonical URL, else the fallback; the
+ * report says which was used.
+ */
+function auditLocal(html: string, opts: CliOptions, given: LocalPageUrl | undefined, fallback: string): AuditResult {
+  const pageUrl = localPageUrl(html, given, fallback);
+  const result = auditSnapshot(localSnapshot(html, pageUrl.url, readSiteFiles(opts)));
+  const advisory = pageUrlAdvisory(pageUrl);
+  return advisory === null ? result : { ...result, advisories: [advisory, ...result.advisories] };
+}
+
+/** The URL the operator chose: --url, or the file's path mapped onto --base-url. */
+function operatorUrl(opts: CliOptions, path?: string): LocalPageUrl | undefined {
+  if (opts.url !== undefined) return { url: opts.url, source: "--url" };
   if (opts.baseUrl !== undefined && path !== undefined) {
-    return urlForFile(opts.baseUrl, relative(process.cwd(), path).split(sep).join("/"));
+    return { url: urlForFile(opts.baseUrl, relative(process.cwd(), path).split(sep).join("/")), source: "--base-url" };
   }
-  return `http://localhost/${name}`;
+  return undefined;
 }
 
 /** Site-level files are read once, then shared by every page. */
