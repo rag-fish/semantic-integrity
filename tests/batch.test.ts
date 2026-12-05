@@ -9,6 +9,7 @@ import { runBatch } from "../src/batch/runBatch.js";
 import { batchExitCode, type BatchItem } from "../src/batch/tally.js";
 import { urlForFile } from "../src/batch/urlForFile.js";
 import { UsageError } from "../src/batch/usageError.js";
+import { SCHEMA_VERSION } from "../src/types.js";
 import { loadFixture } from "./helpers.js";
 
 const SITE = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "site");
@@ -171,7 +172,7 @@ describe("file batch over the fixture site", () => {
     const { output } = await run(items(), "jsonl", 50);
     const lines = output.trimEnd().split("\n").map((line) => JSON.parse(line));
     expect(lines.map((line) => line.type)).toEqual(["page", "page", "page", "page", "summary"]);
-    expect(lines[0]).toMatchObject({ source: join(SITE, "blog/2026/launch-notes.htm"), schemaVersion: "2.2.0", verdict: "PASS" });
+    expect(lines[0]).toMatchObject({ source: join(SITE, "blog/2026/launch-notes.htm"), schemaVersion: SCHEMA_VERSION, verdict: "PASS" });
     expect(lines[4]).toMatchObject({ type: "summary", fail: 1, failUnder: 50, belowFailUnder: 2 });
   });
 

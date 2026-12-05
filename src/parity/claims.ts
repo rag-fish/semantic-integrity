@@ -25,6 +25,8 @@ export interface Claim {
   layer: string;
   fact: Fact;
   strict: boolean;
+  /** From hidden UI chrome: reported as info at most, never a warning or contradiction. */
+  infoOnly?: boolean;
 }
 
 /** Text-bearing name claims (brand, FAQ questions) checked by substring. */
@@ -153,7 +155,11 @@ function metaClaims(meta: Record<string, string>): Claim[] {
 function hiddenBlockClaims(parsed: ParsedPage): Claim[] {
   return parsed.hiddenBlocks
     .filter((block) => (MACHINE_ONLY_KINDS.has(block.kind) || block.kind === "custom-tag") && !block.nonProse)
-    .flatMap((block) => textClaims(`${block.kind} ${block.where}`, block.text, ["price", "availability", "date", "quantity"]));
+    .flatMap((block) =>
+      textClaims(`${block.kind} ${block.where}`, block.text, ["price", "availability", "date", "quantity"]).map((claim) =>
+        block.uiChrome ? { ...claim, strict: false, infoOnly: true } : claim,
+      ),
+    );
 }
 
 function textClaims(layer: string, text: string, kinds: Fact["kind"][]): Claim[] {

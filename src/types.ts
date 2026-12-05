@@ -152,6 +152,12 @@ export interface HiddenBlock {
    * still scanned for injection.
    */
   nonProse?: boolean;
+  /**
+   * Heuristic: navigation or shopping UI (menus, cart, dialogs, variant
+   * pickers, every <template>). Excluded from the machine-only ratio; facts
+   * in it are info at most; still scanned for injection.
+   */
+  uiChrome?: boolean;
 }
 
 /**
@@ -267,7 +273,7 @@ export interface AiAccessReport {
  * Version of the JSON output shape (docs/json-output.md). Bump the major
  * version on breaking changes, the minor version on additions.
  */
-export const SCHEMA_VERSION = "2.2.0";
+export const SCHEMA_VERSION = "2.3.0";
 
 /** One non-visible layer as summarized in the report (text omitted). */
 export interface LayerSummary {
@@ -276,6 +282,8 @@ export interface LayerSummary {
   words: number;
   /** Present (true) when the prose gate set the block aside as data. */
   nonProse?: boolean;
+  /** Present (true) for hidden navigation/shopping UI and <template> blocks. */
+  uiChrome?: boolean;
 }
 
 export interface AuditResult {

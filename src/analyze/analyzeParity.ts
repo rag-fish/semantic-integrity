@@ -72,7 +72,7 @@ export function analyzeParity(input: ParityInput): AnalyzerReport {
   // Injection findings lead the list; the scorer's integrity gate, not this
   // analyzer, decides their effect on the total (ADR-0004 addendum A).
   const findings: Finding[] = injections.map(injectionFinding);
-  findings.push(...nonProseNotice(parsed));
+  findings.push(...nonProseNotice(parsed), ...uiChromeNotice(parsed));
   if (comparison.compared === 0) return notApplicable(parsed, comparison, findings);
 
   let earned = scoreComparison(comparison, findings);
@@ -136,6 +136,22 @@ function visibleFacts(parsed: ParsedPage, claims: Claim[]): VisibleFacts {
   return { text: normalizeText(visibleText), facts, referencePrices, anchoredLayers };
 }
 
+/** One unscored line for hidden UI chrome set aside from the ratio. */
+function uiChromeNotice(parsed: ParsedPage): Finding[] {
+  const blocks = parsed.hiddenBlocks.filter((block) => block.uiChrome && MACHINE_ONLY_KINDS.has(block.kind));
+  if (blocks.length === 0) return [];
+  const words = blocks.reduce((sum, block) => sum + wordCount(block.text), 0);
+  const where = blocks.slice(0, 3).map((block) => `${block.kind} ${block.where}`);
+  const more = blocks.length > 3 ? ` (+${blocks.length - 3} more)` : "";
+  return [
+    info(
+      "parity.ui-chrome",
+      `${blocks.length} hidden UI block(s) (navigation, cart, dialogs, templates; ${words} words) excluded from the machine-only ratio`,
+      `${where.join(", ")}${more}`,
+    ),
+  ];
+}
+
 function compare(claims: Claim[], names: NameClaim[], visible: VisibleFacts): Comparison {
   const result: Comparison = { compared: 0, contradictions: [], unsupported: [], notShown: [] };
   for (const claim of claims) compareClaim(claim, visible, result);
@@ -156,6 +172,11 @@ function compareClaim(claim: Claim, visible: VisibleFacts, result: Comparison): 
 
   if (shown) {
     result.compared += 1;
+    return;
+  }
+  if (claim.infoOnly) {
+    const message = `${capitalize(claim.fact.kind)} in hidden UI chrome (menu, cart, dialog, template) is not shown on the page`;
+    result.notShown.push(inLayer(info(`parity.ui-chrome.${claim.fact.kind}`, message, detail), claim.layer));
     return;
   }
   if (claim.fact.kind === "price" && !shown && priceAnchored(claim, visible, result)) return;
@@ -240,11 +261,14 @@ function scoreRatio(parsed: ParsedPage, findings: Finding[]): number {
   // developer notes and screen-reader text are too common (and legitimate)
   // to count toward the volume ratio.
   const machineWords = parsed.hiddenBlocks
-    .filter((block) => MACHINE_ONLY_KINDS.has(block.kind) && !RATIO_EXCLUDED_KINDS.has(block.kind) && !block.nonProse)
+    .filter(
+      (block) =>
+        MACHINE_ONLY_KINDS.has(block.kind) && !RATIO_EXCLUDED_KINDS.has(block.kind) && !block.nonProse && !block.uiChrome,
+    )
     .reduce((sum, block) => sum + wordCount(block.text), 0);
   const visibleWords = wordCount(parsed.visibleText);
   const ratio = machineWords === 0 ? 0 : machineWords / Math.max(visibleWords, 1);
-  const detail = `machine-only words=${machineWords}, visible words=${visibleWords} (comments, sr-only and non-prose excluded)`;
+  const detail = `machine-only words=${machineWords}, visible words=${visibleWords} (comments, sr-only, non-prose and UI chrome excluded)`;
   const label = `Machine-only text is ${Math.round(ratio * 100)}% of visible text`;
 
   if (machineWords < RATIO_MIN_WORDS) {

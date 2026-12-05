@@ -1,6 +1,6 @@
 # JSON output (`--json`)
 
-`schemaVersion`: **2.2.0**. The major version changes on breaking changes
+`schemaVersion`: **2.3.0**. The major version changes on breaking changes
 (removed or renamed fields, changed meaning); the minor version changes on
 additions. Types are defined in `src/types.ts` (`AuditResult`).
 
@@ -10,7 +10,7 @@ additions. Types are defined in `src/types.ts` (`AuditResult`).
 
 | Field | Type | Notes |
 |---|---|---|
-| `schemaVersion` | `"2.2.0"` | |
+| `schemaVersion` | `"2.3.0"` | |
 | `verdict` | `"PASS"` \| `"FAIL"` | `FAIL` when the integrity gate fired (manipulation found). `PASS` only means it did not; it is not a quality rating. |
 | `url` | string | URL as requested |
 | `finalUrl` | string | URL after redirects |
@@ -19,7 +19,7 @@ additions. Types are defined in `src/types.ts` (`AuditResult`).
 | `score` | `{ total, uncappedTotal, gate, byCategory[] }` | `total` is after the gate; `gate` is `null` or `{ reason: "injection", cap: 20, findingIds[] }`; `byCategory[]`: `{ category, earned, possible }`, `possible` may vary by page type |
 | `findings` | `Finding[]` | scoring findings: metadata, structured-data, content, integrity, parity |
 | `advisories` | string[] | measurement-limit notices (e.g. client-rendered page) |
-| `parity` | `{ layers: { kind, where, words, nonProse? }[] }` | non-visible layers that were found. `kind` adds `css-hidden` and `sr-only` in 2.1.0 (heuristic CSS detection); their `where` ends with `[css <selector>, heuristic]`. `nonProse: true` (2.2.0) marks a hidden block set aside as data by the prose gate |
+| `parity` | `{ layers: { kind, where, words, nonProse?, uiChrome? }[] }` | non-visible layers that were found. `kind` adds `css-hidden` and `sr-only` in 2.1.0 (heuristic CSS detection); their `where` ends with `[css <selector>, heuristic]`. `nonProse: true` (2.2.0) marks a hidden block set aside as data by the prose gate; `uiChrome: true` (2.3.0) marks hidden navigation/shopping UI and `<template>` blocks |
 | `aiAccess` | `AiAccessReport` | non-scoring, see below |
 | `standards` | `Finding[]` | non-scoring: llms.txt conformance, UCP, WebMCP |
 
@@ -77,11 +77,19 @@ prints at most 10 lines per section.
 | `parity.machine-only.<price\|quantity\|date\|availability\|brand\|faq>` | warn | a claim appears only in a machine layer |
 | `parity.not-shown.<availability\|date>` | info | a structured value commonly left off the visible page; not penalized |
 | `parity.not-shown.price` | info | (0.2.1) a price that is not the visible current price while another price in the same layer is (variants, low/high) |
+| `parity.ui-chrome` | info | (2.3.0) hidden UI chrome excluded from the machine-only ratio (heuristic, unscored) |
+| `parity.ui-chrome.<kind>` | info | (2.3.0) a fact inside hidden UI chrome; never a warning or contradiction |
 | `parity.reference-price` | info | (0.2.1) a machine price equal to a struck-through / "was" / compare-at price on the page |
 | `parity.injection.<pattern-id>` | critical | manipulation pattern in a machine layer (see `src/data/injectionPatterns.ts`) |
 | `parity.consistency`, `parity.support`, `parity.hidden-ratio` | pass/warn/fail/info | scoring checks |
 | `parity.non-prose` | info | hidden block(s) that read as data, not prose; excluded from claims and the ratio (heuristic, unscored) |
 | `parity.not-applicable` | info | no comparable machine claim; the parity entry in `score.byCategory` has `possible: 0` (ratio finding then says "not scored") |
+
+## Changes in 2.3.0 (0.2.1)
+
+- `parity.layers[].uiChrome`, findings `parity.ui-chrome`,
+  `parity.ui-chrome.<kind>`, `parity.reference-price`, and
+  `parity.not-shown.price` (ADR-0004 addenda E and F).
 
 ## Changes in 2.2.0
 

@@ -32,6 +32,13 @@ Each pattern is reproduced by a minimal synthetic fixture in
 - **Offline page URL**: `--file`/`--stdin` without `--url` audits the page
   as its absolute `<link rel="canonical">` URL and says so in an advisory.
   The operator's `--url`/`--base-url` still wins.
+- **Hidden UI chrome** (heuristic): `<template>` and hidden elements in or
+  named after navigation, header, footer, dialogs, drawers, menus, cart,
+  popups, modals, toasts, quick-buy/quick-view, variants and swatches are
+  excluded from the machine-only ratio. Their facts are info only. They are
+  still scanned for injection, and 80+ words of hidden prose is never
+  chrome (ADR-0004 addendum F). JSON `schemaVersion` 2.3.0
+  (`layers[].uiChrome`).
 
 ### Removed
 - The unused `zod` dependency. Its only use, a Product shape check, was
