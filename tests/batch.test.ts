@@ -120,7 +120,7 @@ describe("file batch over the fixture site", () => {
       pass: 3,
       fail: 1,
       errors: 0,
-      scores: { min: 9, median: 59, mean: 56.3, max: 98 },
+      scores: { min: 9, median: 60, mean: 57.3, max: 100 },
       distribution: [
         { range: "0–19", pages: 1 },
         { range: "20–39", pages: 1 },
@@ -129,7 +129,8 @@ describe("file batch over the fixture site", () => {
         { range: "80–100", pages: 2 },
       ],
     });
-    expect(summary.topFindings[0]).toEqual({ id: "metadata.llmstxt", pages: 4 });
+    // Offline without --llms-txt, llms.txt is "not checked", never a warning (0.2.1).
+    expect(summary.topFindings.map((f) => f.id)).not.toContain("metadata.llmstxt");
     expect(batchExitCode(summary)).toBe(1);
 
     // Long absolute paths are shortened from the left ("…site/index.html").
@@ -141,9 +142,9 @@ describe("file batch over the fixture site", () => {
       [expect.stringMatching(/injected\.html$/), "product"],
     ]);
     expect(rows.map((row) => row.split(/\s{2,}/).slice(2, 4))).toEqual([
-      ["98", "PASS"],
+      ["100", "PASS"],
       ["9", "PASS"],
-      ["98", "PASS"],
+      ["100", "PASS"],
       ["20", "FAIL"],
     ]);
     expect(output).toMatch(/^Batch audit: 4 page\(s\) — 3 PASS, 1 FAIL, 0 ERROR/);
@@ -177,10 +178,10 @@ describe("file batch over the fixture site", () => {
   });
 
   it("turns --fail-under into exit 1 and an unreadable file into exit 2", async () => {
-    const passing = files().filter((file) => !file.path.includes("injected") && !file.path.endsWith("index.html"));
+    const passing = files().filter((file) => !file.path.includes("injected"));
     const audit = (list = passing) => auditFiles(list, { baseUrl: "https://example.com", site: {}, maxBytes: 5_000_000 });
     expect(batchExitCode((await run(audit())).summary)).toBe(0);
-    expect(batchExitCode((await run(audit(), "text", 99)).summary)).toBe(1);
+    expect(batchExitCode((await run(audit(), "text", 50)).summary)).toBe(1);
 
     const missing = [...passing, { path: join(SITE, "gone.html"), relative: "gone.html" }];
     const { summary, output } = await run(audit(missing));

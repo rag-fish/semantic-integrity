@@ -52,6 +52,11 @@ export interface AnalyzerReport {
 
 export interface LlmsTxtResult {
   present: boolean;
+  /**
+   * False when the file was not looked for (offline audit without
+   * --llms-txt). Absent means it was checked.
+   */
+  checked?: boolean;
   url: string;
   statusCode?: number;
   /** File body when present (size-capped at the fetch boundary). */
@@ -98,6 +103,11 @@ export interface PageSnapshot {
   ucpProfile?: FetchedResource;
   /** Same-origin linked stylesheets (at most 5), read for CSS-hidden detection. */
   stylesheets?: FetchedResource[];
+  /**
+   * True for HTML that was not fetched (--file, --stdin): site files that
+   * were not supplied are "not checked (offline)", never "missing".
+   */
+  offline?: boolean;
 }
 
 export interface Heading {

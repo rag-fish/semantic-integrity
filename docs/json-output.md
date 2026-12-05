@@ -87,6 +87,11 @@ prints at most 10 lines per section.
 
 ## Changes in 2.3.0 (0.2.1)
 
+- Offline audits (`--file`, `--stdin`): a site file that was not supplied is
+  "not checked". `metadata.llmstxt` is then `info` and its 2 points leave
+  `possible`. The standards finding `standards.offline-not-checked` lists
+  what was not checked. Live audits are unchanged.
+
 - `parity.layers[].uiChrome`, findings `parity.ui-chrome`,
   `parity.ui-chrome.<kind>`, `parity.reference-price`, and
   `parity.not-shown.price` (ADR-0004 addenda E and F).

@@ -24,7 +24,7 @@ describe("CLI --stdin", { timeout: 30_000 }, () => {
     expect(status).toBe(0);
     const result = JSON.parse(stdout);
     expect(result.finalUrl).toBe("https://example.com/products/tote");
-    expect(result.score.total).toBe(98);
+    expect(result.score.total).toBe(100);
   });
 
   it("refuses a target together with --stdin", () => {
@@ -47,7 +47,7 @@ describe("CLI file batch", { timeout: 30_000 }, () => {
     const { status, stdout } = cli(["--file", "-r", SITE, "--base-url", "https://example.com"], "");
     expect(status).toBe(1);
     expect(stdout).toMatch(/^Batch audit: 4 page\(s\) — 3 PASS, 1 FAIL, 0 ERROR/);
-    expect(stdout).toMatch(/Most frequent findings \(pages\): metadata\.llmstxt ×4/);
+    expect(stdout).toMatch(/Most frequent findings \(pages\): content\./);
   });
 
   it("exits 0 for a passing batch and prints full reports with --details", () => {
@@ -55,7 +55,7 @@ describe("CLI file batch", { timeout: 30_000 }, () => {
     const { status, stdout } = cli(args, "");
     expect(status).toBe(0);
     expect(stdout.match(/^=== /gm)).toHaveLength(3);
-    expect(stdout).toContain("LLM Readiness Score: 98/100");
+    expect(stdout).toContain("LLM Readiness Score: 100/100");
   });
 
   it("streams JSONL: one line per page, then the summary", () => {

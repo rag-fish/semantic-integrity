@@ -109,6 +109,7 @@ semantic-integrity https://example.com --user-agent "acme-audit/1.0 (+https://ac
 
 # offline: audit a local file, with optional site files, no network at all
 # (without --url, the page's own <link rel="canonical"> is used as its URL)
+# (site files you do not pass are reported "not checked (offline)", not missing)
 semantic-integrity --file page.html --url https://example.com/products/tote \
   --llms-txt llms.txt --robots-txt robots.txt
 

@@ -12,7 +12,7 @@ export interface LocalSiteFiles {
 /**
  * A PageSnapshot for HTML that was not fetched (a file or stdin): the same
  * input a live audit produces, with site resources taken from `site`.
- * Resources not supplied count as "not checked".
+ * Resources not supplied are "not checked (offline)": no points, no warning.
  */
 export function localSnapshot(html: string, url: string, site: LocalSiteFiles): PageSnapshot {
   const pageUrl = validateUrl(url);
@@ -26,11 +26,13 @@ export function localSnapshot(html: string, url: string, site: LocalSiteFiles): 
     fetchedAt: new Date().toISOString(),
     llmsTxt: {
       present: site.llmsTxt !== undefined,
+      ...(site.llmsTxt === undefined ? { checked: false } : {}),
       url: new URL("/llms.txt", pageUrl).toString(),
       body: site.llmsTxt,
     },
     robotsTxt: resource(site.robotsTxt, "/robots.txt"),
     ucpProfile: resource(site.ucpProfile, "/.well-known/ucp"),
+    offline: true,
   };
 }
 

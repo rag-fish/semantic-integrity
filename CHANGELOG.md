@@ -39,6 +39,11 @@ Each pattern is reproduced by a minimal synthetic fixture in
   still scanned for injection, and 80+ words of hidden prose is never
   chrome (ADR-0004 addendum F). JSON `schemaVersion` 2.3.0
   (`layers[].uiChrome`).
+- **Offline honesty**: in `--file`/`--stdin` mode, llms.txt, robots.txt and
+  the UCP profile are "not checked (offline)" unless `--llms-txt`,
+  `--robots-txt` or `--ucp-profile` is given. Before, a missing llms.txt
+  was a warning that cost 2 points. Now it is an info line, and its points
+  leave the budget. A standards info line lists what was not checked.
 
 ### Removed
 - The unused `zod` dependency. Its only use, a Product shape check, was

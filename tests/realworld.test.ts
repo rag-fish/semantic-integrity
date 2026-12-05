@@ -5,7 +5,7 @@ import { auditSnapshot } from "../src/index.js";
 import { localPageUrl, localSnapshot, pageUrlAdvisory } from "../src/localSnapshot.js";
 import { extractPrices, parseAmount } from "../src/parity/facts.js";
 import { parsePage } from "../src/parse/parsePage.js";
-import { loadFixture } from "./helpers.js";
+import { loadFixture, snapshotFrom } from "./helpers.js";
 
 /**
  * Patterns seen on real storefronts, reproduced with minimal synthetic
@@ -198,5 +198,39 @@ describe("4. hidden UI chrome", () => {
     );
     const report = analyzeParity({ parsed: parsePage(html), llmsTxtNotes: [] });
     expect(report.findings.some((f) => f.severity === "critical")).toBe(true);
+  });
+});
+
+describe("5. offline honesty", () => {
+  const offline = (site = {}) => auditSnapshot(localSnapshot(loadFixture("good-page.html"), "https://example.com/p", site));
+  const finding = (result: ReturnType<typeof offline>, id: string) =>
+    [...result.findings, ...result.standards].find((f) => f.id === id);
+
+  it("reports unsupplied site files as not checked: no warning, no points at stake", () => {
+    const result = offline();
+    expect(finding(result, "metadata.llmstxt")).toMatchObject({ severity: "info", message: expect.stringMatching(/not checked \(offline/) });
+    expect(result.score.byCategory.find((c) => c.category === "metadata")).toMatchObject({ earned: 20, possible: 20 });
+    expect(finding(result, "standards.offline-not-checked")?.detail).toBe(
+      "llms.txt (--llms-txt), robots.txt (--robots-txt), /.well-known/ucp (--ucp-profile)",
+    );
+    expect(result.aiAccess.robotsStatus).toBe("not-checked");
+    const siteWarnings = [...result.findings, ...result.standards].filter(
+      (f) => (f.severity === "warn" || f.severity === "fail") && /llms|robots|ucp/.test(f.id),
+    );
+    expect(siteWarnings).toEqual([]);
+  });
+
+  it("checks what is supplied and lists only the rest", () => {
+    const result = offline({ llmsTxt: loadFixture("llms/valid.txt"), robotsTxt: loadFixture("robots/allow-all.txt") });
+    expect(finding(result, "metadata.llmstxt")?.severity).toBe("pass");
+    expect(result.score.byCategory.find((c) => c.category === "metadata")).toMatchObject({ earned: 22, possible: 22 });
+    expect(result.aiAccess.robotsStatus).toBe("ok");
+    expect(finding(result, "standards.offline-not-checked")?.detail).toBe("/.well-known/ucp (--ucp-profile)");
+  });
+
+  it("keeps the live-audit rule: a fetched site without llms.txt is a warning", () => {
+    const live = auditSnapshot(snapshotFrom("good-page.html"));
+    expect(live.findings.find((f) => f.id === "metadata.llmstxt")?.severity).toBe("warn");
+    expect(live.standards.find((f) => f.id === "standards.offline-not-checked")).toBeUndefined();
   });
 });
