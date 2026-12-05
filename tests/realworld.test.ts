@@ -234,3 +234,28 @@ describe("5. offline honesty", () => {
     expect(live.standards.find((f) => f.id === "standards.offline-not-checked")).toBeUndefined();
   });
 });
+
+describe("6. provenance by page type", () => {
+  const provenance = (html: string, url: string) =>
+    auditSnapshot(localSnapshot(html, url, {})).findings.find((f) => f.id === "integrity.provenance")?.severity;
+  const ld = (node: object) => `<html><head><script type="application/ld+json">${JSON.stringify(node)}</script></head><body><h1>X</h1></body></html>`;
+
+  it("accepts Product.brand with a name on a product page (fixture)", () => {
+    expect(provenance(loadFixture("realworld/product-brand-provenance.html"), "https://shop.example.com/products/mug")).toBe("pass");
+  });
+
+  it.each([
+    ["brand Organization with a name", { "@type": "Product", name: "X", brand: { "@type": "Organization", name: "Acme" } }, "pass"],
+    ["offers.seller", { "@type": "Product", name: "X", offers: { "@type": "Offer", price: "1", seller: { "@type": "Organization", name: "Shop" } } }, "pass"],
+    ["ProductGroup brand", { "@type": "ProductGroup", name: "X", brand: { "@type": "Brand", name: "Acme" } }, "pass"],
+    ["a brand without a name", { "@type": "Product", name: "X", brand: { "@type": "Brand" } }, "fail"],
+    ["a bare brand string", { "@type": "Product", name: "X", brand: "Acme" }, "fail"],
+  ])("product page with %s → %s", (_label, node, expected) => {
+    expect(provenance(ld(node), "https://shop.example.com/products/x")).toBe(expected);
+  });
+
+  it("keeps the stricter rule for articles: a brand is not an author or publisher", () => {
+    const article = { "@type": "Article", headline: "X", brand: { "@type": "Brand", name: "Acme" } };
+    expect(provenance(ld(article), "https://example.com/blog/x")).toBe("fail");
+  });
+});

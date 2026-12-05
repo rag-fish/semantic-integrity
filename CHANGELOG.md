@@ -45,6 +45,12 @@ Each pattern is reproduced by a minimal synthetic fixture in
   was a warning that cost 2 points. Now it is an info line, and its points
   leave the budget. A standards info line lists what was not checked.
 
+### Changed
+- **Product provenance** (rubric, ADR-0006 addendum B): a named JSON-LD
+  brand (`Brand`/`Organization` with `name`, also on a ProductGroup) or an
+  offer's named `seller` now satisfies provenance on product pages.
+  Articles keep the Organization/author/publisher rule.
+
 ### Removed
 - The unused `zod` dependency. Its only use, a Product shape check, was
   replaced by the ProductGroup-aware lookup.

@@ -1,5 +1,13 @@
 import type { AnalyzerReport, Finding, PageType, ParsedPage } from "../types.js";
-import { flattenNodes, hasType, primaryProduct, productOffers, typesOf, type JsonLdNode } from "../schema/jsonld.js";
+import {
+  flattenNodes,
+  hasType,
+  primaryProduct,
+  productOffers,
+  productProperty,
+  typesOf,
+  type JsonLdNode,
+} from "../schema/jsonld.js";
 
 const CATEGORY = "integrity" as const;
 const NAME_POINTS = 10;
@@ -20,7 +28,7 @@ const NAMED_ENTITY_TYPES: Partial<Record<PageType, readonly string[]>> = {
  *
  * | Check (pts)          | product         | article       | docs           | category/other |
  * | name consistency (10)| Product.name    | headline      | headline/name  | dropped        |
- * | provenance (5)       | yes             | yes           | yes            | yes            |
+ * | provenance (5)       | + brand/seller  | yes           | yes            | yes            |
  * | claim (5)            | offers present  | datePublished | dropped        | dropped        |
  */
 export function analyzeIntegrity(parsed: ParsedPage, pageType: PageType): AnalyzerReport {
@@ -34,11 +42,13 @@ export function analyzeIntegrity(parsed: ParsedPage, pageType: PageType): Analyz
     earned += checkName(expectedName(nodes, pageType), parsed.visibleText, pageType, findings);
   }
 
-  if (hasProvenance(nodes)) {
+  const provenance = provenanceOf(nodes, pageType);
+  if (provenance !== null) {
     earned += PROVENANCE_POINTS;
-    findings.push(pass("integrity.provenance", "Provenance signal present (organization/author/publisher)"));
+    findings.push(pass("integrity.provenance", `Provenance signal present (${provenance})`));
   } else {
-    findings.push(fail("integrity.provenance", "Weak provenance: no organization, author, or publisher"));
+    const expected = pageType === "product" ? "organization, author, publisher, named brand or seller" : "organization, author, or publisher";
+    findings.push(fail("integrity.provenance", `Weak provenance: no ${expected}`));
   }
 
   if (pageType === "product") {
@@ -99,13 +109,31 @@ function checkDatePublished(nodes: JsonLdNode[], findings: Finding[]): number {
   return 0;
 }
 
-function hasProvenance(nodes: JsonLdNode[]): boolean {
-  return nodes.some(
-    (node) =>
-      hasType(node, "Organization") ||
-      node["author"] !== undefined ||
-      node["publisher"] !== undefined,
-  );
+/**
+ * Who stands behind the page. Every page type accepts an Organization node,
+ * an author or a publisher. A product page also accepts its named brand
+ * (Brand/Organization) or an offer's seller: on a brand's own store that is
+ * the provenance a shopper relies on (ADR-0006 addendum B). Articles keep
+ * the stricter rule, since a brand does not author an article.
+ */
+function provenanceOf(nodes: JsonLdNode[], pageType: PageType): string | null {
+  if (nodes.some((node) => hasType(node, "Organization") || node["author"] !== undefined || node["publisher"] !== undefined)) {
+    return "organization/author/publisher";
+  }
+  if (pageType !== "product") return null;
+  const product = primaryProduct(nodes);
+  if (product === null) return null;
+  if (namedParty(productProperty(product, "brand"), ["brand", "organization"])) return "named brand";
+  const sellers = productOffers(product).map((offer) => offer["seller"]);
+  return sellers.some((seller) => namedParty(seller, ["organization", "person"])) ? "offer seller" : null;
+}
+
+/** A JSON-LD node of one of `types` that carries a non-empty name. */
+function namedParty(value: unknown, types: string[]): boolean {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const node = value as JsonLdNode;
+  const name = node["name"];
+  return typesOf(node).some((type) => types.includes(type)) && typeof name === "string" && name.trim() !== "";
 }
 
 function capitalize(value: string): string {
