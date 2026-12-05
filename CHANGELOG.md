@@ -4,6 +4,19 @@ All notable changes to this project are documented here. This project
 follows [Semantic Versioning](https://semver.org/); the JSON output has its
 own `schemaVersion` (see `docs/json-output.md`).
 
+## [0.2.1] — unreleased
+
+Tuning from offline (`--file`) runs on saved product pages of five brands.
+Each pattern is reproduced by a minimal synthetic fixture in
+`tests/fixtures/realworld/`; no third-party HTML is in the repository.
+
+### Fixed
+- **Price normalization** (heuristic): full-width yen signs, digits and
+  punctuation (`￥２９９，２００（税込）`) are normalized (Unicode NFKC) before
+  matching, so they compare equal to `¥299,200`, `299,200円`, JSON-LD
+  `299200` / `299200.0` and meta `299,200`. A plain or narrow no-break space
+  now works as a thousands separator (`1 234,56 €`).
+
 ## [0.2.0] — 2026-12-05
 
 Representation Parity becomes the core principle: every machine-facing layer
