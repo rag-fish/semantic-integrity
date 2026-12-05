@@ -156,6 +156,15 @@ export interface ParsedPage {
   renderingHint: RenderingHint;
 }
 
+export type PageType = "product" | "article" | "docs" | "category" | "other";
+
+/** Heuristic page classification (ADR-0006) and the signals that decided it. */
+export interface PageTypeResult {
+  type: PageType;
+  signals: string[];
+  heuristic: true;
+}
+
 export interface CategoryScore {
   category: Category;
   earned: number;
@@ -201,6 +210,8 @@ export interface AuditResult {
   url: string;
   finalUrl: string;
   fetchedAt: string;
+  /** Heuristic page type; decides which type-specific checks apply (ADR-0006). */
+  pageType: PageTypeResult;
   score: LLMReadinessScore;
   findings: Finding[];
   /**

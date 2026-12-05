@@ -1,5 +1,6 @@
 import { analyzeAiAccess } from "./analyze/analyzeAiAccess.js";
 import { analyzeContent } from "./analyze/analyzeContent.js";
+import { detectPageType } from "./analyze/detectPageType.js";
 import { analyzeIntegrity } from "./analyze/analyzeIntegrity.js";
 import { analyzeLlmsTxt } from "./analyze/analyzeLlmsTxt.js";
 import { analyzeParity } from "./analyze/analyzeParity.js";
@@ -27,12 +28,13 @@ export async function audit(rawUrl: string, options: FetchOptions = {}): Promise
  */
 export function auditSnapshot(snapshot: PageSnapshot): AuditResult {
   const parsed = parsePage(snapshot.html);
+  const pageType = detectPageType(parsed, snapshot.finalUrl);
 
   const reports = [
     analyzeMetadata(parsed, snapshot),
-    analyzeStructuredData(parsed),
+    analyzeStructuredData(parsed, pageType.type),
     analyzeContent(parsed),
-    analyzeIntegrity(parsed),
+    analyzeIntegrity(parsed, pageType.type),
     analyzeParity({ parsed, llmsTxtNotes: llmsTxtNotesFor(snapshot) }),
   ];
 
@@ -51,6 +53,7 @@ export function auditSnapshot(snapshot: PageSnapshot): AuditResult {
     url: snapshot.requestedUrl,
     finalUrl: snapshot.finalUrl,
     fetchedAt: snapshot.fetchedAt,
+    pageType,
     score: computeScore(reports),
     findings: reports.flatMap((r) => r.findings),
     advisories,
