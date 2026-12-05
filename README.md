@@ -224,19 +224,33 @@ deliberately not detected: it documents no public signal on a merchant site.
 
 ```mermaid
 flowchart TD
-    A[Target URL] --> B[validateUrl]
-    B --> C[fetchPage: page + llms.txt + robots.txt + /.well-known/ucp]
-    C --> D[parsePage: visible text, hidden layers, meta, JSON-LD]
+    subgraph inputs[Inputs]
+        U["URL"]
+        L["--urls list"]
+        F["--file [-r] files and directories"]
+        I["--stdin"]
+    end
+    U & L --> FP["fetch each page<br/>(honest User-Agent, pauses, Retry-After)"]
+    U & L --> SR["site resources, once per origin<br/>robots.txt · llms.txt · llms-full.txt · /.well-known/ucp"]
+    F & I --> LH["local HTML; page URL from<br/>--url · --base-url · its canonical"]
+    F & I --> SF["site files, read once<br/>--llms-txt · --robots-txt · --ucp-profile<br/>(missing: not checked, offline)"]
+    FP & SR & LH & SF --> S[PageSnapshot]
+    S --> D["parsePage: visible text, hidden layers, meta, JSON-LD"]
     D --> T[detectPageType]
     T --> E2[analyzeStructuredData]
     T --> E4[analyzeIntegrity]
     D --> E1[analyzeMetadata]
     D --> E3[analyzeContent]
     D --> E5[analyzeParity]
-    E1 & E2 & E3 & E4 & E5 --> F[computeScore]
-    D --> N1[analyzeAiAccess]
-    D --> N2[analyzeLlmsTxt + analyzeAgentStandards]
-    F & N1 & N2 --> G[renderText / renderJson]
+    E1 & E2 & E3 & E4 & E5 --> C[computeScore]
+    C --> G{"integrity gate:<br/>manipulation found?"}
+    G -- "yes: cap at 20, verdict FAIL" --> R[AuditResult]
+    G -- no --> R
+    D --> N["non-scoring: AI access policy,<br/>llms.txt and agent standards"]
+    N --> R
+    R --> O1["text"]
+    R --> O2["json (one page)"]
+    R --> O3["jsonl (batch: one line per page + summary)"]
 ```
 
 ## Model-driven by design
