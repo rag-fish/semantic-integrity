@@ -39,6 +39,9 @@ Each pattern is reproduced by a minimal synthetic fixture in
   still scanned for injection, and 80+ words of hidden prose is never
   chrome (ADR-0004 addendum F). JSON `schemaVersion` 2.3.0
   (`layers[].uiChrome`).
+- **Japanese availability phrases** (heuristic): 在庫あり and 残りわずか read
+  as in stock; 在庫切れ, 在庫なし, 売り切れ/売切れ and 入荷待ち as out of stock;
+  予約受付中 and 取り寄せ (back order) as pre-order.
 - **Offline honesty**: in `--file`/`--stdin` mode, llms.txt, robots.txt and
   the UCP profile are "not checked (offline)" unless `--llms-txt`,
   `--robots-txt` or `--ucp-profile` is given. Before, a missing llms.txt

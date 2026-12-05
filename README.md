@@ -297,7 +297,8 @@ be refused too. Check the bot manager's settings for verified AI crawlers.
 - **Large hidden blocks must read as prose.** A hidden block of 8+ words
   made mostly of numbers or tokens (widget data, coordinates) is reported
   once and otherwise ignored, except for the injection scan.
-- **Fact extraction is heuristic and English-centric.** Prices, stock
+- **Fact extraction is heuristic, English-first.** Japanese prices (full-
+  width digits, ¥/円, 税込) and stock phrases are also recognized. Prices, stock
   phrases, dates and units are matched by regular expressions. Precision is
   favored over recall, so unusual formats are missed rather than guessed:
   `2L` and `5V` (unspaced) are not read as quantities; `2 L` in a sentence is.

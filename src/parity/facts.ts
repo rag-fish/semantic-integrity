@@ -41,9 +41,16 @@ const PRICE = new RegExp(
   "gi",
 );
 
-const OUT_OF_STOCK = /\b(out of stock|sold out|not in stock|currently unavailable|no longer available)\b/gi;
-const IN_STOCK = /\b(in stock|available now)\b/gi;
-const PREORDER = /\bpre-?order\b/gi;
+/**
+ * English phrases need word boundaries; Japanese has no spaces, so its
+ * phrases are matched as written. 入荷待ち ("awaiting restock") is out of
+ * stock; 取り寄せ ("ordered from the supplier") is a back order, which this
+ * tool groups with pre-orders, as schema.org BackOrder is.
+ */
+const OUT_OF_STOCK =
+  /\b(?:out of stock|sold out|not in stock|currently unavailable|no longer available)\b|在庫切れ|在庫なし|売り切れ|売切れ|入荷待ち/gi;
+const IN_STOCK = /\b(?:in stock|available now)\b|在庫あり|残りわずか/gi;
+const PREORDER = /\bpre-?order\b|予約受付中|取り寄せ/gi;
 
 const MONTHS = [
   "january", "february", "march", "april", "may", "june",
@@ -106,8 +113,9 @@ export function extractPrices(text: string): Fact[] {
 /** Out-of-stock phrases are removed first so "not in stock" never reads as "in stock". */
 export function extractAvailability(text: string): Fact[] {
   const facts: Fact[] = [];
-  for (const match of text.matchAll(OUT_OF_STOCK)) facts.push(availability("out-of-stock", match[0]));
-  const remaining = text.replace(OUT_OF_STOCK, " ");
+  const normalized = normalizeWidth(text);
+  for (const match of normalized.matchAll(OUT_OF_STOCK)) facts.push(availability("out-of-stock", match[0]));
+  const remaining = normalized.replace(OUT_OF_STOCK, " ");
   for (const match of remaining.matchAll(IN_STOCK)) facts.push(availability("in-stock", match[0]));
   for (const match of remaining.matchAll(PREORDER)) facts.push(availability("preorder", match[0]));
   return facts;

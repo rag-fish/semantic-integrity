@@ -3,7 +3,7 @@ import { analyzeParity } from "../src/analyze/analyzeParity.js";
 import { detectPageType } from "../src/analyze/detectPageType.js";
 import { auditSnapshot } from "../src/index.js";
 import { localPageUrl, localSnapshot, pageUrlAdvisory } from "../src/localSnapshot.js";
-import { extractPrices, parseAmount } from "../src/parity/facts.js";
+import { extractAvailability, extractPrices, parseAmount } from "../src/parity/facts.js";
 import { parsePage } from "../src/parse/parsePage.js";
 import { loadFixture, snapshotFrom } from "./helpers.js";
 
@@ -257,5 +257,37 @@ describe("6. provenance by page type", () => {
   it("keeps the stricter rule for articles: a brand is not an author or publisher", () => {
     const article = { "@type": "Article", headline: "X", brand: { "@type": "Brand", name: "Acme" } };
     expect(provenance(ld(article), "https://example.com/blog/x")).toBe("fail");
+  });
+});
+
+describe("7. Japanese availability phrases", () => {
+  const availability = (text: string) => extractAvailability(text).map((f) => (f.kind === "availability" ? f.value : null));
+
+  it.each([
+    ["在庫あり", "in-stock"],
+    ["残りわずか", "in-stock"],
+    ["在庫切れ", "out-of-stock"],
+    ["売り切れ", "out-of-stock"],
+    ["入荷待ち", "out-of-stock"],
+    ["予約受付中", "preorder"],
+    ["取り寄せ", "preorder"],
+  ])("%s → %s", (text, value) => {
+    expect(availability(`サイズM ${text}`)).toEqual([value]);
+  });
+
+  it("reads several variants' stock on one page", () => {
+    expect(availability("S 在庫あり / M 残りわずか / L 売り切れ")).toEqual(["out-of-stock", "in-stock", "in-stock"]);
+  });
+
+  it("matches JSON-LD PreOrder against visible 予約受付中 (fixture)", () => {
+    const report = parity("realworld/ja-availability.html");
+    expect(ids(report, "parity.not-shown.availability")).toEqual([]);
+    expect(ids(report, "parity.contradiction")).toEqual([]);
+  });
+
+  it("reports JSON-LD InStock against a visible 売り切れ as a contradiction", () => {
+    const html = loadFixture("realworld/ja-availability.html").replace("予約受付中", "売り切れ").replace("PreOrder", "InStock");
+    const report = analyzeParity({ parsed: parsePage(html), llmsTxtNotes: [] });
+    expect(ids(report, "parity.contradiction")).toEqual(["parity.contradiction.availability"]);
   });
 });
