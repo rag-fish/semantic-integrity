@@ -86,15 +86,19 @@ describe("analyzeParity", () => {
     expect(report.findings.map((f) => f.id)).toEqual(expect.arrayContaining(["parity.contradiction.price", "parity.machine-only.quantity"]));
   });
 
-  it("compares AggregateOffer price ranges with the visible range", () => {
+  it("compares AggregateOffer price ranges with the visible range (0.2.1: one shown bound anchors the other)", () => {
     const html = (visible: string) => `<html><head><script type="application/ld+json">
       {"@type":"Product","name":"Belt","offers":{"@type":"AggregateOffer","lowPrice":"90","highPrice":"120","priceCurrency":"EUR"}}
       </script></head><body><h1>Belt</h1><p>${visible}</p></body></html>`;
     const agree = analyzeParity({ parsed: parsePage(html("From €90 to €120")), llmsTxtNotes: [] });
     expect(ids(agree, "parity.contradiction")).toEqual([]);
-    const differ = analyzeParity({ parsed: parsePage(html("From €90 to €150")), llmsTxtNotes: [] });
+    const anchored = analyzeParity({ parsed: parsePage(html("From €90 to €150")), llmsTxtNotes: [] });
+    expect(ids(anchored, "parity.contradiction")).toEqual([]);
+    expect(anchored.findings.find((f) => f.id === "parity.not-shown.price")?.detail).toBe("json-ld Offer: 120 EUR");
+    const differ = analyzeParity({ parsed: parsePage(html("From €80 to €150")), llmsTxtNotes: [] });
     expect(differ.findings.filter((f) => f.id === "parity.contradiction.price").map((f) => f.detail)).toEqual([
-      "json-ld Offer: 120 EUR ≠ visible: €90, €150",
+      "json-ld Offer: 90 EUR ≠ visible: €80, €150",
+      "json-ld Offer: 120 EUR ≠ visible: €80, €150",
     ]);
   });
 

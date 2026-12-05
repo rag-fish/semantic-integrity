@@ -178,3 +178,26 @@ on the gate. It rejects:
 
 Either change alone yields zero quantities on the reproduced payload
 (`tests/fixtures/parity/vto-numeric-hidden.html`).
+
+## Addendum E (0.2.1): reference prices and price anchoring
+
+Saved product pages showed two price false positives. A struck-through "was"
+price was read as a second current price. A JSON-LD Offer per variant (sizes
+at different prices) became a contradiction for every variant not on screen.
+
+**Decision.**
+
+- **Reference prices** (heuristic) are short visible elements with a digit:
+  `<s>`, `<del>`, `<strike>`, or a class/id containing strike, compare,
+  original, regular, list-price or a `was` token. They stay in the visible
+  text, but parity never treats them as the current price. A machine price
+  equal to one is reported as info `parity.reference-price`, never as a
+  contradiction.
+- **Anchoring is per layer.** When one price in a layer equals a visible
+  current price, that layer's other prices (variants, AggregateOffer
+  low/high, list vs sale) are info `parity.not-shown.price`, not
+  contradictions. A different layer stating a different price (llms.txt,
+  meta, hidden text) is still a contradiction. The brief asked for "any
+  machine price matches → the price check passes"; applied across layers,
+  that would have hidden a wrong llms.txt or hidden-text price behind a
+  correct JSON-LD one.

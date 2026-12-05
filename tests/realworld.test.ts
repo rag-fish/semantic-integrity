@@ -60,3 +60,55 @@ describe("1. JPY and locale price normalization", () => {
     expect(report.earned).toBe(report.possible);
   });
 });
+
+describe("2. reference prices", () => {
+  const page = (jsonLdPrices: number[], body: string) => `<html><head><script type="application/ld+json">
+    {"@type":"Product","name":"Coat","offers":[${jsonLdPrices
+      .map((price) => `{"@type":"Offer","price":"${price}","priceCurrency":"JPY"}`)
+      .join(",")}]}</script></head><body><h1>Coat</h1>${body}</body></html>`;
+  const check = (html: string) => analyzeParity({ parsed: parsePage(html), llmsTxtNotes: [] });
+
+  it("reads <s>, <del> and strike/compare/was/original/regular/list-price elements as reference prices", () => {
+    const parsed = parsePage(`<html><body>
+      <s>¥1,000</s><del>¥2,000</del><span class="price--was">¥3,000</span><span id="list-price">¥4,000</span>
+      <span class="compare-at">¥5,000</span><span class="regular-price">¥6,000</span><span class="original">¥7,000</span>
+      <span class="strikethrough">¥8,000</span><span class="price">¥9,000</span><span class="washi">¥9,500</span>
+      <div class="original-collection">${"A long container paragraph that only carries such a class. ".repeat(3)} ¥10,000</div>
+    </body></html>`);
+    expect(parsed.referencePriceTexts).toEqual(["¥1,000", "¥2,000", "¥3,000", "¥4,000", "¥5,000", "¥6,000", "¥7,000", "¥8,000"]);
+  });
+
+  it("passes the fixture: one Offer equals the visible sale price, the struck price is a reference", () => {
+    const report = parity("realworld/reference-price.html");
+    expect(ids(report, "parity.contradiction")).toEqual([]);
+    expect(report.findings.find((f) => f.id === "parity.not-shown.price")?.detail).toBe("json-ld Offer: 70400 JPY");
+    expect(report.earned).toBe(report.possible);
+  });
+
+  it("never reports a contradiction against a reference price alone", () => {
+    const report = check(page([66000], "<p><del>¥88,000</del></p>"));
+    expect(ids(report, "parity.contradiction")).toEqual([]);
+    expect(ids(report, "parity.machine-only")).toEqual(["parity.machine-only.price"]);
+  });
+
+  it("reports a machine price equal to the reference price as info", () => {
+    const report = check(page([66000, 88000], "<p>¥66,000 <s>¥88,000</s></p>"));
+    expect(ids(report, "parity.contradiction")).toEqual([]);
+    expect(ids(report, "parity.reference-price")).toEqual(["parity.reference-price"]);
+  });
+
+  it("still reports a contradiction when no machine price is the visible current price", () => {
+    const report = check(page([72000], "<p>¥66,000 <s>¥88,000</s></p>"));
+    expect(report.findings.filter((f) => f.id === "parity.contradiction.price").map((f) => f.detail)).toEqual([
+      "json-ld Offer: 72000 JPY ≠ visible: ¥66,000",
+    ]);
+  });
+
+  it("still reports another layer's different price (llms.txt) as a contradiction", () => {
+    const report = analyzeParity({
+      parsed: parsePage(loadFixture("realworld/reference-price.html")),
+      llmsTxtNotes: ["Sample Wool Coat, ¥59,000"],
+    });
+    expect(ids(report, "parity.contradiction")).toEqual(["parity.contradiction.price"]);
+  });
+});

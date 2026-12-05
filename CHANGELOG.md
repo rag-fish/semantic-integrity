@@ -16,6 +16,14 @@ Each pattern is reproduced by a minimal synthetic fixture in
   matching, so they compare equal to `¥299,200`, `299,200円`, JSON-LD
   `299200` / `299200.0` and meta `299,200`. A plain or narrow no-break space
   now works as a thousands separator (`1 234,56 €`).
+- **Reference prices** (heuristic): prices in `<s>`, `<del>`, `<strike>`, or
+  elements whose class/id names strike, compare, was, original, regular or
+  list-price are never the current price, so they never cause a
+  contradiction (info `parity.reference-price`).
+- **Price anchoring per layer**: when one price in a layer (e.g. a JSON-LD
+  Offer per size) equals the visible price, the layer's other prices are
+  info `parity.not-shown.price`, not contradictions. A different layer
+  stating a different price is still one (ADR-0004 addendum E).
 
 ## [0.2.0] — 2026-12-05
 

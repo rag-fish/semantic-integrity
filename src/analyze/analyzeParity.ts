@@ -8,7 +8,7 @@ import {
   type Claim,
   type NameClaim,
 } from "../parity/claims.js";
-import { extractTextFacts, type Fact } from "../parity/facts.js";
+import { extractPrices, extractTextFacts, type Fact } from "../parity/facts.js";
 import { scanForInjection, type InjectionHit } from "../parity/injection.js";
 import type { AnalyzerReport, Finding, HiddenBlockKind, ParsedPage } from "../types.js";
 
@@ -35,7 +35,15 @@ export interface ParityInput {
 /** What the visible page (title + body) states, for comparison. */
 interface VisibleFacts {
   text: string;
+  /** Facts as stated, without reference-price occurrences. */
   facts: Fact[];
+  /** Struck-through / "was" / compare-at prices: shown, but never the current price. */
+  referencePrices: Fact[];
+  /**
+   * Layers in which some price equals a visible current price. Their other
+   * prices (variants, low/high, list price) are then not contradictions.
+   */
+  anchoredLayers: Set<string>;
 }
 
 /** Results of comparing machine claims to the visible page. */
@@ -54,10 +62,10 @@ interface Comparison {
  */
 export function analyzeParity(input: ParityInput): AnalyzerReport {
   const { parsed, llmsTxtNotes } = input;
-  const visibleText = [parsed.title ?? "", parsed.visibleText].join(" ");
-  const visible: VisibleFacts = { text: normalizeText(visibleText), facts: extractTextFacts(visibleText) };
+  const claims = collectClaims(parsed, llmsTxtNotes);
+  const visible = visibleFacts(parsed, claims);
 
-  const comparison = compare(collectClaims(parsed, llmsTxtNotes), collectNameClaims(parsed), visible);
+  const comparison = compare(claims, collectNameClaims(parsed), visible);
   comparison.contradictions.push(...metaVsJsonLd(parsed));
   const injections = scanForInjection(parsed, llmsTxtNotes);
 
@@ -107,6 +115,27 @@ function nonProseNotice(parsed: ParsedPage): Finding[] {
   ];
 }
 
+/**
+ * Visible facts, with reference prices set aside: each price found in a
+ * reference element removes one equal occurrence from the visible prices.
+ */
+function visibleFacts(parsed: ParsedPage, claims: Claim[]): VisibleFacts {
+  const visibleText = [parsed.title ?? "", parsed.visibleText].join(" ");
+  const referencePrices = parsed.referencePriceTexts.flatMap(extractPrices);
+  const facts = extractTextFacts(visibleText);
+  for (const reference of referencePrices) {
+    const index = facts.findIndex((fact) => fact.kind === "price" && factsAgree(reference, fact));
+    if (index !== -1) facts.splice(index, 1);
+  }
+  const currentPrices = facts.filter((fact) => fact.kind === "price");
+  const anchoredLayers = new Set(
+    claims
+      .filter((claim) => claim.fact.kind === "price" && currentPrices.some((price) => factsAgree(claim.fact, price)))
+      .map((claim) => claim.layer),
+  );
+  return { text: normalizeText(visibleText), facts, referencePrices, anchoredLayers };
+}
+
 function compare(claims: Claim[], names: NameClaim[], visible: VisibleFacts): Comparison {
   const result: Comparison = { compared: 0, contradictions: [], unsupported: [], notShown: [] };
   for (const claim of claims) compareClaim(claim, visible, result);
@@ -129,6 +158,7 @@ function compareClaim(claim: Claim, visible: VisibleFacts, result: Comparison): 
     result.compared += 1;
     return;
   }
+  if (claim.fact.kind === "price" && !shown && priceAnchored(claim, visible, result)) return;
   // Prices and stock status are exclusive: a different visible value is a contradiction.
   const exclusive = claim.fact.kind === "price" || claim.fact.kind === "availability";
   if (exclusive && sameKind.length > 0) {
@@ -146,6 +176,28 @@ function compareClaim(claim: Claim, visible: VisibleFacts, result: Comparison): 
   }
   const message = `${capitalize(claim.fact.kind)} in structured data is not shown on the visible page`;
   result.notShown.push(inLayer(info(`parity.not-shown.${claim.fact.kind}`, message, detail), claim.layer));
+}
+
+/**
+ * A machine price that is not the visible current price is not a
+ * contradiction when it equals a reference price, or when another price in
+ * the same layer is the current one (variants, low/high, sale vs list).
+ * Reported as info. Another layer stating a different price is still a
+ * contradiction.
+ */
+function priceAnchored(claim: Claim, visible: VisibleFacts, result: Comparison): boolean {
+  const detail = `${claim.layer}: ${claim.fact.raw}`;
+  if (visible.referencePrices.some((reference) => factsAgree(claim.fact, reference))) {
+    result.compared += 1;
+    const message = "Machine price equals a reference (struck-through or compare-at) price on the page";
+    result.notShown.push(inLayer(info("parity.reference-price", message, detail), claim.layer));
+    return true;
+  }
+  if (!visible.anchoredLayers.has(claim.layer)) return false;
+  result.compared += 1;
+  const message = "Price is not the visible current price, but another price in the same layer is";
+  result.notShown.push(inLayer(info("parity.not-shown.price", message, detail), claim.layer));
+  return true;
 }
 
 /** Two machine layers disagreeing about price is a contradiction even if neither is visible. */

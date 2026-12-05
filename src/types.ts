@@ -178,6 +178,12 @@ export interface ParsedPage {
   /** Collapsed visible text content of <body>, hidden elements excluded. */
   visibleText: string;
   /** Non-visible, machine-facing text blocks (heuristic; see ADR-0004). */
+  /**
+   * Heuristic: visible text of reference prices (struck-through, "was",
+   * compare-at). Still part of visibleText; parity never treats them as the
+   * current price.
+   */
+  referencePriceTexts: string[];
   hiddenBlocks: HiddenBlock[];
   /** Lowercased <meta> name/property → content (first occurrence wins). */
   meta: Record<string, string>;

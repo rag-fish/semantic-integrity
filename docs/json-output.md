@@ -76,6 +76,8 @@ prints at most 10 lines per section.
 | `parity.contradiction.price` / `.availability` | fail | a machine layer states a different value than the visible page, or meta and JSON-LD disagree |
 | `parity.machine-only.<price\|quantity\|date\|availability\|brand\|faq>` | warn | a claim appears only in a machine layer |
 | `parity.not-shown.<availability\|date>` | info | a structured value commonly left off the visible page; not penalized |
+| `parity.not-shown.price` | info | (0.2.1) a price that is not the visible current price while another price in the same layer is (variants, low/high) |
+| `parity.reference-price` | info | (0.2.1) a machine price equal to a struck-through / "was" / compare-at price on the page |
 | `parity.injection.<pattern-id>` | critical | manipulation pattern in a machine layer (see `src/data/injectionPatterns.ts`) |
 | `parity.consistency`, `parity.support`, `parity.hidden-ratio` | pass/warn/fail/info | scoring checks |
 | `parity.non-prose` | info | hidden block(s) that read as data, not prose; excluded from claims and the ratio (heuristic, unscored) |
