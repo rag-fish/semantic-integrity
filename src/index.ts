@@ -1,5 +1,7 @@
+import { analyzeAiAccess } from "./analyze/analyzeAiAccess.js";
 import { analyzeContent } from "./analyze/analyzeContent.js";
 import { analyzeIntegrity } from "./analyze/analyzeIntegrity.js";
+import { analyzeLlmsTxt } from "./analyze/analyzeLlmsTxt.js";
 import { analyzeMetadata } from "./analyze/analyzeMetadata.js";
 import { analyzeStructuredData } from "./analyze/analyzeStructuredData.js";
 import { fetchPage, validateUrl, type FetchOptions } from "./fetch/fetchPage.js";
@@ -49,5 +51,11 @@ export function auditSnapshot(snapshot: PageSnapshot): AuditResult {
     score: computeScore(reports),
     findings: reports.flatMap((r) => r.findings),
     advisories,
+    aiAccess: analyzeAiAccess({
+      robotsTxt: snapshot.robotsTxt,
+      pageUrl: snapshot.finalUrl,
+      llmsTxtPresent: snapshot.llmsTxt.present,
+    }),
+    standards: analyzeLlmsTxt(snapshot),
   };
 }

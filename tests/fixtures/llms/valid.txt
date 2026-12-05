@@ -1,0 +1,16 @@
+# Maison Example
+
+> Handcrafted leather goods made in France. Prices are in EUR and include VAT.
+
+Base URL: https://example.com/docs
+
+Product pages list materials, dimensions and price.
+
+## Products
+
+- [Taurillon Leather Tote](/products/taurillon-tote.md): 32cm wide, 1850 EUR, full-grain leather
+- [Care guide](care.md)
+
+## Company
+
+- [About us](https://example.com/about.md): Founded in Paris

@@ -1,0 +1,16 @@
+Welcome to our site!
+
+# Maison Example
+
+Some intro text.
+
+## Products
+
+- Taurillon tote, our best bag
+- [Contact](mailto:team@example.com)
+
+## Empty section
+
+Nothing listed here.
+
+# Another title

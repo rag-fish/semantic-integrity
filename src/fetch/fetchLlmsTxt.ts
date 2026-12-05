@@ -1,9 +1,11 @@
 import type { LlmsTxtResult } from "../types.js";
+import { fetchResource } from "./fetchResource.js";
 
 /**
- * Probe the site origin for /llms.txt (an emerging convention for exposing
- * LLM-facing guidance). Absence is not an error; we report presence as a
- * boolean signal and never let a failed probe abort the main audit.
+ * Probe the site origin for /llms.txt (https://llmstxt.org/). Absence is not
+ * an error; a failed probe is reported as "not present" and never aborts the
+ * audit. Only the root file is probed: the spec also allows subpath files
+ * (e.g. /docs/llms.txt), which this tool does not discover.
  */
 export async function fetchLlmsTxt(
   pageUrl: URL,
@@ -11,20 +13,12 @@ export async function fetchLlmsTxt(
   timeoutMs: number,
 ): Promise<LlmsTxtResult> {
   const llmsUrl = new URL("/llms.txt", pageUrl.origin).toString();
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const response = await fetch(llmsUrl, {
-      method: "GET",
-      headers: { "user-agent": userAgent },
-      redirect: "follow",
-      signal: controller.signal,
-    });
-    return { present: response.ok, url: llmsUrl, statusCode: response.status };
-  } catch {
-    // Network error / timeout: treat as "not present" rather than failing.
-    return { present: false, url: llmsUrl };
-  } finally {
-    clearTimeout(timer);
-  }
+  const result = await fetchResource(llmsUrl, { userAgent, timeoutMs });
+  const present = result.statusCode !== undefined && result.statusCode >= 200 && result.statusCode < 300;
+  return {
+    present,
+    url: llmsUrl,
+    statusCode: result.statusCode,
+    body: present ? result.body : undefined,
+  };
 }

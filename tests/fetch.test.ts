@@ -1,0 +1,96 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { fetchPage } from "../src/fetch/fetchPage.js";
+import { checkLinks, MAX_LINK_CHECKS } from "../src/fetch/checkLinks.js";
+import { loadFixture } from "./helpers.js";
+
+type Route = (init: RequestInit | undefined) => Response | Promise<Response>;
+
+/** Replace global fetch with a URL → response table. Unknown URLs fail like a network error. */
+function stubFetch(routes: Record<string, Route>) {
+  const calls: { url: string; method: string }[] = [];
+  vi.stubGlobal("fetch", async (input: string | URL, init?: RequestInit) => {
+    const url = input.toString();
+    calls.push({ url, method: init?.method ?? "GET" });
+    const route = routes[url];
+    if (route === undefined) throw new TypeError("fetch failed");
+    return route(init);
+  });
+  return calls;
+}
+
+const text = (body: string, status = 200) => () => new Response(body, { status });
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe("fetchPage (network stubbed at the fetch boundary)", () => {
+  it("collects page, llms.txt, llms-full.txt, robots.txt and link checks", async () => {
+    const calls = stubFetch({
+      "https://example.com/p": text(loadFixture("good-page.html")),
+      "https://example.com/llms.txt": text(loadFixture("llms/valid.txt")),
+      "https://example.com/llms-full.txt": text("", 404),
+      "https://example.com/robots.txt": text(loadFixture("robots/allow-all.txt")),
+      "https://example.com/products/taurillon-tote.md": text("", 200),
+      "https://example.com/docs/care.md": text("", 404),
+      "https://example.com/about.md": text("", 200),
+    });
+
+    const snapshot = await fetchPage(new URL("https://example.com/p"));
+
+    expect(snapshot.llmsTxt.present).toBe(true);
+    expect(snapshot.llmsTxt.body).toContain("# Maison Example");
+    expect(snapshot.llmsFullTxt?.statusCode).toBe(404);
+    expect(snapshot.robotsTxt?.body).toContain("User-agent: *");
+    expect(snapshot.llmsLinkChecks?.filter((c) => !c.ok).map((c) => c.url)).toEqual([
+      "https://example.com/docs/care.md",
+    ]);
+    expect(calls.some((c) => c.method === "HEAD")).toBe(true);
+  });
+
+  it("degrades every auxiliary probe to 'absent' instead of failing the audit", async () => {
+    stubFetch({ "https://example.com/p": text("<html><body>x</body></html>") });
+    const snapshot = await fetchPage(new URL("https://example.com/p"));
+    expect(snapshot.llmsTxt.present).toBe(false);
+    expect(snapshot.robotsTxt?.statusCode).toBeUndefined();
+    expect(snapshot.llmsLinkChecks).toEqual([]);
+  });
+
+  it("turns a page timeout into a readable error", async () => {
+    vi.stubGlobal("fetch", (_url: string, init?: RequestInit) =>
+      new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+      }),
+    );
+    await expect(fetchPage(new URL("https://example.com/slow"), { timeoutMs: 10 })).rejects.toThrow(
+      /timed out after 10ms/,
+    );
+  });
+
+  it("times out auxiliary probes without throwing", async () => {
+    const hang: Route = (init) =>
+      new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+      });
+    stubFetch({
+      "https://example.com/p": text("<html><body>x</body></html>"),
+      "https://example.com/robots.txt": hang,
+    });
+    const snapshot = await fetchPage(new URL("https://example.com/p"), { timeoutMs: 20 });
+    expect(snapshot.robotsTxt).toEqual({ url: "https://example.com/robots.txt" });
+  });
+});
+
+describe("checkLinks", () => {
+  it("caps the number of probes", async () => {
+    const urls = Array.from({ length: MAX_LINK_CHECKS + 5 }, (_, i) => `https://example.com/${i}`);
+    stubFetch(Object.fromEntries(urls.map((u) => [u, text("", 200)])));
+    expect(await checkLinks(urls, "ua", 100)).toHaveLength(MAX_LINK_CHECKS);
+  });
+
+  it("retries with GET when a server rejects HEAD", async () => {
+    stubFetch({
+      "https://example.com/x": (init) => new Response("", { status: init?.method === "HEAD" ? 405 : 200 }),
+    });
+    const [result] = await checkLinks(["https://example.com/x"], "ua", 100);
+    expect(result).toEqual({ url: "https://example.com/x", statusCode: 200, ok: true });
+  });
+});

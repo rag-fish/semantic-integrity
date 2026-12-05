@@ -1,0 +1,14 @@
+# Block model training, keep search and user fetches.
+User-agent: GPTBot
+User-agent: ClaudeBot
+User-agent: CCBot
+User-agent: meta-externalagent
+Disallow: /
+
+User-agent: Google-Extended
+User-agent: Applebot-Extended
+Disallow: /
+
+User-agent: *
+Allow: /
+Sitemap: https://example.com/sitemap.xml

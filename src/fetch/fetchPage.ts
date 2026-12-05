@@ -1,8 +1,11 @@
-import type { PageSnapshot } from "../types.js";
+import { allLinks, parseLlmsTxt } from "../parse/parseLlmsTxt.js";
+import type { LinkCheck, LlmsTxtResult, PageSnapshot } from "../types.js";
+import { checkLinks } from "./checkLinks.js";
 import { fetchLlmsTxt } from "./fetchLlmsTxt.js";
+import { fetchResource } from "./fetchResource.js";
 
 const DEFAULT_USER_AGENT =
-  "semantic-integrity/0.1 (+https://github.com/rag-fish/semantic-integrity)";
+  "semantic-integrity/0.2 (+https://github.com/rag-fish/semantic-integrity)";
 const DEFAULT_TIMEOUT_MS = 15_000;
 
 export interface FetchOptions {
@@ -28,7 +31,11 @@ export function validateUrl(raw: string): URL {
   return url;
 }
 
-/** Fetch the page HTML and probe for /llms.txt. */
+/**
+ * Fetch the page HTML, then the site-level resources the analyzers need:
+ * llms.txt (+ a bounded probe of its links), llms-full.txt and robots.txt.
+ * Only the page fetch may throw; every auxiliary probe degrades to "absent".
+ */
 export async function fetchPage(url: URL, options: FetchOptions = {}): Promise<PageSnapshot> {
   const userAgent = options.userAgent ?? DEFAULT_USER_AGENT;
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
@@ -42,14 +49,14 @@ export async function fetchPage(url: URL, options: FetchOptions = {}): Promise<P
       signal: controller.signal,
     });
     const html = await response.text();
-    const llmsTxt = await fetchLlmsTxt(url, userAgent, timeoutMs);
+    const site = await fetchSiteResources(url, userAgent, timeoutMs);
     return {
       requestedUrl: url.toString(),
       finalUrl: response.url || url.toString(),
       statusCode: response.status,
       html,
       fetchedAt: new Date().toISOString(),
-      llmsTxt,
+      ...site,
     };
   } catch (error) {
     if (error instanceof Error && error.name === "AbortError") {
@@ -59,4 +66,25 @@ export async function fetchPage(url: URL, options: FetchOptions = {}): Promise<P
   } finally {
     clearTimeout(timer);
   }
+}
+
+type SiteResources = Pick<PageSnapshot, "llmsTxt" | "llmsFullTxt" | "llmsLinkChecks" | "robotsTxt">;
+
+async function fetchSiteResources(url: URL, userAgent: string, timeoutMs: number): Promise<SiteResources> {
+  const origin = url.origin;
+  const [llmsTxt, llmsFullTxt, robotsTxt] = await Promise.all([
+    fetchLlmsTxt(url, userAgent, timeoutMs),
+    fetchResource(new URL("/llms-full.txt", origin).toString(), { userAgent, timeoutMs, maxBytes: 0 }),
+    fetchResource(new URL("/robots.txt", origin).toString(), { userAgent, timeoutMs }),
+  ]);
+  const llmsLinkChecks = await checkLlmsTxtLinks(llmsTxt, userAgent, timeoutMs);
+  return { llmsTxt, llmsFullTxt, llmsLinkChecks, robotsTxt };
+}
+
+async function checkLlmsTxtLinks(llmsTxt: LlmsTxtResult, userAgent: string, timeoutMs: number): Promise<LinkCheck[]> {
+  if (!llmsTxt.present || llmsTxt.body === undefined) return [];
+  const urls = allLinks(parseLlmsTxt(llmsTxt.body, llmsTxt.url))
+    .map((link) => link.resolvedUrl)
+    .filter((resolved): resolved is string => resolved !== null);
+  return checkLinks(urls, userAgent, timeoutMs);
 }

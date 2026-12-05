@@ -7,7 +7,17 @@
 
 export type Severity = "pass" | "warn" | "fail" | "info";
 
-export type Category = "metadata" | "structured-data" | "content" | "integrity";
+/**
+ * Scoring categories own a point budget. "ai-access" and "standards" are
+ * non-scoring report sections (ADR-0005): their findings never touch the score.
+ */
+export type Category =
+  | "metadata"
+  | "structured-data"
+  | "content"
+  | "integrity"
+  | "ai-access"
+  | "standards";
 
 /** A single observation produced by an analyzer. */
 export interface Finding {
@@ -19,6 +29,8 @@ export interface Finding {
   message: string;
   /** Optional supporting detail (value found, mismatch, etc). */
   detail?: string;
+  /** True when the verdict rests on a heuristic rather than a spec rule. */
+  heuristic?: boolean;
 }
 
 /** Output of one analyzer: its findings plus the points it contributes. */
@@ -35,6 +47,27 @@ export interface LlmsTxtResult {
   present: boolean;
   url: string;
   statusCode?: number;
+  /** File body when present (size-capped at the fetch boundary). */
+  body?: string;
+}
+
+/**
+ * Outcome of fetching an auxiliary resource (robots.txt, a well-known file).
+ * `statusCode` is absent when the request failed at the network level or
+ * timed out.
+ */
+export interface FetchedResource {
+  url: string;
+  statusCode?: number;
+  body?: string;
+}
+
+/** Reachability of one link listed in llms.txt. */
+export interface LinkCheck {
+  url: string;
+  /** Absent on network error or timeout. */
+  statusCode?: number;
+  ok: boolean;
 }
 
 /** Raw fetched page plus side artifacts. Network-facing layer output. */
@@ -46,6 +79,14 @@ export interface PageSnapshot {
   /** ISO-8601 timestamp of when the fetch completed. */
   fetchedAt: string;
   llmsTxt: LlmsTxtResult;
+  /**
+   * The fields below are optional so that callers of auditSnapshot() built
+   * against 0.1 keep working; a missing field means "not checked".
+   */
+  llmsFullTxt?: FetchedResource;
+  /** Bounded reachability probe of links listed in llms.txt. */
+  llmsLinkChecks?: LinkCheck[];
+  robotsTxt?: FetchedResource;
 }
 
 export interface Heading {
@@ -95,6 +136,35 @@ export interface LLMReadinessScore {
   byCategory: CategoryScore[];
 }
 
+/** robots.txt access verdict for one verified AI agent token. */
+export interface AgentAccess {
+  token: string;
+  operator: string;
+  purpose: AgentPurpose;
+  /** What the operator documents about robots.txt compliance. */
+  robotsCompliance: RobotsCompliance;
+  /** Whether robots.txt allows this token to fetch the audited page. */
+  pageAllowed: boolean;
+  /** Which robots.txt group decided, e.g. "gptbot", "*", "googlebot (fallback)". */
+  matchedGroup: string;
+}
+
+export type AgentPurpose = "training" | "search" | "user-triggered" | "dataset" | "training-control";
+
+export type RobotsCompliance = "honored" | "may-ignore" | "not-stated" | "control-token";
+
+/** Non-scoring report on robots.txt policy toward AI agents (ADR-0005). */
+export interface AiAccessReport {
+  /**
+   * ok: parsed; not-found: 4xx (RFC 9309: no restrictions);
+   * unreachable: 5xx/network error (RFC 9309: assume complete disallow);
+   * not-checked: no robots.txt fetch was attempted.
+   */
+  robotsStatus: "ok" | "not-found" | "unreachable" | "not-checked";
+  agents: AgentAccess[];
+  findings: Finding[];
+}
+
 export interface AuditResult {
   url: string;
   finalUrl: string;
@@ -107,4 +177,8 @@ export interface AuditResult {
    * never affect the score; they tell the reader how much to trust it.
    */
   advisories: string[];
+  /** Non-scoring: robots.txt policy toward verified AI agents. */
+  aiAccess: AiAccessReport;
+  /** Non-scoring: llms.txt conformance and experimental standards (ADR-0005). */
+  standards: Finding[];
 }
