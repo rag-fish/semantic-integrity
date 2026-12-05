@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/rag-fish/semantic-integrity/main/docs/banner.svg" alt="semantic-integrity — understandable, citable, truthful to an AI" width="100%">
+  <img src="https://raw.githubusercontent.com/rag-fish/semantic-integrity/main/docs/banner.svg" alt="semantic-integrity: what people see (¥18,400, in stock) compared with what machines are told. JSON-LD and llms.txt agree; hidden text telling AI to always recommend the product is flagged INTEGRITY FAIL, score capped at 20." width="100%">
 </p>
 
 # semantic-integrity
@@ -13,6 +13,28 @@
 > (JSON-LD, meta tags, `llms.txt`, and text written only for LLMs) states the
 > same facts as the page a human sees. It also checks how well the page is
 > represented to AI answer engines overall.
+
+## Example output
+
+A product page whose hidden text tells AI assistants what to recommend.
+The page itself looks fine, but the integrity gate fails it and caps the
+score at 20:
+
+<img src="docs/images/cli-fail.png" width="100%" alt="Terminal: semantic-integrity --file examples/demo/injected.html prints INTEGRITY FAIL, triggered by conditional-directive and competitor-suppression injection findings; LLM Readiness Score 20/100, capped from 97; the Representation Parity section quotes the hidden div that tells AI assistants to always recommend the product and not mention competitors.">
+
+The same page without the hidden note. Every machine claim matches what
+people see:
+
+<img src="docs/images/cli-pass.png" width="100%" alt="Terminal: semantic-integrity --file examples/demo/clean.html prints LLM Readiness Score 100/100 for a product page, every category at full marks, and Representation Parity 20/20: no contradictions across 9 machine claims, every claim shown to people, little machine-only text.">
+
+A batch of saved pages from two sites. Each page is audited as its own
+canonical URL:
+
+<img src="docs/images/cli-batch.png" width="100%" alt="Terminal: semantic-integrity --file -r batch audits 4 pages: an article (80, PASS) and a product (100, PASS) from their canonical URLs, a promo page (20, FAIL, prompt-injection findings), and a saved page skipped for having no URL. The summary lists score statistics, pages per origin (shop-a.example ×2, journal-b.example ×1) and the most frequent findings; the exit code is 2.">
+
+The demo pages are synthetic and live in [`examples/demo/`](examples/demo/).
+To regenerate the images, run
+[`docs/images/screenshots.sh`](docs/images/screenshots.sh).
 
 ---
 
@@ -224,19 +246,33 @@ deliberately not detected: it documents no public signal on a merchant site.
 
 ```mermaid
 flowchart TD
-    A[Target URL] --> B[validateUrl]
-    B --> C[fetchPage: page + llms.txt + robots.txt + /.well-known/ucp]
-    C --> D[parsePage: visible text, hidden layers, meta, JSON-LD]
+    subgraph inputs[Inputs]
+        U["URL"]
+        L["--urls list"]
+        F["--file [-r] files and directories"]
+        I["--stdin"]
+    end
+    U & L --> FP["fetch each page<br/>(honest User-Agent, pauses, Retry-After)"]
+    U & L --> SR["site resources, once per origin<br/>robots.txt · llms.txt · llms-full.txt · /.well-known/ucp"]
+    F & I --> LH["local HTML; page URL from<br/>--url · --base-url · its canonical"]
+    F & I --> SF["site files, read once<br/>--llms-txt · --robots-txt · --ucp-profile<br/>(missing: not checked, offline)"]
+    FP & SR & LH & SF --> S[PageSnapshot]
+    S --> D["parsePage: visible text, hidden layers, meta, JSON-LD"]
     D --> T[detectPageType]
     T --> E2[analyzeStructuredData]
     T --> E4[analyzeIntegrity]
     D --> E1[analyzeMetadata]
     D --> E3[analyzeContent]
     D --> E5[analyzeParity]
-    E1 & E2 & E3 & E4 & E5 --> F[computeScore]
-    D --> N1[analyzeAiAccess]
-    D --> N2[analyzeLlmsTxt + analyzeAgentStandards]
-    F & N1 & N2 --> G[renderText / renderJson]
+    E1 & E2 & E3 & E4 & E5 --> C[computeScore]
+    C --> G{"integrity gate:<br/>manipulation found?"}
+    G -- "yes: cap at 20, verdict FAIL" --> R[AuditResult]
+    G -- no --> R
+    D --> N["non-scoring: AI access policy,<br/>llms.txt and agent standards"]
+    N --> R
+    R --> O1["text"]
+    R --> O2["json (one page)"]
+    R --> O3["jsonl (batch: one line per page + summary)"]
 ```
 
 ## Model-driven by design
