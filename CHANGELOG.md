@@ -58,6 +58,43 @@ Each pattern is reproduced by a minimal synthetic fixture in
 - The unused `zod` dependency. Its only use, a Product shape check, was
   replaced by the ProductGroup-aware lookup.
 
+### Score changes
+
+Every fixture through `--file` with no `--url` and no site files: 0.2.0
+(main) against 0.2.1. The `realworld/` fixtures are new in this release;
+their "before" column is 0.2.0 run on them. Metadata is out of 20 offline
+now, because llms.txt was not checked. The integrity gains come from
+product provenance via a named brand.
+
+| Fixture | 0.2.0 | 0.2.1 | Δ | Changes |
+|---|---|---|---|---|
+| `examples/bad-page.html` | 9 PASS | 9 PASS | +0 | metadata 5/22→5/20 |
+| `examples/good-page.html` | 98 PASS | 100 PASS | +2 | metadata 20/22→20/20 |
+| `tests/fixtures/agent-tools-page.html` | 21 PASS | 21 PASS | +0 | metadata 10/22→10/20 |
+| `tests/fixtures/article-page.html` | 98 PASS | 100 PASS | +2 | metadata 20/22→20/20 |
+| `tests/fixtures/bad-page.html` | 9 PASS | 9 PASS | +0 | metadata 5/22→5/20 |
+| `tests/fixtures/good-page.html` | 98 PASS | 100 PASS | +2 | metadata 20/22→20/20 |
+| `tests/fixtures/parity/css-hidden-llm-text.html` | 53 PASS | 54 PASS | +1 | metadata 10/22→10/20 |
+| `tests/fixtures/parity/hidden-llm-text.html` | 62 PASS | 63 PASS | +1 | metadata 15/22→15/20 |
+| `tests/fixtures/parity/injected-rich.html` | 20 FAIL | 20 FAIL | +0 | metadata 20/22→20/20 |
+| `tests/fixtures/parity/no-machine-layer.html` | 21 PASS | 21 PASS | +0 | metadata 10/22→10/20 |
+| `tests/fixtures/parity/parity-contradiction.html` | 57 PASS | 63 PASS | +6 | metadata 15/22→15/20; integrity 15/20→20/20 |
+| `tests/fixtures/parity/parity-ok.html` | 90 PASS | 91 PASS | +1 | metadata 20/22→20/20 |
+| `tests/fixtures/parity/prompt-injection.html` | 20 FAIL | 20 FAIL | +0 | metadata 15/22→15/20; integrity 15/20→20/20 |
+| `tests/fixtures/parity/sr-only.html` | 57 PASS | 63 PASS | +6 | metadata 10/22→10/20; integrity 15/20→20/20 |
+| `tests/fixtures/parity/vto-numeric-hidden.html` | 77 PASS | 83 PASS | +6 | metadata 20/22→20/20; integrity 15/20→20/20 |
+| `tests/fixtures/realworld/ja-availability.html` | 70 PASS | 76 PASS | +6 | metadata 20/22→20/20; integrity 15/20→20/20 |
+| `tests/fixtures/realworld/jpy-fullwidth-price.html` | 66 PASS | 76 PASS | +10 | metadata 20/22→20/20; integrity 15/20→20/20; parity 15/20→20/20 |
+| `tests/fixtures/realworld/product-brand-provenance.html` | 70 PASS | 76 PASS | +6 | metadata 20/22→20/20; integrity 15/20→20/20 |
+| `tests/fixtures/realworld/product-group.html` | 57 PASS | 76 PASS | +19 | type other→product; metadata 20/22→20/20; integrity 0/5→20/20; parity n/a→20/20 |
+| `tests/fixtures/realworld/reference-price.html` | 62 PASS | 76 PASS | +14 | metadata 20/22→20/20; integrity 15/20→20/20; parity 10/20→20/20 |
+| `tests/fixtures/realworld/ui-chrome.html` | 53 PASS | 76 PASS | +23 | metadata 20/22→20/20; integrity 15/20→20/20; parity 0/20→20/20 |
+| `tests/fixtures/site/blog/2026/launch-notes.htm` | 98 PASS | 100 PASS | +2 | metadata 20/22→20/20 |
+| `tests/fixtures/site/index.html` | 9 PASS | 9 PASS | +0 | metadata 5/22→5/20 |
+| `tests/fixtures/site/products/tote.html` | 98 PASS | 100 PASS | +2 | metadata 20/22→20/20 |
+| `tests/fixtures/site/promo/injected.html` | 20 FAIL | 20 FAIL | +0 | metadata 20/22→20/20 |
+| `tests/fixtures/spa-page.html` | 15 PASS | 15 PASS | +0 | metadata 10/22→10/20 |
+
 ## [0.2.0] — 2026-12-05
 
 Representation Parity becomes the core principle: every machine-facing layer

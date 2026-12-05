@@ -12,7 +12,8 @@ A validated `URL` (http/https only). Produced by `validateUrl`.
 
 ### PageSnapshot
 Raw network result: `requestedUrl`, `finalUrl`, `statusCode`, `html`,
-`fetchedAt` (ISO), `llmsTxt` (presence + body), and the optional site
+`fetchedAt` (ISO), `llmsTxt` (presence + body; `checked: false` offline
+when not supplied), `offline` (local HTML), and the optional site
 resources `llmsFullTxt`, `llmsLinkChecks`, `robotsTxt`, `ucpProfile`
 (`FetchedResource`: `url`, optional `statusCode` and `body`; a missing
 `statusCode` means a network error or timeout). This is the boundary between
@@ -51,7 +52,10 @@ normalizes it:
   node list.
 - `typesOf` / `hasType` / `findByType` read `@type` whether it is a string or
   an array (case-insensitive).
-- `productNodeSchema` (Zod) validates the minimal `Product` shape we rely on.
+- `primaryProduct` picks the page's main product: a `ProductGroup` with its
+  variants (`hasVariant`, or top-level Products with `isVariantOf`), else
+  the first `Product`. `productOffers` and `productProperty` read offers,
+  brand and description across the group and its variants.
 
 ## Representation Parity concepts (ADR-0004)
 
@@ -76,6 +80,11 @@ One channel through which the page states facts. Each layer has a `kind`:
 A `hidden`, `offscreen`, `css-hidden` or `sr-only` block of 8 or more words
 that does not read as prose is flagged `nonProse` (heuristic, ADR-0004
 addendum D). It is scanned for injection only.
+
+Every `<template>`, and hidden navigation or shopping UI (menus, cart,
+dialogs, variant pickers), is flagged `uiChrome` (heuristic, ADR-0004
+addendum F). It is left out of the machine-only ratio, its facts are info
+only, and it is still scanned for injection.
 
 ### Fact
 A heuristic observation extracted from one layer: `price` (amount +

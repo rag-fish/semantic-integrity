@@ -56,10 +56,10 @@ contributes a fixed `possible` budget:
 
 | Category         | Budget | Checks (points) |
 |------------------|--------|-----------------|
-| Metadata         | 22     | title (5), description (5), canonical (5), indexable (5), llms.txt (2) |
+| Metadata         | 22 (20 offline without `--llms-txt`) | title (5), description (5), canonical (5), indexable (5), llms.txt (2) |
 | Structured Data  | 30     | valid JSON-LD (10), primary entity for the page type (10), rich entities (10) |
 | Content          | 25     | h1 (5), sections (5), visible FAQ (5), factual density (10) |
-| Integrity        | 5–20   | name/headline consistency (10; product/article/docs), provenance (5), offers or datePublished (5; product/article) |
+| Integrity        | 5–20   | name/headline consistency (10; product/article/docs), provenance (5; on product pages a named brand or seller counts), offers or datePublished (5; product/article) |
 | Parity           | 20/n.a.| consistency (10), machine-only support (5), machine-only text ratio (5); `possible: 0` when no machine claim is comparable |
 
 After summation, `computeScore` applies one **integrity gate**: any
@@ -115,7 +115,12 @@ deliberately simple so its verdicts are explainable.
 - **Representation Parity is heuristic.** Hidden means inline style, the
   `hidden` attribute, or a simple CSS rule (ADR-0004 addendum C: inline
   `<style>` plus ≤5 same-origin sheets, no cascade). Facts are extracted with
-  English-centric regular expressions that favor precision over recall.
+  English-first regular expressions (plus Japanese prices and stock
+  phrases) that favor precision over recall. Hidden UI chrome (menus,
+  cart, dialogs, templates) is left out of the ratio (ADR-0004 addendum F).
+- **Offline audits are honest about what they did not see.** Site files not
+  supplied with `--file`/`--stdin` are "not checked", and their points
+  leave the budget, so an offline score is not lowered by a guess.
   Panels a visible control can open (tabs, accordions) stay visible
   (ADR-0004).
 - **Fixed weights over ML.** Predictable and auditable, at the cost of nuance.
