@@ -88,6 +88,25 @@ describe("checkLinks", () => {
     expect(await checkLinks(urls, "ua", 100)).toHaveLength(MAX_LINK_CHECKS);
   });
 
+  it("never probes loopback, private or link-local hosts listed by the site", async () => {
+    const calls = stubFetch({ "https://example.com/ok": text("", 200) });
+    const results = await checkLinks(
+      [
+        "http://169.254.169.254/latest/meta-data/",
+        "http://localhost:8080/admin",
+        "http://10.0.0.5/",
+        "http://192.168.1.1/",
+        "http://172.20.0.1/",
+        "http://[::1]/",
+        "https://example.com/ok",
+      ],
+      "ua",
+      100,
+    );
+    expect(calls.map((c) => c.url)).toEqual(["https://example.com/ok"]);
+    expect(results).toHaveLength(1);
+  });
+
   it("retries with GET when a server rejects HEAD", async () => {
     stubFetch({
       "https://example.com/x": (init) => new Response("", { status: init?.method === "HEAD" ? 405 : 200 }),

@@ -1,0 +1,56 @@
+# Changelog
+
+All notable changes to this project are documented here. This project
+follows [Semantic Versioning](https://semver.org/); the JSON output has its
+own `schemaVersion` (see `docs/json-output.md`).
+
+## [0.2.0] — 2026-12-05
+
+Representation Parity becomes the core principle: every machine-facing layer
+must state the same facts as the human-visible page (ADR-0004).
+
+### Added
+- **Representation Parity analyzer** (20 pts): extracts non-visible layers
+  (inline-hidden/offscreen elements, `[hidden]`, `<noscript>`, `<template>`,
+  prose comments, AI-named custom tags, prose `<script type>`, long `data-*`
+  values, `aria-hidden`), JSON-LD, meta/OG and llms.txt notes, and compares
+  heuristic facts (price+currency, availability, dates, quantities, brand,
+  FAQ questions) with the visible page. Reports contradictions, machine-only
+  claims and machine-only text ratio.
+- **Prompt-injection / manipulation detection** in non-visible layers, from a
+  single tested pattern list (`src/data/injectionPatterns.ts`); severity
+  `critical`; sets the Parity score to 0.
+- **Page-type detection** (`product` / `article` / `docs` / `category` /
+  `other`) with type-specific rubrics (ADR-0006).
+- **llms.txt conformance** to the llmstxt.org v2.1 spec, HTML soft-404
+  detection, bounded link reachability; `llms-full.txt` presence (non-scoring).
+- **AI access policy**: RFC 9309 robots.txt parser; per-agent verdicts for 15
+  AI tokens verified from operator documentation (non-scoring).
+- **Detection-only advisories** for a UCP business profile at
+  `/.well-known/ucp` and for static WebMCP signals (ADR-0005).
+- `docs/standards-landscape.md`: dated, sourced snapshot of the standards.
+- CLI `--file` mode with `--url`, `--llms-txt`, `--robots-txt`,
+  `--ucp-profile` for fully offline audits.
+- JSON `schemaVersion` (2.0.0) and `docs/json-output.md`.
+
+### Changed
+- Hidden elements no longer count as visible text for any analyzer.
+- Adjacent block elements are separated by whitespace when reading text
+  (`<p>a</p><p>b</p>` → `a b`, previously `ab`).
+- `structured.product` → `structured.primary-entity`; integrity checks follow
+  the page type.
+- Text report gains Page type, Representation Parity, AI access policy and
+  Standards advisories sections; heuristic findings are labeled.
+- User agent is now `semantic-integrity/0.2`.
+
+### Score changes (vs 0.1.0, same input)
+| Page | 0.1.0 | 0.2.0 | Why |
+|---|---|---|---|
+| `examples/good-page.html` | 98 | 98 | Parity 20/20 |
+| `examples/bad-page.html` | 7 | 12 | classified `other`: Product-only checks leave the budget; Parity +5 for no hidden text |
+| `tests/fixtures/article-page.html` | 72 | 98 | scored on the article rubric instead of the product one |
+
+## [0.1.0] — 2026-06-04
+
+Initial release: metadata, structured data, content and integrity analyzers;
+llms.txt presence; client-rendering advisory.

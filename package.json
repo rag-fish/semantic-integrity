@@ -1,7 +1,7 @@
 {
   "name": "semantic-integrity",
-  "version": "0.1.0",
-  "description": "Audit whether a webpage is understandable, citable, and truthful for AI answer engines (LLMs).",
+  "version": "0.2.0",
+  "description": "Audit whether every machine-facing layer of a webpage tells AI the same facts it tells people (Representation Parity), plus AEO/GEO readiness.",
   "license": "MIT",
   "type": "module",
   "bin": {
@@ -14,7 +14,8 @@
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "CHANGELOG.md"
   ],
   "engines": {
     "node": ">=20"
@@ -35,7 +36,11 @@
     "schema.org",
     "semantic",
     "audit",
-    "llm"
+    "llm",
+    "representation-parity",
+    "llms.txt",
+    "robots.txt",
+    "prompt-injection"
   ],
   "dependencies": {
     "cheerio": "^1.0.0",

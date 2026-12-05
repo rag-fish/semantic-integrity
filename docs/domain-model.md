@@ -12,19 +12,24 @@ A validated `URL` (http/https only). Produced by `validateUrl`.
 
 ### PageSnapshot
 Raw network result: `requestedUrl`, `finalUrl`, `statusCode`, `html`,
-`fetchedAt` (ISO), and `llmsTxt` probe result. This is the boundary between the
-network layer and the pure analysis core.
+`fetchedAt` (ISO), `llmsTxt` (presence + body), and the optional site
+resources `llmsFullTxt`, `llmsLinkChecks`, `robotsTxt`, `ucpProfile`
+(`FetchedResource`: `url`, optional `statusCode` and `body`; a missing
+`statusCode` means a network error or timeout). This is the boundary between
+the network layer and the pure analysis core.
 
 ### ParsedPage
 Normalized, network-free view of the HTML:
 `title`, `metaDescription`, `canonicalUrl`, `robots`, `headings[]`,
-`visibleText`, `jsonLd[]` (untyped until validated), `faqVisible`,
-`renderingHint` (`{ likelyClientRendered, signals[] }` — a conservative
-CSR/SPA heuristic).
+`visibleText` (hidden elements excluded), `hiddenBlocks[]`
+(`{ kind, text, where }`), `meta` (lowercased name/property → content),
+`jsonLd[]` (untyped until validated), `faqVisible`, `renderingHint`
+(`{ likelyClientRendered, signals[] }` — a conservative CSR/SPA heuristic),
+`webMcp` (static WebMCP signals).
 
 ### Finding
-One observation: `id`, `category`, `severity` (`pass` | `warn` | `fail` | `info`),
-`message`, optional `detail`.
+One observation: `id`, `category`, `severity` (`pass` | `warn` | `fail` |
+`info` | `critical`), `message`, optional `detail`, optional `heuristic`.
 
 ### AnalyzerReport
 Output of one analyzer: `category`, `findings[]`, `earned`, `possible`.
@@ -33,9 +38,10 @@ Output of one analyzer: `category`, `findings[]`, `earned`, `possible`.
 `total` (0–100) plus `byCategory[]` breakdown.
 
 ### AuditResult
-The public result: `url`, `finalUrl`, `fetchedAt`, `score`, `findings[]`,
-`advisories[]` (non-scoring notices about measurement limitations, e.g. a
-likely client-rendered page).
+The public result (`schemaVersion` 2.0.0, see `docs/json-output.md`): `url`,
+`finalUrl`, `fetchedAt`, `pageType`, `score`, `findings[]`, `advisories[]`
+(non-scoring notices about measurement limitations, e.g. a likely
+client-rendered page), `parity` (`layers[]`), `aiAccess`, `standards[]`.
 
 ## JSON-LD normalization
 
@@ -62,6 +68,7 @@ One channel through which the page states facts. Each layer has a `kind`:
 | `custom-tag` | machines | AI-named custom elements (e.g. `<llm-summary>`) |
 | `script-text` | machines | prose in non-executable `<script type="text/…">` |
 | `data-attribute` | machines | long prose values of `data-*` attributes |
+| `aria-hidden` | people (not assistive tech) | scanned for manipulation only; not machine-only |
 | `llms-txt` | machines | `llms.txt` link notes for this URL |
 
 ### Fact

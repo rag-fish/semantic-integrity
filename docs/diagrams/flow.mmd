@@ -1,13 +1,20 @@
 flowchart TD
     A[Target URL] --> B[validateUrl]
-    B --> C[fetchPage + fetchLlmsTxt]
-    C --> D[parsePage  cheerio]
+    B --> C[fetchPage: page + llms.txt + llms-full.txt + robots.txt + /.well-known/ucp + llms.txt link probe]
+    C --> D[parsePage  cheerio: visible text, hidden layers, meta, JSON-LD, WebMCP signals]
+    D --> T[detectPageType]
     D --> E1[analyzeMetadata]
-    D --> E2[analyzeStructuredData]
+    T --> E2[analyzeStructuredData]
     D --> E3[analyzeContent]
-    D --> E4[analyzeIntegrity]
+    T --> E4[analyzeIntegrity]
+    D --> E5[analyzeParity]
     E1 --> F[computeScore]
     E2 --> F
     E3 --> F
     E4 --> F
+    E5 --> F
+    D --> N1[analyzeAiAccess  non-scoring]
+    D --> N2[analyzeLlmsTxt + analyzeAgentStandards  non-scoring]
     F --> G[renderText / renderJson]
+    N1 --> G
+    N2 --> G

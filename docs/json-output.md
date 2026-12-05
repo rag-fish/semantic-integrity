@@ -1,0 +1,63 @@
+# JSON output (`--json`)
+
+`schemaVersion`: **2.0.0**. The major version changes on breaking changes
+(removed or renamed fields, changed meaning); the minor version changes on
+additions. Types are defined in `src/types.ts` (`AuditResult`).
+
+0.1.x output had no `schemaVersion` field; treat its absence as version 1.
+
+## Top level
+
+| Field | Type | Notes |
+|---|---|---|
+| `schemaVersion` | `"2.0.0"` | |
+| `url` | string | URL as requested |
+| `finalUrl` | string | URL after redirects |
+| `fetchedAt` | string | ISO-8601 |
+| `pageType` | `{ type, signals[], heuristic: true }` | `type`: `product` \| `article` \| `docs` \| `category` \| `other` |
+| `score` | `{ total, byCategory[] }` | `byCategory[]`: `{ category, earned, possible }`; `possible` may vary by page type |
+| `findings` | `Finding[]` | scoring findings: metadata, structured-data, content, integrity, parity |
+| `advisories` | string[] | measurement-limit notices (e.g. client-rendered page) |
+| `parity` | `{ layers: { kind, where, words }[] }` | non-visible layers that were compared |
+| `aiAccess` | `AiAccessReport` | non-scoring, see below |
+| `standards` | `Finding[]` | non-scoring: llms.txt conformance, UCP, WebMCP |
+
+## Finding
+
+| Field | Type | Notes |
+|---|---|---|
+| `id` | string | stable, e.g. `parity.contradiction.price` |
+| `category` | `metadata` \| `structured-data` \| `content` \| `integrity` \| `parity` \| `ai-access` \| `standards` | |
+| `severity` | `pass` \| `warn` \| `fail` \| `info` \| `critical` | `critical` = manipulation / prompt injection |
+| `message` | string | |
+| `detail` | string? | value found, mismatch, locator |
+| `heuristic` | boolean? | `true` when the verdict rests on a heuristic |
+
+## AiAccessReport
+
+| Field | Type | Notes |
+|---|---|---|
+| `robotsStatus` | `ok` \| `not-found` \| `unreachable` \| `not-checked` | 4xx → `not-found` (all allowed); 5xx/network error → `unreachable` (all disallowed), per RFC 9309 |
+| `agents[]` | `{ token, operator, purpose, robotsCompliance, pageAllowed, matchedGroup }` | `purpose`: `training` \| `search` \| `user-triggered` \| `dataset` \| `training-control`; `robotsCompliance`: `honored` \| `may-ignore` \| `not-stated` \| `control-token` |
+| `findings[]` | `Finding[]` | category `ai-access` |
+
+## Parity finding ids
+
+| id | severity | meaning |
+|---|---|---|
+| `parity.contradiction.price` / `.availability` | fail | a machine layer states a different value than the visible page, or meta and JSON-LD disagree |
+| `parity.machine-only.<price\|quantity\|date\|availability\|brand\|faq>` | warn | a claim appears only in a machine layer |
+| `parity.not-shown.<availability\|date>` | info | a structured value commonly left off the visible page; not penalized |
+| `parity.injection.<pattern-id>` | critical | manipulation pattern in a machine layer (see `src/data/injectionPatterns.ts`) |
+| `parity.injection-zeroed` | fail | explains that the Parity score was set to 0 |
+| `parity.consistency`, `parity.support`, `parity.hidden-ratio` | pass/warn/fail/info | scoring checks |
+
+## Breaking changes from 0.1 (schema 1)
+
+- `structured.product` is now `structured.primary-entity` (its expected type
+  follows the page type).
+- `score.byCategory` gains `parity`; integrity `possible` depends on page type.
+- `Severity` gains `critical`; `Category` gains `parity`, `ai-access`,
+  `standards`.
+- New top-level fields: `schemaVersion`, `pageType`, `parity`, `aiAccess`,
+  `standards`.
