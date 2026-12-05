@@ -40,6 +40,10 @@ must state the same facts as the human-visible page (ADR-0004).
     `mAh` and `kW`;
   - a unit glued to its number is rejected when a neighboring token is also
     a glued number (a data run such as `23.4709L 29.3391V`).
+- **Readable text report on noisy pages**: repeats of one finding id in one
+  layer collapse into a single line with a count and up to 3 examples; each
+  section prints at most 10 lines, most severe first, with a pointer to
+  `--json` for the full list. `Finding.layer` is new in the JSON output.
 - **Page-type detection** (`product` / `article` / `docs` / `category` /
   `other`) with type-specific rubrics (ADR-0006).
 - **llms.txt conformance** to the llmstxt.org v2.1 spec, HTML soft-404

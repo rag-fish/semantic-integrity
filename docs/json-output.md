@@ -33,6 +33,11 @@ additions. Types are defined in `src/types.ts` (`AuditResult`).
 | `message` | string | |
 | `detail` | string? | value found, mismatch, locator |
 | `heuristic` | boolean? | `true` when the verdict rests on a heuristic |
+| `layer` | string? | (2.2.0) the machine layer a parity finding is about, e.g. `json-ld Offer`; `detail` then starts with `<layer>: ` |
+
+The JSON output lists every finding. The text report collapses repeats of
+the same `id` in the same `layer` into one line (count + 3 examples) and
+prints at most 10 lines per section.
 
 ## AiAccessReport
 
@@ -58,6 +63,8 @@ additions. Types are defined in `src/types.ts` (`AuditResult`).
 
 - `parity.layers[].nonProse` and finding `parity.non-prose` (prose gate,
   ADR-0004 addendum D).
+- `Finding.layer` on parity contradiction, machine-only, not-shown and
+  injection findings.
 
 ## Changes in 2.1.0
 

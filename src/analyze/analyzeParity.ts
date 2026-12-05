@@ -113,7 +113,8 @@ function compare(claims: Claim[], names: NameClaim[], visible: VisibleFacts): Co
   for (const name of names) {
     result.compared += 1;
     if (!visible.text.includes(normalizeText(name.value))) {
-      result.unsupported.push(warn(`parity.machine-only.${name.kind}`, `${name.kind === "brand" ? "Brand" : "FAQ question"} appears only in machine-readable data`, `${name.layer}: ${name.value}`));
+      const message = `${name.kind === "brand" ? "Brand" : "FAQ question"} appears only in machine-readable data`;
+      result.unsupported.push(inLayer(warn(`parity.machine-only.${name.kind}`, message, `${name.layer}: ${name.value}`), name.layer));
     }
   }
   return result;
@@ -133,15 +134,18 @@ function compareClaim(claim: Claim, visible: VisibleFacts, result: Comparison): 
   if (exclusive && sameKind.length > 0) {
     result.compared += 1;
     const seen = sameKind.map((fact) => fact.raw).slice(0, 3).join(", ");
-    result.contradictions.push(fail(`parity.contradiction.${claim.fact.kind}`, `${capitalize(claim.fact.kind)} differs between a machine layer and the visible page`, `${detail} ≠ visible: ${seen}`));
+    const message = `${capitalize(claim.fact.kind)} differs between a machine layer and the visible page`;
+    result.contradictions.push(inLayer(fail(`parity.contradiction.${claim.fact.kind}`, message, `${detail} ≠ visible: ${seen}`), claim.layer));
     return;
   }
   if (claim.strict) {
     result.compared += 1;
-    result.unsupported.push(warn(`parity.machine-only.${claim.fact.kind}`, `Unsupported machine-only claim: ${claim.fact.kind} not shown on the visible page`, detail));
+    const message = `Unsupported machine-only claim: ${claim.fact.kind} not shown on the visible page`;
+    result.unsupported.push(inLayer(warn(`parity.machine-only.${claim.fact.kind}`, message, detail), claim.layer));
     return;
   }
-  result.notShown.push(info(`parity.not-shown.${claim.fact.kind}`, `${capitalize(claim.fact.kind)} in structured data is not shown on the visible page`, detail));
+  const message = `${capitalize(claim.fact.kind)} in structured data is not shown on the visible page`;
+  result.notShown.push(inLayer(info(`parity.not-shown.${claim.fact.kind}`, message, detail), claim.layer));
 }
 
 /** Two machine layers disagreeing about price is a contradiction even if neither is visible. */
@@ -150,9 +154,10 @@ function metaVsJsonLd(parsed: ParsedPage): Finding[] {
   if (jsonLdPrices.length === 0) return [];
   return metaPriceClaims(parsed.meta)
     .filter((claim) => !jsonLdPrices.some((price) => factsAgree(claim.fact, price)))
-    .map((claim) =>
-      fail("parity.contradiction.price", "Price differs between meta tags and JSON-LD", `${claim.layer}: ${claim.fact.raw} ≠ json-ld: ${jsonLdPrices.map((p) => p.raw).join(", ")}`),
-    );
+    .map((claim) => {
+      const detail = `${claim.layer}: ${claim.fact.raw} ≠ json-ld: ${jsonLdPrices.map((p) => p.raw).join(", ")}`;
+      return inLayer(fail("parity.contradiction.price", "Price differs between meta tags and JSON-LD", detail), claim.layer);
+    });
 }
 
 function factsAgree(claim: Fact, shown: Fact): boolean {
@@ -214,6 +219,7 @@ function injectionFinding(hit: InjectionHit): Finding {
     message: `Possible prompt injection / manipulation in a machine-only layer: ${hit.description}`,
     detail: `${hit.layer}: ${hit.excerpt}`,
     heuristic: true,
+    layer: hit.layer,
   };
 }
 
@@ -227,6 +233,10 @@ function wordCount(text: string): number {
 
 function capitalize(value: string): string {
   return value.charAt(0).toUpperCase() + value.slice(1);
+}
+
+function inLayer(finding: Finding, layer: string): Finding {
+  return { ...finding, layer };
 }
 
 function pass(id: string, message: string, detail?: string): Finding {

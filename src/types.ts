@@ -33,6 +33,11 @@ export interface Finding {
   detail?: string;
   /** True when the verdict rests on a heuristic rather than a spec rule. */
   heuristic?: boolean;
+  /**
+   * The machine layer a parity finding is about, e.g. "json-ld Offer" or
+   * "css-hidden div.promo". `detail` then starts with "<layer>: ".
+   */
+  layer?: string;
 }
 
 /** Output of one analyzer: its findings plus the points it contributes. */
