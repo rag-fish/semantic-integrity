@@ -1,0 +1,124 @@
+# Changelog
+
+All notable changes to this project are documented here. This project
+follows [Semantic Versioning](https://semver.org/); the JSON output has its
+own `schemaVersion` (see `docs/json-output.md`).
+
+## [0.2.0] — 2026-12-05
+
+Representation Parity becomes the core principle: every machine-facing layer
+must state the same facts as the human-visible page (ADR-0004).
+
+### Added
+- **Representation Parity analyzer** (20 pts): extracts non-visible layers
+  (inline-hidden/offscreen elements, `[hidden]`, `<noscript>`, `<template>`,
+  prose comments, AI-named custom tags, prose `<script type>`, long `data-*`
+  values, `aria-hidden`), JSON-LD, meta/OG and llms.txt notes, and compares
+  heuristic facts (price+currency, availability, dates, quantities, brand,
+  FAQ questions) with the visible page. Reports contradictions, machine-only
+  claims and machine-only text ratio. Not applicable (budget removed) when
+  no machine claim can be compared with the visible page.
+- **Prompt-injection / manipulation detection** in non-visible layers, from a
+  single tested pattern list (`src/data/injectionPatterns.ts`); severity
+  `critical`.
+- **Integrity gate** in the scorer: any injection finding caps the total at
+  20 and sets `verdict: "FAIL"`; the text report opens with `INTEGRITY FAIL`
+  (ADR-0004 addendum A).
+- **Heuristic CSS-hidden detection**: simple selectors in inline `<style>` and
+  up to 5 same-origin stylesheets (500 KB each, sharing the page timeout);
+  `display:none`, `visibility:hidden`, sr-only clip pattern. No cascade.
+- **Prose gate for hidden elements**: a hidden block of 8+ words that reads
+  as data (over 40% numeric tokens, or under 60% plain words) is marked
+  non-prose. It is skipped for claims and the machine-only ratio, still
+  scanned for injection, and reported as one info line (ADR-0004
+  addendum D). Fixes about 160 false "machine-only quantity" warnings on a
+  virtual try-on payload.
+- **Quantity extraction precision** (heuristic):
+  - values with more than 3 decimal places are rejected;
+  - single-letter `L`/`V` count only as a separate token in prose;
+  - lowercase-then-uppercase unit spellings (`42mP`) are rejected, except
+    `mAh` and `kW`;
+  - a unit glued to its number is rejected when a neighboring token is also
+    a glued number (a data run such as `23.4709L 29.3391V`).
+- **Readable text report on noisy pages**: repeats of one finding id in one
+  layer collapse into a single line with a count and up to 3 examples; each
+  section prints at most 10 lines, most severe first, with a pointer to
+  `--json` for the full list. `Finding.layer` is new in the JSON output.
+- **Page-type detection** (`product` / `article` / `docs` / `category` /
+  `other`) with type-specific rubrics (ADR-0006).
+- **llms.txt conformance** to the llmstxt.org v2.1 spec, HTML soft-404
+  detection, bounded link reachability; `llms-full.txt` presence (non-scoring).
+- **AI access policy**: RFC 9309 robots.txt parser; per-agent verdicts for 15
+  AI tokens verified from operator documentation (non-scoring).
+- **Detection-only advisories** for a UCP business profile at
+  `/.well-known/ucp` and for static WebMCP signals (ADR-0005).
+- `docs/standards-landscape.md`: dated, sourced snapshot of the standards.
+- CLI `--file` mode with `--url`, `--llms-txt`, `--robots-txt`,
+  `--ucp-profile` for fully offline audits.
+- `--max-bytes` (default 5 MB): oversized pages are refused, and a streamed
+  body is aborted as soon as it passes the limit.
+- **Polite fetching**: auxiliary requests (stylesheets, robots.txt,
+  llms.txt, llms-full.txt, UCP, link checks) run one at a time with a pause
+  before each (`--delay`, default 250 ms). A 429 with `Retry-After` of at
+  most 10 s is retried once.
+- `--user-agent <ua>`: send your own User-Agent, e.g. one your bot manager
+  allowlists. The default stays honest:
+  `semantic-integrity/0.2 (+https://github.com/rag-fish/semantic-integrity)`.
+  There are no browser presets, by design.
+- `--stdin`: audit HTML piped in (`curl -s <u> | semantic-integrity --stdin
+  --url <u>`), offline like `--file`, capped by `--max-bytes`.
+- **Blocked-page guidance**: after a 401/403/429 or a timeout, the CLI
+  explains that the tool is for owner-authorized audits and lists
+  options: `--file`, `--stdin`, a staging/origin URL, or allowlisting the
+  runner in the site's bot management. README section "Authorized audits".
+- **Edge-block advisory** (non-scoring): when the page fetch gets 403/429
+  but robots.txt lets AI agents fetch the page, the error output adds:
+  "robots.txt permits AI agents, but edge/bot protection may block them;
+  verify AI crawler access in your WAF/bot manager."
+- **Batch audits**:
+  - `--file` takes several files and directories. Directories are walked
+    only with `-r`; the walk uses `--include`/`--exclude` globs, skips
+    `node_modules`/`.git`, follows no symlinks and stops at `--max-files`
+    (1000).
+  - `--base-url` maps file paths to URLs; site files are read once.
+  - `--urls <file>` runs a live batch: same origin unless
+    `--allow-cross-origin`, sequential with `--delay`, site resources once
+    per origin, no more requests to an origin after a 429.
+  - Output is a summary table with statistics, `--details`, or
+    `--format jsonl` (page lines + summary).
+  - Exit codes: 2 for usage/IO errors, 1 for a FAIL verdict or
+    `--fail-under`, else 0.
+- JSON `schemaVersion` (2.2.0) and `docs/json-output.md`.
+
+### Changed
+- Hidden elements no longer count as visible text for any analyzer.
+- Adjacent block elements are separated by whitespace when reading text
+  (`<p>a</p><p>b</p>` → `a b`, previously `ab`).
+- `structured.product` → `structured.primary-entity`; integrity checks follow
+  the page type.
+- Text report gains Page type, Representation Parity, AI access policy and
+  Standards advisories sections; heuristic findings are labeled.
+- User agent is now `semantic-integrity/0.2`.
+- Invalid option values (`--min-score`, `--max-bytes`, `--delay`,
+  `--user-agent`) print a one-line usage error instead of a stack trace.
+- Every usage error now exits 2. Commander's own errors, such as an
+  unknown option, exited 1.
+- Page-fetch errors name their cause (DNS, connection refused/reset,
+  TLS/certificate, timeout, HTTP status, size) instead of "fetch failed".
+- A page answering with HTTP 4xx/5xx is no longer audited (exit code 2);
+  0.1 scored the error page itself.
+
+### Score changes (vs 0.1.0, same input)
+| Page | 0.1.0 | 0.2.0 | Why |
+|---|---|---|---|
+| `examples/good-page.html` | 98 | 98 | Parity 20/20 |
+| `examples/bad-page.html` | 7 | 9 | classified `other`: Product-only integrity checks leave the budget; Parity not applicable |
+| `tests/fixtures/article-page.html` | 72 | 98 | scored on the article rubric instead of the product one |
+| `tests/fixtures/parity/injected-rich.html` | 98 | 20 (`FAIL`) | the good page plus a hidden directive to AI assistants; uncapped 98, capped by the integrity gate |
+| `tests/fixtures/spa-page.html` | 12 | 15 | classified `other`; Parity not applicable |
+| `tests/fixtures/parity/vto-numeric-hidden.html` | 68 | 77 | reproduces a live product page's hidden virtual try-on data: 166 false machine-only quantity warnings and a 571% ratio before the prose gate and the quantity precision fix; one info line after |
+
+## [0.1.0] — 2026-06-04
+
+Initial release: metadata, structured data, content and integrity analyzers;
+llms.txt presence; client-rendering advisory.

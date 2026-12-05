@@ -31,11 +31,11 @@ describe("analyzeMetadata", () => {
 
 describe("analyzeStructuredData", () => {
   it("rewards JSON-LD, Product, and rich entities", () => {
-    expect(analyzeStructuredData(good()).earned).toBe(30);
+    expect(analyzeStructuredData(good(), "product").earned).toBe(30);
   });
 
   it("scores zero when no JSON-LD exists", () => {
-    expect(analyzeStructuredData(bad()).earned).toBe(0);
+    expect(analyzeStructuredData(bad(), "other").earned).toBe(0);
   });
 });
 
@@ -55,11 +55,11 @@ describe("analyzeContent", () => {
 
 describe("analyzeIntegrity", () => {
   it("confirms structured/visible consistency and provenance", () => {
-    expect(analyzeIntegrity(good()).earned).toBe(20);
+    expect(analyzeIntegrity(good(), "product").earned).toBe(20);
   });
 
   it("flags weak provenance and missing product on a bare page", () => {
-    const report = analyzeIntegrity(bad());
+    const report = analyzeIntegrity(bad(), "product");
     expect(report.earned).toBe(0);
     expect(report.findings.some((f) => f.id === "integrity.provenance" && f.severity === "fail")).toBe(true);
   });

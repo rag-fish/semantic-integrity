@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <title>Find a store — Atelier Nord</title>
+  <script>
+    if (document.modelContext) {
+      document.modelContext.registerTool({ name: "check-stock", description: "Check stock in a store" });
+    }
+  </script>
+</head>
+<body>
+  <h1>Find a store</h1>
+  <form action="/stores" toolname="find-store" tooldescription="Find the nearest Atelier Nord store">
+    <input name="city" toolparamdescription="City name" />
+    <button>Search</button>
+  </form>
+  <iframe src="https://booking.example.net/widget" allow="tools; fullscreen"></iframe>
+  <iframe src="https://maps.example.net/" allow="geolocation"></iframe>
+</body>
+</html>

@@ -1,0 +1,13 @@
+{
+  "ucp": {
+    "version": "2026-08-25",
+    "services": {
+      "dev.ucp.shopping": [{ "transport": "rest", "endpoint": "https://example.com/ucp/v1" }]
+    },
+    "capabilities": {
+      "dev.ucp.shopping.checkout": [{ "version": "2026-08-25" }]
+    },
+    "payment_handlers": {}
+  },
+  "keys": []
+}

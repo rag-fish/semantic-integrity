@@ -1,0 +1,1 @@
+Not a page: walked directories skip non-HTML files.

@@ -1,5 +1,15 @@
 import * as cheerio from "cheerio";
-import type { Heading, ParsedPage, RenderingHint } from "../types.js";
+import type { Heading, ParsedPage, RenderingHint, WebMcpSignals } from "../types.js";
+import { parseCssHidingRules } from "./cssHiding.js";
+import { extractHiddenBlocks, extractMeta } from "./extractMachineLayers.js";
+
+/**
+ * Elements that break a line when rendered. cheerio's .text() concatenates
+ * adjacent elements with no whitespace ("€290</p><p>In stock" → "€290In stock"),
+ * which hides word boundaries from every text heuristic downstream.
+ */
+const BLOCK_ELEMENTS =
+  "p, div, li, dt, dd, h1, h2, h3, h4, h5, h6, td, th, tr, br, section, article, aside, header, footer, nav, main, summary, details, blockquote, figcaption, button, label, option";
 
 /** Below this visible word count, body text is considered "thin". */
 const THIN_CONTENT_WORDS = 50;
@@ -9,7 +19,12 @@ const THIN_CONTENT_WORDS = 50;
  * Pure function: given the same HTML it always returns the same result, which
  * makes every downstream analyzer trivially unit-testable without the network.
  */
-export function parsePage(html: string): ParsedPage {
+export interface ParseOptions {
+  /** Bodies of linked stylesheets; inline <style> blocks are always read. */
+  stylesheets?: string[];
+}
+
+export function parsePage(html: string, options: ParseOptions = {}): ParsedPage {
   const $ = cheerio.load(html);
 
   const title = textOrNull($("head > title").first().text());
@@ -23,15 +38,53 @@ export function parsePage(html: string): ParsedPage {
   // Collect client-rendering signals from the full DOM BEFORE scripts/noscript
   // are stripped below — that is where the framework fingerprints live.
   const frameworkSignals = collectFrameworkSignals($);
+  const webMcp = collectWebMcpSignals($);
 
-  // Remove non-visible nodes before reading body text.
+  $(BLOCK_ELEMENTS).after(" ");
+  const meta = extractMeta($);
+  // Collects machine-facing blocks and removes the hidden ones from the DOM,
+  // so the visible text below is what a person actually sees.
+  const inlineCss = $("style").map((_, el) => $(el).text()).get();
+  const cssRules = parseCssHidingRules([...inlineCss, ...(options.stylesheets ?? [])]);
+  const hiddenBlocks = extractHiddenBlocks($, cssRules);
+
   $("script, style, noscript, template").remove();
   const visibleText = collapseWhitespace($("body").text());
 
   const faqVisible = detectVisibleFaq($, headings);
   const renderingHint = assessRendering(frameworkSignals, visibleText);
 
-  return { title, metaDescription, canonicalUrl, robots, headings, visibleText, jsonLd, faqVisible, renderingHint };
+  return {
+    title,
+    metaDescription,
+    canonicalUrl,
+    robots,
+    headings,
+    visibleText,
+    hiddenBlocks,
+    meta,
+    jsonLd,
+    faqVisible,
+    renderingHint,
+    webMcp,
+  };
+}
+
+/**
+ * Static WebMCP signals. Must run before scripts are removed. Attribute names
+ * come from the WebMCP spec (iframe allow="tools") and its declarative-API
+ * explainer (form toolname); see docs/standards-landscape.md.
+ */
+function collectWebMcpSignals($: cheerio.CheerioAPI): WebMcpSignals {
+  const declarativeToolForms = $("form[toolname]")
+    .map((_, el) => $(el).attr("toolname") ?? "")
+    .get()
+    .filter(Boolean);
+  const toolsIframes = $("iframe[allow]").filter((_, el) => /(^|;)\s*tools(\s|;|$)/.test($(el).attr("allow") ?? "")).length;
+  const imperativeRegistrationText = $("script:not([src])")
+    .toArray()
+    .some((el) => /modelContext\s*\.\s*registerTool\s*\(/.test($(el).contents().text()));
+  return { declarativeToolForms, toolsIframes, imperativeRegistrationText };
 }
 
 /**
