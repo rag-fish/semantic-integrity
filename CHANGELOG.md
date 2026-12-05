@@ -75,6 +75,19 @@ must state the same facts as the human-visible page (ADR-0004).
   but robots.txt lets AI agents fetch the page, the error output adds:
   "robots.txt permits AI agents, but edge/bot protection may block them;
   verify AI crawler access in your WAF/bot manager."
+- **Batch audits**:
+  - `--file` takes several files and directories. Directories are walked
+    only with `-r`; the walk uses `--include`/`--exclude` globs, skips
+    `node_modules`/`.git`, follows no symlinks and stops at `--max-files`
+    (1000).
+  - `--base-url` maps file paths to URLs; site files are read once.
+  - `--urls <file>` runs a live batch: same origin unless
+    `--allow-cross-origin`, sequential with `--delay`, site resources once
+    per origin, no more requests to an origin after a 429.
+  - Output is a summary table with statistics, `--details`, or
+    `--format jsonl` (page lines + summary).
+  - Exit codes: 2 for usage/IO errors, 1 for a FAIL verdict or
+    `--fail-under`, else 0.
 - JSON `schemaVersion` (2.2.0) and `docs/json-output.md`.
 
 ### Changed
@@ -88,6 +101,8 @@ must state the same facts as the human-visible page (ADR-0004).
 - User agent is now `semantic-integrity/0.2`.
 - Invalid option values (`--min-score`, `--max-bytes`, `--delay`,
   `--user-agent`) print a one-line usage error instead of a stack trace.
+- Every usage error now exits 2. Commander's own errors, such as an
+  unknown option, exited 1.
 - Page-fetch errors name their cause (DNS, connection refused/reset,
   TLS/certificate, timeout, HTTP status, size) instead of "fetch failed".
 - A page answering with HTTP 4xx/5xx is no longer audited (exit code 2);

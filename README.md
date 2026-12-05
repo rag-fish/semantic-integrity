@@ -116,6 +116,58 @@ curl -s https://example.com/products/tote | \
   semantic-integrity --stdin --url https://example.com/products/tote
 ```
 
+## Batch audits
+
+```bash
+# a static build directory: -r walks it (like grep -r); --base-url maps paths to URLs
+semantic-integrity --file -r ./dist --base-url https://example.com \
+  --llms-txt dist/llms.txt --robots-txt dist/robots.txt
+
+# only some files; one JSON line per page plus a summary line, for CI
+semantic-integrity --file -r ./dist --base-url https://example.com \
+  --include 'products/**' --exclude '**/drafts/**' --format jsonl > audit.jsonl
+
+# live pages you are authorized to audit, one per line (same origin)
+semantic-integrity --urls urls.txt --delay 1000 --fail-under 60
+```
+
+- **Files**: `--file` takes several files and directories. A directory is
+  walked only with `-r`/`--recursive`; without it, the CLI exits 2 with a
+  hint.
+  - The walk picks `*.html`/`*.htm`, or what `--include` matches; `--exclude`
+    prunes files and directories (globs: `*`, `**`, `?`; case-insensitive;
+    a glob without `/` matches the file name).
+  - `node_modules` and `.git` are skipped, symbolic links are not followed,
+    and `--max-files` caps the batch (default 1000).
+- **URLs for files**: `--base-url` is required for a batch. Each file's path
+  relative to its directory argument is appended to it: `blog/post.html` →
+  `https://example.com/blog/post.html`, and `blog/index.html` →
+  `https://example.com/blog/`. A file named directly is mapped relative to
+  the working directory. `--url` still names a single page.
+- **Site files** (`--llms-txt`, `--robots-txt`, `--ucp-profile`) are read
+  once and shared by every page.
+- **Live**: `--urls <file>` lists one URL per line (`#` comments allowed).
+  All URLs must share one origin unless you pass `--allow-cross-origin`.
+  - Pages are fetched one at a time with `--delay` between them, and
+    robots.txt, llms.txt and the other site files are fetched once per
+    origin.
+  - An origin that answers 429 gets no further requests; its remaining URLs
+    are reported as skipped.
+  - The [authorized-audit](#authorized-audits) stance is unchanged.
+- **Output**: in text, a table (page, type, score, verdict, top 3 findings)
+  and aggregate statistics: score distribution, most frequent finding ids,
+  FAIL count. `--details` adds every full report. `--format jsonl` streams
+  one object per page, then a summary object (see
+  [`docs/json-output.md`](docs/json-output.md)).
+- **Exit codes**:
+  - `2` for usage errors, or if any page could not be read, fetched or was
+    skipped;
+  - otherwise `1` if any page has verdict `FAIL`, or scores under
+    `--fail-under`;
+  - otherwise `0`.
+- **Memory**: pages are audited one at a time; only a short row per page is
+  kept for the summary.
+
 ## What it checks
 
 ### Scored (LLM Readiness Score, 0–100)
@@ -192,8 +244,8 @@ Design rationale lives in [`docs/adr/`](docs/adr/). The type model is in
 [`docs/domain-model.md`](docs/domain-model.md), and the JSON output contract
 is in [`docs/json-output.md`](docs/json-output.md).
 
-Exit codes: `0` audited, `1` below `--min-score`, `2` the page could not be
-audited. Code 2 comes with a message naming the cause: DNS failure, refused
+Exit codes (one page): `0` audited, `1` below `--min-score` (or
+`--fail-under`), `2` a usage error or the page could not be audited. Code 2 comes with a message naming the cause: DNS failure, refused
 or reset connection, TLS/certificate error, timeout, an HTTP status of 400 or
 above, or a page over the size limit (default 5 MB).
 

@@ -31,6 +31,20 @@ after 401/403/429 or a timeout, and the non-scoring edge-block advisory
 after 403/429 when robots.txt invites AI agents. Library callers get the
 same information from `FetchError` (`kind`, `status`, `advisories`).
 
+## Batch output (`--format jsonl`)
+
+One JSON object per line, written as each page is audited, then one summary
+line. Every object has a `type`:
+
+| `type` | Fields |
+|---|---|
+| `page` | `source` (file path or URL as listed), then every `AuditResult` field above |
+| `error` | `source`, `schemaVersion`, `error: { kind, message, advisories[], blocked? }`. `kind` is a fetch error kind (`dns`, `http-status`, `timeout`, …), `io` (unreadable file), `too-large`, or `skipped` (not requested: the origin answered 429 earlier). `blocked` marks 401/403/429, timeouts and skips. |
+| `summary` | `schemaVersion`, `pages`, `audited`, `pass`, `fail`, `errors`, `blocked`, `advisories[]`, `failUnder` (number or null), `belowFailUnder`, `scores` (`{ min, median, mean, max }` or null), `distribution[]` (`{ range, pages }` for 0–19 … 80–100), `topFindings[]` (`{ id, pages }`: warn/fail/critical ids by the number of pages they appear on, top 5) |
+
+Exit codes match the text format: `2` if any line is an `error`, else `1` if
+any page has `verdict: "FAIL"` or a score under `--fail-under`, else `0`.
+
 ## Finding
 
 | Field | Type | Notes |
@@ -73,6 +87,7 @@ prints at most 10 lines per section.
   ADR-0004 addendum D).
 - `Finding.layer` on parity contradiction, machine-only, not-shown and
   injection findings.
+- Batch output: `--format jsonl` with `page`, `error` and `summary` lines.
 
 ## Changes in 2.1.0
 

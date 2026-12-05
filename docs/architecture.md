@@ -134,6 +134,11 @@ deliberately simple so its verdicts are explainable.
   A 429 with `Retry-After` of at most 10 s is retried once after waiting;
   the timeout does not run during the wait. A longer `Retry-After` is not
   retried early. A failed auxiliary probe never aborts the audit.
+- Batches (`src/batch/`) are generators: one page is fetched or read,
+  audited and reduced to a summary row before the next one starts, so
+  memory does not grow with the number of pages beyond those rows. A live
+  batch fetches site-level resources once per origin and sends nothing
+  more to an origin that answered 429.
 - Parsing/analysis is O(size of HTML) and CPU-bound; negligible for typical pages.
 - Malformed JSON-LD is swallowed at parse time and surfaces as "no valid JSON-LD"
   rather than crashing.
