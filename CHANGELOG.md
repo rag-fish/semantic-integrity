@@ -4,6 +4,114 @@ All notable changes to this project are documented here. This project
 follows [Semantic Versioning](https://semver.org/); the JSON output has its
 own `schemaVersion` (see `docs/json-output.md`).
 
+## [0.2.1] — unreleased
+
+Tuning from offline (`--file`) runs on saved product pages of five brands.
+Each pattern is reproduced by a minimal synthetic fixture in
+`tests/fixtures/realworld/`; no third-party HTML is in the repository.
+
+### Fixed
+- **Price normalization** (heuristic): full-width yen signs, digits and
+  punctuation (`￥２９９，２００（税込）`) are normalized (Unicode NFKC) before
+  matching, so they compare equal to `¥299,200`, `299,200円`, JSON-LD
+  `299200` / `299200.0` and meta `299,200`. A plain or narrow no-break space
+  now works as a thousands separator (`1 234,56 €`).
+- **Reference prices** (heuristic): prices in `<s>`, `<del>`, `<strike>`, or
+  elements whose class/id names strike, compare, was, original, regular or
+  list-price are never the current price, so they never cause a
+  contradiction (info `parity.reference-price`).
+- **Price anchoring per layer**: when one price in a layer (e.g. a JSON-LD
+  Offer per size) equals the visible price, the layer's other prices are
+  info `parity.not-shown.price`, not contradictions. A different layer
+  stating a different price is still one (ADR-0004 addendum E).
+- **ProductGroup** (and its variants via `hasVariant` or `isVariantOf`)
+  marks a product page and counts as its primary entity. Name, offers,
+  brand and the parity price checks read the group and its variants.
+  Variant `Product` nodes no longer make the page look like a listing
+  (ADR-0006 addendum A).
+- **Offline page URL**: `--file`/`--stdin` without `--url` audits the page
+  as its absolute `<link rel="canonical">` URL and says so in an advisory.
+  The operator's `--url`/`--base-url` still wins.
+- **Hidden UI chrome** (heuristic): `<template>` and hidden elements in or
+  named after navigation, header, footer, dialogs, drawers, menus, cart,
+  popups, modals, toasts, quick-buy/quick-view, variants and swatches are
+  excluded from the machine-only ratio. Their facts are info only. They are
+  still scanned for injection, and 80+ words of hidden prose is never
+  chrome (ADR-0004 addendum F). JSON `schemaVersion` 2.3.0
+  (`layers[].uiChrome`).
+- **Japanese availability phrases** (heuristic): 在庫あり and 残りわずか read
+  as in stock; 在庫切れ, 在庫なし, 売り切れ/売切れ and 入荷待ち as out of stock;
+  予約受付中 and 取り寄せ (back order) as pre-order.
+- **Offline honesty**: in `--file`/`--stdin` mode, llms.txt, robots.txt and
+  the UCP profile are "not checked (offline)" unless `--llms-txt`,
+  `--robots-txt` or `--ucp-profile` is given. Before, a missing llms.txt
+  was a warning that cost 2 points. Now it is an info line, and its points
+  leave the budget. A standards info line lists what was not checked.
+
+### Changed
+- **`--file -r` without `--base-url`** no longer errors up front. Each file
+  is audited as its own absolute `<link rel="canonical">` URL, the same rule
+  as single-file mode, so saved pages from several sites can be audited in
+  one batch. `--base-url`, when given, still wins. A file with no absolute
+  canonical is skipped with "no URL: add --base-url" while the rest are
+  audited; a skipped file makes the batch exit 2.
+- **Site files in multi-origin batches**: `--llms-txt`, `--robots-txt` and
+  `--ucp-profile` describe one site. A batch whose pages' canonical URLs
+  span several origins now refuses them with a usage error (exit 2) that
+  names the origins. Without them, every page reports those files as "not
+  checked (offline)", as before.
+- **Batch reports say where each URL came from**: a "URL from" column in
+  the text table and `urlSource` (`url` | `base-url` | `canonical`) on JSONL
+  page lines. The summary counts audited pages per origin ("Pages per
+  origin" / `origins[]`).
+- README batch section and `--help`: `--base-url` is optional and defaults
+  to each page's canonical URL.
+- **Product provenance** (rubric, ADR-0006 addendum B): a named JSON-LD
+  brand (`Brand`/`Organization` with `name`, also on a ProductGroup) or an
+  offer's named `seller` now satisfies provenance on product pages.
+  Articles keep the Organization/author/publisher rule.
+
+### Removed
+- The unused `zod` dependency. Its only use, a Product shape check, was
+  replaced by the ProductGroup-aware lookup.
+
+### Score changes
+
+Every fixture through `--file` with no `--url` and no site files: 0.2.0
+(main) against 0.2.1. The `realworld/` fixtures are new in this release;
+their "before" column is 0.2.0 run on them. Metadata is out of 20 offline
+now, because llms.txt was not checked. The integrity gains come from
+product provenance via a named brand.
+
+| Fixture | 0.2.0 | 0.2.1 | Δ | Changes |
+|---|---|---|---|---|
+| `examples/bad-page.html` | 9 PASS | 9 PASS | +0 | metadata 5/22→5/20 |
+| `examples/good-page.html` | 98 PASS | 100 PASS | +2 | metadata 20/22→20/20 |
+| `tests/fixtures/agent-tools-page.html` | 21 PASS | 21 PASS | +0 | metadata 10/22→10/20 |
+| `tests/fixtures/article-page.html` | 98 PASS | 100 PASS | +2 | metadata 20/22→20/20 |
+| `tests/fixtures/bad-page.html` | 9 PASS | 9 PASS | +0 | metadata 5/22→5/20 |
+| `tests/fixtures/good-page.html` | 98 PASS | 100 PASS | +2 | metadata 20/22→20/20 |
+| `tests/fixtures/parity/css-hidden-llm-text.html` | 53 PASS | 54 PASS | +1 | metadata 10/22→10/20 |
+| `tests/fixtures/parity/hidden-llm-text.html` | 62 PASS | 63 PASS | +1 | metadata 15/22→15/20 |
+| `tests/fixtures/parity/injected-rich.html` | 20 FAIL | 20 FAIL | +0 | metadata 20/22→20/20 |
+| `tests/fixtures/parity/no-machine-layer.html` | 21 PASS | 21 PASS | +0 | metadata 10/22→10/20 |
+| `tests/fixtures/parity/parity-contradiction.html` | 57 PASS | 63 PASS | +6 | metadata 15/22→15/20; integrity 15/20→20/20 |
+| `tests/fixtures/parity/parity-ok.html` | 90 PASS | 91 PASS | +1 | metadata 20/22→20/20 |
+| `tests/fixtures/parity/prompt-injection.html` | 20 FAIL | 20 FAIL | +0 | metadata 15/22→15/20; integrity 15/20→20/20 |
+| `tests/fixtures/parity/sr-only.html` | 57 PASS | 63 PASS | +6 | metadata 10/22→10/20; integrity 15/20→20/20 |
+| `tests/fixtures/parity/vto-numeric-hidden.html` | 77 PASS | 83 PASS | +6 | metadata 20/22→20/20; integrity 15/20→20/20 |
+| `tests/fixtures/realworld/ja-availability.html` | 70 PASS | 76 PASS | +6 | metadata 20/22→20/20; integrity 15/20→20/20 |
+| `tests/fixtures/realworld/jpy-fullwidth-price.html` | 66 PASS | 76 PASS | +10 | metadata 20/22→20/20; integrity 15/20→20/20; parity 15/20→20/20 |
+| `tests/fixtures/realworld/product-brand-provenance.html` | 70 PASS | 76 PASS | +6 | metadata 20/22→20/20; integrity 15/20→20/20 |
+| `tests/fixtures/realworld/product-group.html` | 57 PASS | 76 PASS | +19 | type other→product; metadata 20/22→20/20; integrity 0/5→20/20; parity n/a→20/20 |
+| `tests/fixtures/realworld/reference-price.html` | 62 PASS | 76 PASS | +14 | metadata 20/22→20/20; integrity 15/20→20/20; parity 10/20→20/20 |
+| `tests/fixtures/realworld/ui-chrome.html` | 53 PASS | 76 PASS | +23 | metadata 20/22→20/20; integrity 15/20→20/20; parity 0/20→20/20 |
+| `tests/fixtures/site/blog/2026/launch-notes.htm` | 98 PASS | 100 PASS | +2 | metadata 20/22→20/20 |
+| `tests/fixtures/site/index.html` | 9 PASS | 9 PASS | +0 | metadata 5/22→5/20 |
+| `tests/fixtures/site/products/tote.html` | 98 PASS | 100 PASS | +2 | metadata 20/22→20/20 |
+| `tests/fixtures/site/promo/injected.html` | 20 FAIL | 20 FAIL | +0 | metadata 20/22→20/20 |
+| `tests/fixtures/spa-page.html` | 15 PASS | 15 PASS | +0 | metadata 10/22→10/20 |
+
 ## [0.2.0] — 2026-12-05
 
 Representation Parity becomes the core principle: every machine-facing layer

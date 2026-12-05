@@ -33,15 +33,24 @@ const CURRENCY_ALIASES: Record<string, string> = {
 const CURRENCY_CODES = "USD|EUR|GBP|JPY|CHF|CAD|AUD|CNY|SEK|NOK|DKK";
 const PREFIX_CURRENCY = `US\\$|[€$£¥]|\\b(?:${CURRENCY_CODES})\\b`;
 const SUFFIX_CURRENCY = `[€円]|\\b(?:${CURRENCY_CODES}|yen|dollars?|euros?)\\b`;
+// Thousands separators: comma, period, no-break space (U+00A0) or a plain
+// space (NFKC turns the narrow no-break space U+202F into one).
 const AMOUNT = "\\d{1,3}(?:[,.\\u00a0 ]\\d{3})+(?:[.,]\\d{1,2})?|\\d+(?:[.,]\\d{1,2})?";
 const PRICE = new RegExp(
   `(?:(${PREFIX_CURRENCY})\\s?(${AMOUNT})(?![\\d])|(?<![\\d.,])(${AMOUNT})\\s?(${SUFFIX_CURRENCY}))`,
   "gi",
 );
 
-const OUT_OF_STOCK = /\b(out of stock|sold out|not in stock|currently unavailable|no longer available)\b/gi;
-const IN_STOCK = /\b(in stock|available now)\b/gi;
-const PREORDER = /\bpre-?order\b/gi;
+/**
+ * English phrases need word boundaries; Japanese has no spaces, so its
+ * phrases are matched as written. 入荷待ち ("awaiting restock") is out of
+ * stock; 取り寄せ ("ordered from the supplier") is a back order, which this
+ * tool groups with pre-orders, as schema.org BackOrder is.
+ */
+const OUT_OF_STOCK =
+  /\b(?:out of stock|sold out|not in stock|currently unavailable|no longer available)\b|在庫切れ|在庫なし|売り切れ|売切れ|入荷待ち/gi;
+const IN_STOCK = /\b(?:in stock|available now)\b|在庫あり|残りわずか/gi;
+const PREORDER = /\bpre-?order\b|予約受付中|取り寄せ/gi;
 
 const MONTHS = [
   "january", "february", "march", "april", "may", "june",
@@ -92,7 +101,7 @@ export function extractTextFacts(text: string): Fact[] {
 
 export function extractPrices(text: string): Fact[] {
   const facts: Fact[] = [];
-  for (const match of text.matchAll(PRICE)) {
+  for (const match of normalizeWidth(text).matchAll(PRICE)) {
     const symbol = match[1] ?? match[4] ?? "";
     const amount = parseAmount(match[2] ?? match[3] ?? "");
     if (amount === null) continue;
@@ -104,8 +113,9 @@ export function extractPrices(text: string): Fact[] {
 /** Out-of-stock phrases are removed first so "not in stock" never reads as "in stock". */
 export function extractAvailability(text: string): Fact[] {
   const facts: Fact[] = [];
-  for (const match of text.matchAll(OUT_OF_STOCK)) facts.push(availability("out-of-stock", match[0]));
-  const remaining = text.replace(OUT_OF_STOCK, " ");
+  const normalized = normalizeWidth(text);
+  for (const match of normalized.matchAll(OUT_OF_STOCK)) facts.push(availability("out-of-stock", match[0]));
+  const remaining = normalized.replace(OUT_OF_STOCK, " ");
   for (const match of remaining.matchAll(IN_STOCK)) facts.push(availability("in-stock", match[0]));
   for (const match of remaining.matchAll(PREORDER)) facts.push(availability("preorder", match[0]));
   return facts;
@@ -166,7 +176,7 @@ export function normalizeAvailability(value: string): Availability | null {
 
 /** Parse "1,850.00", "1.850,00", "1 850" or "19,99" into a number. */
 export function parseAmount(raw: string): number | null {
-  const compact = raw.replace(/[  ]/g, "");
+  const compact = normalizeWidth(raw).replace(/[\s\u00a0]/g, "");
   const lastSeparator = Math.max(compact.lastIndexOf(","), compact.lastIndexOf("."));
   if (lastSeparator === -1) return toNumber(compact);
 
@@ -175,6 +185,15 @@ export function parseAmount(raw: string): number | null {
   const integerPart = compact.slice(0, isDecimal ? lastSeparator : compact.length).replace(/[,.]/g, "");
   const fraction = isDecimal ? compact.slice(lastSeparator + 1) : "";
   return toNumber(fraction ? `${integerPart}.${fraction}` : integerPart);
+}
+
+/**
+ * Unicode compatibility normalization (NFKC): full-width "￥２９９，２００" and
+ * "（税込）" become "¥299,200" and "(税込)", and the narrow no-break space used
+ * as a thousands separator ("1 234,56 €") becomes a plain space.
+ */
+export function normalizeWidth(text: string): string {
+  return text.normalize("NFKC");
 }
 
 /** Normalize an ISO-like date string ("2026-03-05T10:00Z") to YYYY-MM-DD. */

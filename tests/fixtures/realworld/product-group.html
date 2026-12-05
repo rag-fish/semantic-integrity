@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <!-- Synthetic: a ProductGroup whose sizes are hasVariant Products, no
+       og:type, and a canonical URL that is the only page-type hint in an
+       offline audit. -->
+  <title>Sample Linen Shirt | Example Supply Co.</title>
+  <meta name="description" content="A sample linen shirt used to test ProductGroup pages.">
+  <link rel="canonical" href="https://shop.example.com/products/linen-shirt">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "ProductGroup",
+    "name": "Sample Linen Shirt",
+    "productGroupID": "LS-01",
+    "variesBy": "https://schema.org/size",
+    "brand": { "@type": "Brand", "name": "Example Supply Co." },
+    "hasVariant": [
+      { "@type": "Product", "sku": "LS-01-S", "size": "S", "offers": { "@type": "Offer", "price": "12000", "priceCurrency": "JPY" } },
+      { "@type": "Product", "sku": "LS-01-M", "size": "M", "offers": { "@type": "Offer", "price": "12000", "priceCurrency": "JPY" } },
+      { "@type": "Product", "sku": "LS-01-XL", "size": "XL", "offers": { "@type": "Offer", "price": "13200", "priceCurrency": "JPY" } }
+    ]
+  }
+  </script>
+</head>
+<body>
+  <main>
+    <h1>Sample Linen Shirt</h1>
+    <p class="price">¥12,000</p>
+    <p>Washed linen, relaxed fit, mother-of-pearl buttons. By Example Supply Co.</p>
+  </main>
+</body>
+</html>

@@ -12,7 +12,7 @@ import { fetchPage, fetchRobotsTxt, validateUrl, type FetchOptions } from "./fet
 import { notesForPage, parseLlmsTxt } from "./parse/parseLlmsTxt.js";
 import { parsePage } from "./parse/parsePage.js";
 import { computeScore, verdictOf } from "./score/score.js";
-import { SCHEMA_VERSION, type AuditResult, type PageSnapshot, type ParsedPage } from "./types.js";
+import { SCHEMA_VERSION, type AuditResult, type Finding, type PageSnapshot, type ParsedPage } from "./types.js";
 
 export type { AuditResult, Finding, LLMReadinessScore, PageSnapshot } from "./types.js";
 export { SCHEMA_VERSION } from "./types.js";
@@ -79,8 +79,32 @@ export function auditSnapshot(snapshot: PageSnapshot): AuditResult {
       pageUrl: snapshot.finalUrl,
       llmsTxtPresent: snapshot.llmsTxt.present,
     }),
-    standards: [...analyzeLlmsTxt(snapshot), ...analyzeAgentStandards(parsed, snapshot.ucpProfile)],
+    standards: [
+      ...offlineNotice(snapshot),
+      ...analyzeLlmsTxt(snapshot),
+      ...analyzeAgentStandards(parsed, snapshot.ucpProfile),
+    ],
   };
+}
+
+/** In an offline audit, name the site files that were not supplied (and so not checked). */
+function offlineNotice(snapshot: PageSnapshot): Finding[] {
+  if (!snapshot.offline) return [];
+  const unchecked = [
+    snapshot.llmsTxt.checked === false ? "llms.txt (--llms-txt)" : null,
+    snapshot.robotsTxt === undefined ? "robots.txt (--robots-txt)" : null,
+    snapshot.ucpProfile === undefined ? "/.well-known/ucp (--ucp-profile)" : null,
+  ].filter((name): name is string => name !== null);
+  if (unchecked.length === 0) return [];
+  return [
+    {
+      id: "standards.offline-not-checked",
+      category: "standards",
+      severity: "info",
+      message: "Not checked (offline): site files were not supplied",
+      detail: unchecked.join(", "),
+    },
+  ];
 }
 
 /** Non-scoring notice when the static HTML likely misses client-rendered content. */
@@ -115,5 +139,6 @@ function summarizeLayers(parsed: ParsedPage): AuditResult["parity"]["layers"] {
     where: block.where,
     words: block.text.split(/\s+/).filter(Boolean).length,
     ...(block.nonProse ? { nonProse: true } : {}),
+    ...(block.uiChrome ? { uiChrome: true } : {}),
   }));
 }

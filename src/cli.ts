@@ -4,7 +4,7 @@ import { basename, relative, sep } from "node:path";
 import { Command, InvalidArgumentError } from "commander";
 import { audit, auditSnapshot } from "./index.js";
 import { collectFiles, DEFAULT_INCLUDE, DEFAULT_MAX_FILES } from "./batch/collectFiles.js";
-import { auditFiles } from "./batch/fileBatch.js";
+import { assertOneOrigin, auditFiles } from "./batch/fileBatch.js";
 import { auditUrls, parseUrlList } from "./batch/liveBatch.js";
 import { runBatch } from "./batch/runBatch.js";
 import { batchExitCode } from "./batch/tally.js";
@@ -12,7 +12,13 @@ import { urlForFile } from "./batch/urlForFile.js";
 import { UsageError } from "./batch/usageError.js";
 import { FetchError } from "./fetch/fetchErrors.js";
 import { DEFAULT_MAX_PAGE_BYTES } from "./fetch/fetchPage.js";
-import { localSnapshot, type LocalSiteFiles } from "./localSnapshot.js";
+import {
+  localPageUrl,
+  localSnapshot,
+  pageUrlAdvisory,
+  type LocalPageUrl,
+  type LocalSiteFiles,
+} from "./localSnapshot.js";
 import { batchBlockedGuidance, blockedGuidance } from "./report/renderFetchError.js";
 import { renderJson } from "./report/renderJson.js";
 import { renderText } from "./report/renderText.js";
@@ -73,7 +79,10 @@ program
   .option("--include <glob>", "with -r: only files matching this glob (repeatable; default *.html, *.htm)", collect, [])
   .option("--exclude <glob>", "with -r: skip files/directories matching this glob (repeatable)", collect, [])
   .option("--max-files <n>", `refuse batches of more than n files or URLs (default ${DEFAULT_MAX_FILES})`, parsePositiveInt)
-  .option("--base-url <url>", "batch: URL that each file's path (relative to its directory argument) is mapped onto")
+  .option(
+    "--base-url <url>",
+    "batch: URL that each file's path (relative to its directory argument) is mapped onto; optional, defaults to each page's canonical",
+  )
   .option("--details", "batch, text format: print every page's full report before the summary")
   .option("--urls <file>", "live batch: audit the URLs listed in a file (one per line, # comments), one at a time")
   .option("--allow-cross-origin", "with --urls: allow URLs from more than one origin")
@@ -123,10 +132,8 @@ function isBatch(targets: string[]): boolean {
 async function fileBatch(targets: string[], opts: CliOptions, format: Format, threshold: number | null) {
   if (format === "json") throw new UsageError("a batch prints one JSON object per page: use --format jsonl");
   if (opts.url !== undefined) throw new UsageError("--url names one page; for a batch use --base-url");
-  if (opts.baseUrl === undefined) {
-    throw new UsageError("a batch needs --base-url <origin> to map file paths to URLs (e.g. --base-url https://example.com)");
-  }
-  urlForFile(opts.baseUrl, ""); // validates --base-url before any file is read
+  // Validate --base-url before any file is read; without it each page's canonical URL is used.
+  if (opts.baseUrl !== undefined) urlForFile(opts.baseUrl, "");
   const files = collectFiles(targets, {
     recursive: opts.recursive ?? false,
     include: opts.include.length > 0 ? opts.include : DEFAULT_INCLUDE,
@@ -134,11 +141,11 @@ async function fileBatch(targets: string[], opts: CliOptions, format: Format, th
     maxFiles: opts.maxFiles ?? DEFAULT_MAX_FILES,
   });
   if (files.length === 0) throw new UsageError("no files to audit (check --include/--exclude)");
-  const items = auditFiles(files, {
-    baseUrl: opts.baseUrl,
-    site: readSiteFiles(opts),
-    maxBytes: opts.maxBytes ?? DEFAULT_MAX_PAGE_BYTES,
-  });
+  const maxBytes = opts.maxBytes ?? DEFAULT_MAX_PAGE_BYTES;
+  const siteOptions = givenSiteOptions(opts);
+  // With --base-url every page shares its origin; otherwise the canonicals decide.
+  if (opts.baseUrl === undefined && siteOptions.length > 0) assertOneOrigin(files, maxBytes, siteOptions);
+  const items = auditFiles(files, { baseUrl: opts.baseUrl, site: readSiteFiles(opts), maxBytes });
   const summary = await runBatch(items, batchOutput(opts, format, threshold));
   return batchExitCode(summary);
 }
@@ -182,13 +189,17 @@ async function auditOne(targets: string[], opts: CliOptions): Promise<AuditResul
       throw new UsageError("--stdin reads the page from standard input; give no target and no --file");
     }
     const html = await readStdin(opts.maxBytes ?? DEFAULT_MAX_PAGE_BYTES);
-    return auditSnapshot(localSnapshot(html, singlePageUrl(opts, "stdin.html"), readSiteFiles(opts)));
+    return auditLocal(html, opts, operatorUrl(opts), "http://localhost/stdin.html");
   }
   const [target] = targets;
   if (target === undefined) throw new UsageError("missing target: a URL, files with --file, or --stdin");
   if (opts.file) {
-    const html = readFileSync(target, "utf8");
-    return auditSnapshot(localSnapshot(html, singlePageUrl(opts, basename(target), target), readSiteFiles(opts)));
+    return auditLocal(
+      readFileSync(target, "utf8"),
+      opts,
+      operatorUrl(opts, target),
+      `http://localhost/${basename(target)}`,
+    );
   }
   if (targets.length > 1) throw new UsageError("one URL at a time; for several, list them in a file and use --urls");
   return audit(target, {
@@ -199,13 +210,34 @@ async function auditOne(targets: string[], opts: CliOptions): Promise<AuditResul
   });
 }
 
-/** --url wins; with --base-url the file path is mapped; otherwise http://localhost/<name>. */
-function singlePageUrl(opts: CliOptions, name: string, path?: string): string {
-  if (opts.url !== undefined) return opts.url;
+/**
+ * One local page: --url, else its canonical URL, else the fallback; the
+ * report says which was used.
+ */
+function auditLocal(html: string, opts: CliOptions, given: LocalPageUrl | undefined, fallback: string): AuditResult {
+  const pageUrl = localPageUrl(html, given, fallback);
+  const result = auditSnapshot(localSnapshot(html, pageUrl.url, readSiteFiles(opts)));
+  const advisory = pageUrlAdvisory(pageUrl);
+  return advisory === null ? result : { ...result, advisories: [advisory, ...result.advisories] };
+}
+
+/** The URL the operator chose: --url, or the file's path mapped onto --base-url. */
+function operatorUrl(opts: CliOptions, path?: string): LocalPageUrl | undefined {
+  if (opts.url !== undefined) return { url: opts.url, source: "url" };
   if (opts.baseUrl !== undefined && path !== undefined) {
-    return urlForFile(opts.baseUrl, relative(process.cwd(), path).split(sep).join("/"));
+    return { url: urlForFile(opts.baseUrl, relative(process.cwd(), path).split(sep).join("/")), source: "base-url" };
   }
-  return `http://localhost/${name}`;
+  return undefined;
+}
+
+/** The site-file options given on the command line, by flag name. */
+function givenSiteOptions(opts: CliOptions): string[] {
+  const flags: [string, string | undefined][] = [
+    ["--llms-txt", opts.llmsTxt],
+    ["--robots-txt", opts.robotsTxt],
+    ["--ucp-profile", opts.ucpProfile],
+  ];
+  return flags.filter(([, path]) => path !== undefined).map(([flag]) => flag);
 }
 
 /** Site-level files are read once, then shared by every page. */

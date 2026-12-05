@@ -1,14 +1,15 @@
 import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { collectFiles, DEFAULT_INCLUDE, globToRegExp, type CollectOptions } from "../src/batch/collectFiles.js";
-import { auditFiles } from "../src/batch/fileBatch.js";
+import { assertOneOrigin, auditFiles, batchPageUrl, NO_PAGE_URL } from "../src/batch/fileBatch.js";
 import { runBatch } from "../src/batch/runBatch.js";
 import { batchExitCode, type BatchItem } from "../src/batch/tally.js";
 import { urlForFile } from "../src/batch/urlForFile.js";
 import { UsageError } from "../src/batch/usageError.js";
+import { SCHEMA_VERSION } from "../src/types.js";
 import { loadFixture } from "./helpers.js";
 
 const SITE = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "site");
@@ -119,7 +120,7 @@ describe("file batch over the fixture site", () => {
       pass: 3,
       fail: 1,
       errors: 0,
-      scores: { min: 9, median: 59, mean: 56.3, max: 98 },
+      scores: { min: 9, median: 60, mean: 57.3, max: 100 },
       distribution: [
         { range: "0–19", pages: 1 },
         { range: "20–39", pages: 1 },
@@ -128,7 +129,8 @@ describe("file batch over the fixture site", () => {
         { range: "80–100", pages: 2 },
       ],
     });
-    expect(summary.topFindings[0]).toEqual({ id: "metadata.llmstxt", pages: 4 });
+    // Offline without --llms-txt, llms.txt is "not checked", never a warning (0.2.1).
+    expect(summary.topFindings.map((f) => f.id)).not.toContain("metadata.llmstxt");
     expect(batchExitCode(summary)).toBe(1);
 
     // Long absolute paths are shortened from the left ("…site/index.html").
@@ -140,9 +142,9 @@ describe("file batch over the fixture site", () => {
       [expect.stringMatching(/injected\.html$/), "product"],
     ]);
     expect(rows.map((row) => row.split(/\s{2,}/).slice(2, 4))).toEqual([
-      ["98", "PASS"],
+      ["100", "PASS"],
       ["9", "PASS"],
-      ["98", "PASS"],
+      ["100", "PASS"],
       ["20", "FAIL"],
     ]);
     expect(output).toMatch(/^Batch audit: 4 page\(s\) — 3 PASS, 1 FAIL, 0 ERROR/);
@@ -171,21 +173,32 @@ describe("file batch over the fixture site", () => {
     const { output } = await run(items(), "jsonl", 50);
     const lines = output.trimEnd().split("\n").map((line) => JSON.parse(line));
     expect(lines.map((line) => line.type)).toEqual(["page", "page", "page", "page", "summary"]);
-    expect(lines[0]).toMatchObject({ source: join(SITE, "blog/2026/launch-notes.htm"), schemaVersion: "2.2.0", verdict: "PASS" });
-    expect(lines[4]).toMatchObject({ type: "summary", fail: 1, failUnder: 50, belowFailUnder: 2 });
+    expect(lines[0]).toMatchObject({
+      source: join(SITE, "blog/2026/launch-notes.htm"),
+      urlSource: "base-url",
+      schemaVersion: SCHEMA_VERSION,
+      verdict: "PASS",
+    });
+    expect(lines[4]).toMatchObject({
+      type: "summary",
+      fail: 1,
+      failUnder: 50,
+      belowFailUnder: 2,
+      origins: [{ origin: "https://example.com", pages: 4 }],
+    });
   });
 
   it("turns --fail-under into exit 1 and an unreadable file into exit 2", async () => {
-    const passing = files().filter((file) => !file.path.includes("injected") && !file.path.endsWith("index.html"));
+    const passing = files().filter((file) => !file.path.includes("injected"));
     const audit = (list = passing) => auditFiles(list, { baseUrl: "https://example.com", site: {}, maxBytes: 5_000_000 });
     expect(batchExitCode((await run(audit())).summary)).toBe(0);
-    expect(batchExitCode((await run(audit(), "text", 99)).summary)).toBe(1);
+    expect(batchExitCode((await run(audit(), "text", 50)).summary)).toBe(1);
 
     const missing = [...passing, { path: join(SITE, "gone.html"), relative: "gone.html" }];
     const { summary, output } = await run(audit(missing));
     expect(summary.errors).toBe(1);
     expect(batchExitCode(summary)).toBe(2);
-    expect(output).toMatch(/gone\.html\s+—\s+—\s+ERROR\s+io: ENOENT/);
+    expect(output).toMatch(/gone\.html\s+—\s+—\s+ERROR\s+—\s+io: ENOENT/);
   });
 
   it("refuses an oversized file without reading it", () => {
@@ -207,5 +220,67 @@ describe("file batch over the fixture site", () => {
     // b.html does not exist yet; creating it now proves nothing was read ahead.
     writeFileSync(join(root, "b.html"), "<html><body>second</body></html>");
     expect(pages.next().value).toHaveProperty("result");
+  });
+});
+
+describe("file batch without --base-url", () => {
+  const MULTISITE = join(dirname(fileURLToPath(import.meta.url)), "fixtures/multisite");
+  const items = () => [...auditFiles(collectFiles([MULTISITE], OPTIONS), { site: {}, maxBytes: 5_000_000 })];
+
+  it("audits each page as its own absolute canonical URL and skips pages without one", () => {
+    const outcomes = items().map((item) => [
+      relative(MULTISITE, item.source),
+      "result" in item ? item.result.finalUrl : `${item.error.kind}: ${item.error.message}`,
+    ]);
+    expect(outcomes).toEqual([
+      ["journal-b/field-notes.html", "https://journal-b.example/articles/field-notes-on-linen"],
+      ["no-canonical.html", `skipped: ${NO_PAGE_URL}`],
+      ["relative-canonical.html", `skipped: ${NO_PAGE_URL}`],
+      ["shop-a/kettle.html", "https://shop-a.example/products/enamel-kettle"],
+    ]);
+  });
+
+  it("reports where each URL came from and counts pages per origin", async () => {
+    let output = "";
+    const write = (chunk: string) => void (output += chunk);
+    const summary = await runBatch(items(), { format: "jsonl", details: false, failUnder: null, write });
+    const lines = output.trimEnd().split("\n").map((line) => JSON.parse(line));
+    expect(lines.map((line) => [line.type, line.urlSource ?? null])).toEqual([
+      ["page", "canonical"],
+      ["error", null],
+      ["error", null],
+      ["page", "canonical"],
+      ["summary", null],
+    ]);
+    expect(summary.origins).toEqual([
+      { origin: "https://journal-b.example", pages: 1 },
+      { origin: "https://shop-a.example", pages: 1 },
+    ]);
+  });
+
+  it("prefers the --base-url mapping over the canonical", () => {
+    const file = { path: join(MULTISITE, "shop-a/kettle.html"), relative: "shop-a/kettle.html" };
+    expect(batchPageUrl(file, loadFixture("multisite/shop-a/kettle.html"), "https://mirror.example")).toEqual({
+      url: "https://mirror.example/shop-a/kettle.html",
+      source: "base-url",
+    });
+  });
+});
+
+describe("site files in a batch without --base-url", () => {
+  const MULTISITE = join(dirname(fileURLToPath(import.meta.url)), "fixtures/multisite");
+  const all = () => collectFiles([MULTISITE], OPTIONS);
+
+  it("refuses site files when the pages' canonicals span several origins", () => {
+    expect(() => assertOneOrigin(all(), 5_000_000, ["--llms-txt"])).toThrow(UsageError);
+    expect(() => assertOneOrigin(all(), 5_000_000, ["--llms-txt", "--robots-txt"])).toThrow(
+      "site files (--llms-txt, --robots-txt) describe one site, but these pages come from 2 origins " +
+        "(https://journal-b.example, https://shop-a.example); audit each site separately, or pass --base-url",
+    );
+  });
+
+  it("accepts them for one origin; pages without a URL do not count", () => {
+    const oneSite = all().filter((file) => !file.relative.startsWith("journal-b/"));
+    expect(() => assertOneOrigin(oneSite, 5_000_000, ["--llms-txt"])).not.toThrow();
   });
 });

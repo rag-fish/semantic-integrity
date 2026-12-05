@@ -2,6 +2,7 @@ import * as cheerio from "cheerio";
 import type { Heading, ParsedPage, RenderingHint, WebMcpSignals } from "../types.js";
 import { parseCssHidingRules } from "./cssHiding.js";
 import { extractHiddenBlocks, extractMeta } from "./extractMachineLayers.js";
+import { extractReferencePriceTexts } from "./referencePrices.js";
 
 /**
  * Elements that break a line when rendered. cheerio's .text() concatenates
@@ -50,6 +51,7 @@ export function parsePage(html: string, options: ParseOptions = {}): ParsedPage 
 
   $("script, style, noscript, template").remove();
   const visibleText = collapseWhitespace($("body").text());
+  const referencePriceTexts = extractReferencePriceTexts($);
 
   const faqVisible = detectVisibleFaq($, headings);
   const renderingHint = assessRendering(frameworkSignals, visibleText);
@@ -61,6 +63,7 @@ export function parsePage(html: string, options: ParseOptions = {}): ParsedPage 
     robots,
     headings,
     visibleText,
+    referencePriceTexts,
     hiddenBlocks,
     meta,
     jsonLd,

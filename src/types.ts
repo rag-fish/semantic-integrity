@@ -52,6 +52,11 @@ export interface AnalyzerReport {
 
 export interface LlmsTxtResult {
   present: boolean;
+  /**
+   * False when the file was not looked for (offline audit without
+   * --llms-txt). Absent means it was checked.
+   */
+  checked?: boolean;
   url: string;
   statusCode?: number;
   /** File body when present (size-capped at the fetch boundary). */
@@ -98,6 +103,11 @@ export interface PageSnapshot {
   ucpProfile?: FetchedResource;
   /** Same-origin linked stylesheets (at most 5), read for CSS-hidden detection. */
   stylesheets?: FetchedResource[];
+  /**
+   * True for HTML that was not fetched (--file, --stdin): site files that
+   * were not supplied are "not checked (offline)", never "missing".
+   */
+  offline?: boolean;
 }
 
 export interface Heading {
@@ -152,6 +162,12 @@ export interface HiddenBlock {
    * still scanned for injection.
    */
   nonProse?: boolean;
+  /**
+   * Heuristic: navigation or shopping UI (menus, cart, dialogs, variant
+   * pickers, every <template>). Excluded from the machine-only ratio; facts
+   * in it are info at most; still scanned for injection.
+   */
+  uiChrome?: boolean;
 }
 
 /**
@@ -178,6 +194,12 @@ export interface ParsedPage {
   /** Collapsed visible text content of <body>, hidden elements excluded. */
   visibleText: string;
   /** Non-visible, machine-facing text blocks (heuristic; see ADR-0004). */
+  /**
+   * Heuristic: visible text of reference prices (struck-through, "was",
+   * compare-at). Still part of visibleText; parity never treats them as the
+   * current price.
+   */
+  referencePriceTexts: string[];
   hiddenBlocks: HiddenBlock[];
   /** Lowercased <meta> name/property → content (first occurrence wins). */
   meta: Record<string, string>;
@@ -261,7 +283,7 @@ export interface AiAccessReport {
  * Version of the JSON output shape (docs/json-output.md). Bump the major
  * version on breaking changes, the minor version on additions.
  */
-export const SCHEMA_VERSION = "2.2.0";
+export const SCHEMA_VERSION = "2.3.0";
 
 /** One non-visible layer as summarized in the report (text omitted). */
 export interface LayerSummary {
@@ -270,6 +292,8 @@ export interface LayerSummary {
   words: number;
   /** Present (true) when the prose gate set the block aside as data. */
   nonProse?: boolean;
+  /** Present (true) for hidden navigation/shopping UI and <template> blocks. */
+  uiChrome?: boolean;
 }
 
 export interface AuditResult {

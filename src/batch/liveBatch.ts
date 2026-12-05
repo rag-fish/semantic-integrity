@@ -68,7 +68,7 @@ export async function* auditUrls(urls: URL[], options: FetchOptions = {}): Async
         site = await fetchSite(url, options);
         sites.set(url.origin, site);
       }
-      yield { source, result: auditSnapshot({ ...page, ...site }) };
+      yield { source, urlSource: "url", result: auditSnapshot({ ...page, ...site }) };
     } catch (error) {
       if (!(error instanceof FetchError)) throw error;
       if (error.status === 429) rateLimited.add(url.origin);

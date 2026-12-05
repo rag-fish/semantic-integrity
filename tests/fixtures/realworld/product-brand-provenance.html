@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <!-- Synthetic: a brand's own product page whose only provenance in JSON-LD
+       is Product.brand; no Organization node, author or publisher. -->
+  <title>Sample Ceramic Mug | Example Pottery</title>
+  <meta name="description" content="A sample ceramic mug used to test product provenance.">
+  <link rel="canonical" href="https://shop.example.com/products/ceramic-mug">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "Product",
+    "name": "Sample Ceramic Mug",
+    "brand": { "@type": "Brand", "name": "Example Pottery" },
+    "offers": { "@type": "Offer", "price": "28.00", "priceCurrency": "USD" }
+  }
+  </script>
+</head>
+<body>
+  <main>
+    <h1>Sample Ceramic Mug</h1>
+    <p class="price">$28.00</p>
+    <p>Wheel-thrown stoneware by Example Pottery, 350 ml, dishwasher safe.</p>
+  </main>
+</body>
+</html>

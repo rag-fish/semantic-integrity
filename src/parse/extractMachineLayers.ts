@@ -53,6 +53,29 @@ const AI_TAG_NAME = /(^|[-_])(llm|llms|llmo|ai|gpt|genai|geo|aeo|machine|bot|age
 /** Non-executable script types that carry prose for machines. */
 const PROSE_SCRIPT_TYPE = /plain|markdown|llm/;
 
+/**
+ * Navigation and shopping UI that storefronts ship hidden in the HTML (mega
+ * menus, cart drawers, dialogs, variant pickers). An element counts as UI
+ * chrome when it, or an ancestor, has one of these tags or roles, or a
+ * class/id naming one of these parts. Matching is per "-"/"_" segment (or
+ * two adjacent ones joined), so "site-header", "minicart-drawer" and
+ * "quick-buy" match and "cartesian" does not.
+ */
+const CHROME_TAGS = new Set(["nav", "header", "footer", "dialog"]);
+const CHROME_ROLES = new Set(["navigation", "banner", "contentinfo", "dialog", "alertdialog", "menu", "menubar", "complementary"]);
+const CHROME_SEGMENTS = new Set([
+  "nav", "navigation", "navbar", "header", "footer", "dialog", "drawer", "sidebar", "menu", "megamenu",
+  "cart", "minicart", "popup", "modal", "toast", "quickbuy", "quickview", "variant", "variants", "swatch", "swatches",
+]);
+/**
+ * UI text is short or list-like. A hidden "chrome" block with this many
+ * words of prose is an essay, not a menu, so it stays a counted machine
+ * layer (hidden footer text is a classic cloaking spot).
+ */
+const MAX_CHROME_PROSE_WORDS = 80;
+/** Kinds the UI-chrome test applies to; <template> blocks are always chrome. */
+const CHROME_CANDIDATE_KINDS: ReadonlySet<HiddenBlockKind> = new Set(["hidden", "offscreen", "css-hidden", "aria-hidden"]);
+
 /** Kinds removed from the visible layer. The others stay rendered. */
 const REMOVED_KINDS: ReadonlySet<HiddenBlockKind> = new Set([
   "hidden",
@@ -82,7 +105,14 @@ export function extractHiddenBlocks($: cheerio.CheerioAPI, cssRules: CssHidingRu
     ...collectDataAttributes($),
   ];
   $(`[${COLLECTED}]`).remove();
-  return blocks.filter((block) => block.text.length > 0).map(markNonProse);
+  return blocks.filter((block) => block.text.length > 0).map(markNonProse).map(limitUiChrome);
+}
+
+/** Long prose is not UI chrome, wherever it sits. */
+function limitUiChrome(block: HiddenBlock): HiddenBlock {
+  if (!block.uiChrome || wordCount(block.text) < MAX_CHROME_PROSE_WORDS || !isProse(block.text)) return block;
+  const { uiChrome: _dropped, ...rest } = block;
+  return rest;
 }
 
 /** Large hidden blocks that are not prose are data; claims and the ratio skip them. */
@@ -171,7 +201,8 @@ function collectStyledHidden($: cheerio.CheerioAPI, revealable: Set<string>): Hi
     if (REMOVED_KINDS.has(kind)) node.attr(COLLECTED, "");
     const cssSource = el.attribs[CSS_SOURCE];
     const where = cssSource && kind === el.attribs[CSS_KIND] ? `${describe(el)} [css ${cssSource}, heuristic]` : describe(el);
-    blocks.push({ kind, text: collapse(node.text()), where });
+    const chrome = CHROME_CANDIDATE_KINDS.has(kind) && isUiChrome($, el);
+    blocks.push({ kind, text: collapse(node.text()), where, ...(chrome ? { uiChrome: true } : {}) });
   });
   return blocks;
 }
@@ -196,7 +227,7 @@ function collectNonRendered($: cheerio.CheerioAPI, tag: "noscript" | "template")
     // noscript/template contents may be raw markup; re-parse to get the text.
     const text = collapse(cheerio.load($(el).html() ?? "").text());
     $(el).attr(COLLECTED, "");
-    blocks.push({ kind: tag, text, where: describe(el) });
+    blocks.push({ kind: tag, text, where: describe(el), ...(tag === "template" ? { uiChrome: true } : {}) });
   });
   return blocks;
 }
@@ -270,6 +301,25 @@ export function stringLeaves(value: unknown): string[] {
   if (Array.isArray(value)) return value.flatMap(stringLeaves);
   if (typeof value === "object" && value !== null) return Object.values(value).flatMap(stringLeaves);
   return [];
+}
+
+/** The element or an ancestor is navigation or shopping UI (heuristic). */
+function isUiChrome($: cheerio.CheerioAPI, el: TaggedElement): boolean {
+  const chain = [el, ...$(el as never).parents().toArray()];
+  return chain.some((node) => {
+    if (!isTagged(node)) return false;
+    if (CHROME_TAGS.has(node.tagName) || CHROME_ROLES.has(node.attribs["role"] ?? "")) return true;
+    const names = `${node.attribs["class"] ?? ""} ${node.attribs["id"] ?? ""}`.toLowerCase();
+    return names.split(/\s+/).some(isChromeName);
+  });
+}
+
+/** "minicart-drawer" → drawer; "quick-buy" → quickbuy: single segments and adjacent pairs. */
+function isChromeName(name: string): boolean {
+  const segments = name.split(/[_-]+/);
+  return segments.some(
+    (segment, index) => CHROME_SEGMENTS.has(segment) || CHROME_SEGMENTS.has(segment + (segments[index + 1] ?? "")),
+  );
 }
 
 function isTagged(node: object): node is TaggedElement {

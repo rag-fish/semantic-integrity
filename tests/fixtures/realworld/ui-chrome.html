@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <!-- Synthetic: storefront chrome that ships hidden in the HTML (mega
+       menu, mini-cart drawer, quick-view modal, variant swatch template).
+       None of it is product content written for machines. -->
+  <title>Sample Field Jacket | Example Workwear</title>
+  <meta name="description" content="A sample field jacket used to test UI chrome exclusion.">
+  <link rel="canonical" href="https://shop.example.com/products/field-jacket">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "Product",
+    "name": "Sample Field Jacket",
+    "brand": { "@type": "Brand", "name": "Example Workwear" },
+    "offers": { "@type": "Offer", "price": "48000", "priceCurrency": "JPY", "availability": "https://schema.org/InStock" }
+  }
+  </script>
+</head>
+<body>
+  <header class="site-header">
+    <nav class="site-nav">
+      <a href="/collections/new">New arrivals</a>
+      <div class="mega-menu" style="display:none">
+        Jackets Coats Shirts Trousers Knitwear Accessories Bags Footwear Gift cards
+        Our story Care guide Repairs Store locator Journal Lookbook Collaborations
+      </div>
+    </nav>
+  </header>
+  <main>
+    <h1>Sample Field Jacket</h1>
+    <p class="price">¥48,000</p>
+    <p>In stock. Waxed cotton shell, corduroy collar, four bellows pockets.</p>
+  </main>
+  <div class="minicart-drawer" hidden>
+    <h2>Your cart</h2>
+    <p>Your cart is empty. Free shipping on orders over ¥30,000. Returns within 30 days.</p>
+    <p>Subtotal ¥0. Taxes and shipping are calculated at checkout.</p>
+  </div>
+  <div id="quickview-modal" role="dialog" aria-hidden="true" style="display:none">
+    <p>Sample Utility Vest ¥39,600 Sold out. Notify me when it is back in stock.</p>
+  </div>
+  <template id="variant-swatch">
+    <li class="swatch"><span>Size</span> <span>Sold out</span> <span>Only 2 left</span></li>
+  </template>
+  <footer class="site-footer">
+    <p>© Example Workwear</p>
+  </footer>
+</body>
+</html>

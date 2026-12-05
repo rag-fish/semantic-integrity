@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <!-- Synthetic: a sale price next to struck-through and "was" reference
+       prices, and JSON-LD listing one Offer per size at different prices. -->
+  <title>Sample Wool Coat | Example Outfitters</title>
+  <meta name="description" content="A sample wool coat used to test reference prices.">
+  <link rel="canonical" href="https://shop.example.com/products/wool-coat">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "Product",
+    "name": "Sample Wool Coat",
+    "brand": { "@type": "Brand", "name": "Example Outfitters" },
+    "offers": [
+      { "@type": "Offer", "sku": "COAT-S", "price": "66000", "priceCurrency": "JPY" },
+      { "@type": "Offer", "sku": "COAT-XL", "price": "70400", "priceCurrency": "JPY" }
+    ]
+  }
+  </script>
+</head>
+<body>
+  <main class="original-collection">
+    <h1>Sample Wool Coat</h1>
+    <div class="product-price">
+      <span class="price-current">¥66,000</span>
+      <s>¥88,000</s>
+      <span class="price__compare-at">Regular price ¥88,000</span>
+    </div>
+    <p>Double-faced wool, fully lined, with horn buttons. Size S shown.</p>
+  </main>
+</body>
+</html>

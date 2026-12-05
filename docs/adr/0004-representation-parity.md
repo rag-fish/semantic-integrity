@@ -178,3 +178,55 @@ on the gate. It rejects:
 
 Either change alone yields zero quantities on the reproduced payload
 (`tests/fixtures/parity/vto-numeric-hidden.html`).
+
+## Addendum E (0.2.1): reference prices and price anchoring
+
+Saved product pages showed two price false positives. A struck-through "was"
+price was read as a second current price. A JSON-LD Offer per variant (sizes
+at different prices) became a contradiction for every variant not on screen.
+
+**Decision.**
+
+- **Reference prices** (heuristic) are short visible elements with a digit:
+  `<s>`, `<del>`, `<strike>`, or a class/id containing strike, compare,
+  original, regular, list-price or a `was` token. They stay in the visible
+  text, but parity never treats them as the current price. A machine price
+  equal to one is reported as info `parity.reference-price`, never as a
+  contradiction.
+- **Anchoring is per layer.** When one price in a layer equals a visible
+  current price, that layer's other prices (variants, AggregateOffer
+  low/high, list vs sale) are info `parity.not-shown.price`, not
+  contradictions. A different layer stating a different price (llms.txt,
+  meta, hidden text) is still a contradiction. The brief asked for "any
+  machine price matches → the price check passes"; applied across layers,
+  that would have hidden a wrong llms.txt or hidden-text price behind a
+  correct JSON-LD one.
+
+## Addendum F (0.2.1): hidden UI chrome
+
+Storefronts ship much of their UI hidden in the HTML: mega menus, cart
+drawers, quick-view dialogs, variant templates. On saved product pages that
+text dominated the machine-only ratio. Its prices ("free shipping over
+¥30,000", another product in a quick-view) became contradictions.
+
+**Decision (heuristic).** A block is UI chrome when it is:
+
+- any `<template>`; or
+- a `hidden`, `offscreen`, `css-hidden` or `aria-hidden` element that, or
+  whose ancestor, is `nav`/`header`/`footer`/`dialog`; or has a
+  navigation/banner/contentinfo/dialog/menu/complementary role; or has a
+  class/id segment naming nav, header, footer, dialog, drawer, sidebar,
+  menu, cart, minicart, popup, modal, toast, quick-buy, quickview, variant
+  or swatch.
+
+For UI chrome:
+
+- it is excluded from the machine-only ratio, and one info line
+  (`parity.ui-chrome`) counts it;
+- facts in it are info (`parity.ui-chrome.<kind>`), never a warning or
+  contradiction;
+- it is still scanned for injection.
+
+**Guard.** A chrome block with 80 or more words of prose is not treated as
+chrome: menus and carts are short or list-like, and hidden essays in
+footers are a classic cloaking pattern.

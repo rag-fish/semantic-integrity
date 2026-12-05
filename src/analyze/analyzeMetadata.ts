@@ -2,6 +2,7 @@ import type { AnalyzerReport, Finding, PageSnapshot, ParsedPage } from "../types
 
 const CATEGORY = "metadata" as const;
 const POSSIBLE = 22;
+const LLMS_TXT_POINTS = 2;
 
 /**
  * Metadata analyzer (22 pts).
@@ -46,18 +47,26 @@ export function analyzeMetadata(parsed: ParsedPage, snapshot: PageSnapshot): Ana
     findings.push(pass("metadata.robots", "Page is indexable"));
   }
 
-  if (snapshot.llmsTxt.present) {
-    earned += 2;
+  let possible = POSSIBLE;
+  if (snapshot.llmsTxt.checked === false) {
+    // Offline and not supplied: unknown, so its 2 points leave the budget.
+    possible -= LLMS_TXT_POINTS;
+    findings.push(info("metadata.llmstxt", "llms.txt not checked (offline; pass --llms-txt to include it)"));
+  } else if (snapshot.llmsTxt.present) {
+    earned += LLMS_TXT_POINTS;
     findings.push(pass("metadata.llmstxt", "llms.txt found (emerging convention)", snapshot.llmsTxt.url));
   } else {
     findings.push(warn("metadata.llmstxt", "No llms.txt (emerging convention; not yet honored by major LLMs)", snapshot.llmsTxt.url));
   }
 
-  return { category: CATEGORY, findings, earned, possible: POSSIBLE };
+  return { category: CATEGORY, findings, earned, possible };
 }
 
 function pass(id: string, message: string, detail?: string): Finding {
   return { id, category: CATEGORY, severity: "pass", message, detail };
+}
+function info(id: string, message: string, detail?: string): Finding {
+  return { id, category: CATEGORY, severity: "info", message, detail };
 }
 function warn(id: string, message: string, detail?: string): Finding {
   return { id, category: CATEGORY, severity: "warn", message, detail };
