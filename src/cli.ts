@@ -129,10 +129,8 @@ function isBatch(targets: string[]): boolean {
 async function fileBatch(targets: string[], opts: CliOptions, format: Format, threshold: number | null) {
   if (format === "json") throw new UsageError("a batch prints one JSON object per page: use --format jsonl");
   if (opts.url !== undefined) throw new UsageError("--url names one page; for a batch use --base-url");
-  if (opts.baseUrl === undefined) {
-    throw new UsageError("a batch needs --base-url <origin> to map file paths to URLs (e.g. --base-url https://example.com)");
-  }
-  urlForFile(opts.baseUrl, ""); // validates --base-url before any file is read
+  // Validate --base-url before any file is read; without it each page's canonical URL is used.
+  if (opts.baseUrl !== undefined) urlForFile(opts.baseUrl, "");
   const files = collectFiles(targets, {
     recursive: opts.recursive ?? false,
     include: opts.include.length > 0 ? opts.include : DEFAULT_INCLUDE,
@@ -222,9 +220,9 @@ function auditLocal(html: string, opts: CliOptions, given: LocalPageUrl | undefi
 
 /** The URL the operator chose: --url, or the file's path mapped onto --base-url. */
 function operatorUrl(opts: CliOptions, path?: string): LocalPageUrl | undefined {
-  if (opts.url !== undefined) return { url: opts.url, source: "--url" };
+  if (opts.url !== undefined) return { url: opts.url, source: "url" };
   if (opts.baseUrl !== undefined && path !== undefined) {
-    return { url: urlForFile(opts.baseUrl, relative(process.cwd(), path).split(sep).join("/")), source: "--base-url" };
+    return { url: urlForFile(opts.baseUrl, relative(process.cwd(), path).split(sep).join("/")), source: "base-url" };
   }
   return undefined;
 }

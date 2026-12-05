@@ -1,10 +1,10 @@
 import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { collectFiles, DEFAULT_INCLUDE, globToRegExp, type CollectOptions } from "../src/batch/collectFiles.js";
-import { auditFiles } from "../src/batch/fileBatch.js";
+import { auditFiles, batchPageUrl, NO_PAGE_URL } from "../src/batch/fileBatch.js";
 import { runBatch } from "../src/batch/runBatch.js";
 import { batchExitCode, type BatchItem } from "../src/batch/tally.js";
 import { urlForFile } from "../src/batch/urlForFile.js";
@@ -211,3 +211,30 @@ describe("file batch over the fixture site", () => {
     expect(pages.next().value).toHaveProperty("result");
   });
 });
+
+describe("file batch without --base-url", () => {
+  const MULTISITE = join(dirname(fileURLToPath(import.meta.url)), "fixtures/multisite");
+  const items = () => [...auditFiles(collectFiles([MULTISITE], OPTIONS), { site: {}, maxBytes: 5_000_000 })];
+
+  it("audits each page as its own absolute canonical URL and skips pages without one", () => {
+    const outcomes = items().map((item) => [
+      relative(MULTISITE, item.source),
+      "result" in item ? item.result.finalUrl : `${item.error.kind}: ${item.error.message}`,
+    ]);
+    expect(outcomes).toEqual([
+      ["journal-b/field-notes.html", "https://journal-b.example/articles/field-notes-on-linen"],
+      ["no-canonical.html", `skipped: ${NO_PAGE_URL}`],
+      ["relative-canonical.html", `skipped: ${NO_PAGE_URL}`],
+      ["shop-a/kettle.html", "https://shop-a.example/products/enamel-kettle"],
+    ]);
+  });
+
+  it("prefers the --base-url mapping over the canonical", () => {
+    const file = { path: join(MULTISITE, "shop-a/kettle.html"), relative: "shop-a/kettle.html" };
+    expect(batchPageUrl(file, loadFixture("multisite/shop-a/kettle.html"), "https://mirror.example")).toEqual({
+      url: "https://mirror.example/shop-a/kettle.html",
+      source: "base-url",
+    });
+  });
+});
+

@@ -49,6 +49,12 @@ Each pattern is reproduced by a minimal synthetic fixture in
   leave the budget. A standards info line lists what was not checked.
 
 ### Changed
+- **`--file -r` without `--base-url`** no longer errors up front. Each file
+  is audited as its own absolute `<link rel="canonical">` URL, the same rule
+  as single-file mode, so saved pages from several sites can be audited in
+  one batch. `--base-url`, when given, still wins. A file with no absolute
+  canonical is skipped with "no URL: add --base-url" while the rest are
+  audited; a skipped file makes the batch exit 2.
 - **Product provenance** (rubric, ADR-0006 addendum B): a named JSON-LD
   brand (`Brand`/`Organization` with `name`, also on a ProductGroup) or an
   offer's named `seller` now satisfies provenance on product pages.

@@ -66,7 +66,6 @@ describe("CLI file batch", { timeout: 30_000 }, () => {
 
   it.each([
     ["a directory without -r", ["--file", SITE, "--base-url", "https://example.com"], /add -r \(--recursive\)/],
-    ["a batch without --base-url", ["--file", "-r", SITE], /a batch needs --base-url/],
     ["--url in a batch", ["--file", "-r", SITE, "--url", "https://example.com/"], /for a batch use --base-url/],
     ["--format json in a batch", ["--file", "-r", SITE, "--base-url", "https://e.com", "--format", "json"], /use --format jsonl/],
     ["an unknown option", ["--file", "x.html", "--no-such-flag"], /unknown option/],

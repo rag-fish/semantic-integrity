@@ -147,7 +147,7 @@ describe("3. ProductGroup pages and the canonical URL offline", () => {
 
   it("prefers the operator's URL, and falls back when the canonical is relative", () => {
     const html = loadFixture("realworld/product-group.html");
-    const given = { url: "https://staging.example.com/p", source: "--url" as const };
+    const given = { url: "https://staging.example.com/p", source: "url" as const };
     expect(localPageUrl(html, given, "http://localhost/x.html")).toBe(given);
     const relative = '<html><head><link rel="canonical" href="/products/x"></head></html>';
     expect(localPageUrl(relative, undefined, "http://localhost/x.html")).toEqual({ url: "http://localhost/x.html", source: "default" });

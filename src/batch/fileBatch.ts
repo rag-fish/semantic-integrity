@@ -1,20 +1,25 @@
 import { readFileSync, statSync } from "node:fs";
 import { auditSnapshot } from "../index.js";
-import { localSnapshot, type LocalSiteFiles } from "../localSnapshot.js";
+import { canonicalUrl, localSnapshot, type LocalPageUrl, type LocalSiteFiles } from "../localSnapshot.js";
 import type { PageFile } from "./collectFiles.js";
 import type { BatchItem } from "./tally.js";
 import { urlForFile } from "./urlForFile.js";
 
 export interface FileBatchOptions {
-  baseUrl: string;
+  /** Each file's path is mapped onto this URL; without it, each page's own canonical URL is used. */
+  baseUrl?: string;
   /** Site-level files read once and shared by every page. */
   site: LocalSiteFiles;
   maxBytes: number;
 }
 
+/** Why a file without a URL is skipped: page-type and URL heuristics need one. */
+export const NO_PAGE_URL = 'no URL: add --base-url (the page has no absolute <link rel="canonical">)';
+
 /**
  * Audit files one at a time (a generator, so only one parsed page is alive
- * at once). A file that cannot be read becomes an error item, not a crash.
+ * at once). A file that cannot be read, or has no URL, becomes an error
+ * item, not a crash, and the other files are still audited.
  */
 export function* auditFiles(files: PageFile[], options: FileBatchOptions): Generator<BatchItem> {
   for (const file of files) {
@@ -25,12 +30,23 @@ export function* auditFiles(files: PageFile[], options: FileBatchOptions): Gener
         continue;
       }
       const html = readFileSync(file.path, "utf8");
-      const snapshot = localSnapshot(html, urlForFile(options.baseUrl, file.relative), options.site);
-      yield { source: file.path, result: auditSnapshot(snapshot) };
+      const pageUrl = batchPageUrl(file, html, options.baseUrl);
+      if (pageUrl === null) {
+        yield fileError(file.path, "skipped", NO_PAGE_URL);
+        continue;
+      }
+      yield { source: file.path, result: auditSnapshot(localSnapshot(html, pageUrl.url, options.site)) };
     } catch (error) {
       yield fileError(file.path, "io", error instanceof Error ? error.message : String(error));
     }
   }
+}
+
+/** The --base-url mapping wins; else the page's absolute canonical; else no URL. */
+export function batchPageUrl(file: PageFile, html: string, baseUrl: string | undefined): LocalPageUrl | null {
+  if (baseUrl !== undefined) return { url: urlForFile(baseUrl, file.relative), source: "base-url" };
+  const canonical = canonicalUrl(html);
+  return canonical === null ? null : { url: canonical, source: "canonical" };
 }
 
 function fileError(source: string, kind: string, message: string): BatchItem {

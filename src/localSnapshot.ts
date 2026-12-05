@@ -36,30 +36,38 @@ export function localSnapshot(html: string, url: string, site: LocalSiteFiles): 
   };
 }
 
-/** Where the URL of a local page came from, for the report. */
+/** Where the URL of a local page came from: --url, a --base-url mapping, its canonical, or the default. */
+export type UrlSource = "url" | "base-url" | "canonical" | "default";
+
 export interface LocalPageUrl {
   url: string;
-  source: "--url" | "--base-url" | "canonical" | "default";
+  source: UrlSource;
+}
+
+/**
+ * The page's own absolute http(s) <link rel="canonical">, normalized, or
+ * null. A relative canonical names a path but no origin, so it is ignored.
+ */
+export function canonicalUrl(html: string): string | null {
+  const canonical = cheerio.load(html)('link[rel~="canonical"]').attr("href")?.trim();
+  if (!canonical || !/^https?:\/\//i.test(canonical)) return null;
+  try {
+    return validateUrl(canonical).toString();
+  } catch {
+    return null;
+  }
 }
 
 /**
  * The URL to audit local HTML as: the operator's (--url or a --base-url
- * mapping) if given, else the page's own absolute http(s)
- * <link rel="canonical">, else `fallback`. Page-type and
- * URL heuristics read this URL, so a saved product page keeps its
- * /products/… path instead of http://localhost/<file>.
+ * mapping) if given, else the page's canonical URL, else `fallback`.
+ * Page-type and URL heuristics read this URL, so a saved product page keeps
+ * its /products/… path instead of http://localhost/<file>.
  */
 export function localPageUrl(html: string, given: LocalPageUrl | undefined, fallback: string): LocalPageUrl {
   if (given !== undefined) return given;
-  const canonical = cheerio.load(html)('link[rel~="canonical"]').attr("href")?.trim();
-  if (canonical && /^https?:\/\//i.test(canonical)) {
-    try {
-      return { url: validateUrl(canonical).toString(), source: "canonical" };
-    } catch {
-      // An unparsable canonical falls through to the default.
-    }
-  }
-  return { url: fallback, source: "default" };
+  const canonical = canonicalUrl(html);
+  return canonical === null ? { url: fallback, source: "default" } : { url: canonical, source: "canonical" };
 }
 
 /** The advisory that tells the reader which URL the heuristics used. */
