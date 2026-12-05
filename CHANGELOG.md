@@ -12,9 +12,9 @@ Each pattern is reproduced by a minimal synthetic fixture in
 
 ### Fixed
 - **Price normalization** (heuristic): full-width yen signs, digits and
-  punctuation (`￥２９９，２００（税込）`) are normalized (Unicode NFKC) before
-  matching, so they compare equal to `¥299,200`, `299,200円`, JSON-LD
-  `299200` / `299200.0` and meta `299,200`. A plain or narrow no-break space
+  punctuation (`￥５４，８００（税込）`) are normalized (Unicode NFKC) before
+  matching, so they compare equal to `¥54,800`, `54,800円`, JSON-LD
+  `54800` / `54800.0` and meta `54,800`. A plain or narrow no-break space
   now works as a thousands separator (`1 234,56 €`).
 - **Reference prices** (heuristic): prices in `<s>`, `<del>`, `<strike>`, or
   elements whose class/id names strike, compare, was, original, regular or

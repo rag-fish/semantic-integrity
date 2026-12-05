@@ -188,8 +188,8 @@ export function parseAmount(raw: string): number | null {
 }
 
 /**
- * Unicode compatibility normalization (NFKC): full-width "￥２９９，２００" and
- * "（税込）" become "¥299,200" and "(税込)", and the narrow no-break space used
+ * Unicode compatibility normalization (NFKC): full-width "￥５４，８００" and
+ * "（税込）" become "¥54,800" and "(税込)", and the narrow no-break space used
  * as a thousands separator ("1 234,56 €") becomes a plain space.
  */
 export function normalizeWidth(text: string): string {

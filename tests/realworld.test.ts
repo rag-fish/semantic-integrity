@@ -19,25 +19,25 @@ const prices = (text: string) => extractPrices(text).map((f) => (f.kind === "pri
 
 describe("1. JPY and locale price normalization", () => {
   it.each([
-    "¥299,200",
-    "￥299,200",
-    "299,200円",
-    "２９９，２００円",
-    "¥ 299,200（税込）",
-    "￥２９９，２００（税込）",
-    "税込 ¥299,200",
-    "¥299,200 (tax incl.)",
-    "JPY 299,200",
-  ])("%s → 299200 JPY", (text) => {
-    expect(prices(text)).toEqual([[299200, "JPY"]]);
+    "¥54,800",
+    "￥54,800",
+    "54,800円",
+    "５４，８００円",
+    "¥ 54,800（税込）",
+    "￥５４，８００（税込）",
+    "税込 ¥54,800",
+    "¥54,800 (tax incl.)",
+    "JPY 54,800",
+  ])("%s → 54800 JPY", (text) => {
+    expect(prices(text)).toEqual([[54800, "JPY"]]);
   });
 
   it.each([
     ["78100.0", 78100],
-    ["299200", 299200],
+    ["54800", 54800],
     ["78,100", 78100],
     ["７８，１００", 78100],
-    ["299,200.00", 299200],
+    ["54,800.00", 54800],
   ])("parseAmount(%s) = %s", (raw, amount) => {
     expect(parseAmount(raw)).toBe(amount);
   });
@@ -56,7 +56,7 @@ describe("1. JPY and locale price normalization", () => {
     expect(prices(text)).toEqual([[amount, currency]]);
   });
 
-  it("finds no contradiction between JSON-LD 299200.0, meta 299,200 and visible ￥２９９，２００（税込）", () => {
+  it("finds no contradiction between JSON-LD 54800.0, meta 54,800 and visible ￥５４，８００（税込）", () => {
     const report = parity("realworld/jpy-fullwidth-price.html");
     expect(ids(report, "parity.contradiction")).toEqual([]);
     expect(ids(report, "parity.machine-only")).toEqual([]);
