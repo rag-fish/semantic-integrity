@@ -48,6 +48,9 @@ export function classifyFetchError(error: unknown, url: URL, timeoutMs: number):
   if (code !== undefined && TLS_CODE.test(code)) {
     return new FetchError("tls", `TLS/certificate error connecting to ${host}: ${code}`);
   }
+  if (causeMessage(error) === "bad port") {
+    return new FetchError("network", `Port ${url.port} is blocked by the Fetch standard ("bad port"); use another port`);
+  }
   const reason = code ?? (error instanceof Error ? error.message : String(error));
   return new FetchError("network", `Network error fetching ${url.toString()}: ${reason}`);
 }
@@ -78,6 +81,11 @@ function causeCode(error: unknown): string | undefined {
   if (typeof cause.code === "string") return cause.code;
   const first = Array.isArray(cause.errors) ? (cause.errors[0] as { code?: unknown } | undefined) : undefined;
   return typeof first?.code === "string" ? first.code : undefined;
+}
+
+function causeMessage(error: unknown): string | undefined {
+  const cause = error instanceof Error ? error.cause : undefined;
+  return cause instanceof Error ? cause.message : undefined;
 }
 
 function formatBytes(bytes: number): string {

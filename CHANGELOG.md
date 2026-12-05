@@ -62,6 +62,8 @@ must state the same facts as the human-visible page (ADR-0004).
 | `examples/good-page.html` | 98 | 98 | Parity 20/20 |
 | `examples/bad-page.html` | 7 | 9 | classified `other`: Product-only integrity checks leave the budget; Parity not applicable |
 | `tests/fixtures/article-page.html` | 72 | 98 | scored on the article rubric instead of the product one |
+| `tests/fixtures/parity/injected-rich.html` | 98 | 20 (`FAIL`) | the good page plus a hidden directive to AI assistants; uncapped 98, capped by the integrity gate |
+| `tests/fixtures/spa-page.html` | 12 | 15 | classified `other`; Parity not applicable |
 
 ## [0.1.0] — 2026-06-04
 

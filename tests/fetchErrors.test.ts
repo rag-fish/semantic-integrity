@@ -44,6 +44,7 @@ describe("page fetch errors name their cause", () => {
     ["TLS self-signed", withCode("DEPTH_ZERO_SELF_SIGNED_CERT"), "tls", /DEPTH_ZERO_SELF_SIGNED_CERT/],
     ["connect timeout", withCode("UND_ERR_CONNECT_TIMEOUT"), "timeout", /timed out after 15000ms/],
     ["unknown", withCode("EWHATEVER"), "network", /Network error fetching .*: EWHATEVER/],
+    ["blocked port", new Error("bad port"), "network", /Port {0,1}\S* is blocked by the Fetch standard/],
   ])("%s", async (_label, cause, kind, message) => {
     failWithCause(cause);
     const error = await failure();
