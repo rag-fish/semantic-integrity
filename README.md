@@ -206,7 +206,8 @@ above, or a page over the size limit (default 5 MB).
   once and otherwise ignored, except for the injection scan.
 - **Fact extraction is heuristic and English-centric.** Prices, stock
   phrases, dates and units are matched by regular expressions. Precision is
-  favored over recall, so unusual formats are missed rather than guessed.
+  favored over recall, so unusual formats are missed rather than guessed:
+  `2L` and `5V` (unspaced) are not read as quantities; `2 L` in a sentence is.
 - **Injection patterns are a curated list.** They catch common phrasings
   addressed to AI systems, not every possible attack. Only non-visible layers
   are scanned, so an article *about* prompt injection is never flagged.

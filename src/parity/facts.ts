@@ -6,6 +6,8 @@
  * names) are missed rather than guessed.
  */
 
+import { isProse } from "../text/prose.js";
+
 export type Availability = "in-stock" | "out-of-stock" | "preorder";
 
 export type Fact =
@@ -50,9 +52,23 @@ const ISO_DATE = /\b(\d{4})-(\d{2})-(\d{2})/g;
 const MONTH_DAY_YEAR = new RegExp(`\\b${MONTH_NAME}\\.? (\\d{1,2})(?:st|nd|rd|th)?,? (\\d{4})\\b`, "gi");
 const DAY_MONTH_YEAR = new RegExp(`\\b(\\d{1,2}) ${MONTH_NAME}\\.? (\\d{4})\\b`, "gi");
 
-/** "in" and "m" are left out on purpose: "5 in stock" and "5 m" are too ambiguous. */
+/**
+ * Number (at most 3 decimal places), optional space, unit. "in" and "m" are
+ * left out on purpose: "5 in stock" and "5 m" are too ambiguous.
+ */
 const QUANTITY =
-  /(?<![\d.,])(\d+(?:[.,]\d+)?)\s?(cm|mm|km|kg|mg|g|ml|l|litres?|liters?|oz|lbs?|inch(?:es)?|ft|%|mah|gb|tb|mb|kw|w|v|ghz|hz|mp|hours?|hrs?|days?|months?|years?)(?![a-z])/gi;
+  /(?<![\d.,])(\d+(?:[.,]\d{1,3})?)(?![\d.,]\d)(\s?)(cm|mm|km|kg|mg|g|ml|l|litres?|liters?|oz|lbs?|inch(?:es)?|ft|%|mah|gb|tb|mb|kw|w|v|ghz|hz|mp|hours?|hrs?|days?|months?|years?)(?![a-z\d])/gi;
+/**
+ * Single-letter units that collide with SVG path commands and widget data
+ * ("23.4709L 29.3391V"): accepted only as a separate token in prose.
+ */
+const AMBIGUOUS_SINGLE_LETTER_UNITS = new Set(["l", "v"]);
+/** A token such as "29.3391V" or "42mP,": a number with letters glued on. */
+const GLUED_NUMBER_TOKEN = /^\d+(?:[.,]\d+)?[a-z%]+[.,;:]?$/i;
+/** Characters scanned on each side of a match to find its neighbor tokens. */
+const DATA_RUN_WINDOW = 40;
+/** Units legitimately written with a lowercase-to-uppercase change. */
+const MIXED_CASE_UNITS = new Set(["mAh", "kW"]);
 
 const UNIT_ALIASES: Record<string, string> = {
   lbs: "lb",
@@ -114,12 +130,29 @@ export function extractDates(text: string): Fact[] {
 
 export function extractQuantities(text: string): Fact[] {
   const facts: Fact[] = [];
+  let prose: boolean | undefined;
+  const isProseText = () => (prose ??= isProse(text));
   for (const match of text.matchAll(QUANTITY)) {
+    const rawUnit = match[3] ?? "";
+    const spaced = match[2] !== "";
+    if (/[a-z][A-Z]/.test(rawUnit) && !MIXED_CASE_UNITS.has(rawUnit)) continue;
+    if (AMBIGUOUS_SINGLE_LETTER_UNITS.has(rawUnit.toLowerCase()) && !(spaced && isProseText())) continue;
+    if (!spaced && inDataRun(text, match.index, match.index + match[0].length)) continue;
     const number = Number((match[1] ?? "").replace(",", "."));
-    const unit = (match[2] ?? "").toLowerCase();
+    const unit = rawUnit.toLowerCase();
     facts.push({ kind: "quantity", value: `${number}${UNIT_ALIASES[unit] ?? unit}`, raw: match[0] });
   }
   return facts;
+}
+
+/**
+ * A glued quantity ("42mp") next to another glued number+letters token is
+ * part of a data run (coordinates, path data), not a measurement.
+ */
+function inDataRun(text: string, start: number, end: number): boolean {
+  const before = text.slice(Math.max(0, start - DATA_RUN_WINDOW), start).trimEnd().split(/\s+/).pop() ?? "";
+  const after = text.slice(end, end + DATA_RUN_WINDOW).trimStart().split(/\s+/)[0] ?? "";
+  return GLUED_NUMBER_TOKEN.test(before) || GLUED_NUMBER_TOKEN.test(after);
 }
 
 /** Map schema.org / Open Graph availability values ("InStock", "oos", URLs) to ours. */

@@ -167,3 +167,14 @@ exactly the claim parity exists to check.
 45 litres, 30 x 40 x 15 cm") is set aside too. Hiding a spec table from
 people is rare, and the info line names the block, so a reviewer can still
 see it.
+
+The quantity extractor was tightened at the same time, so it does not depend
+on the gate. It rejects:
+
+- more than 3 decimal places;
+- `L`/`V` unless written as a separate token in prose;
+- lowercase-then-uppercase units other than `mAh` and `kW`;
+- a glued number+unit whose neighbor token is also a glued number.
+
+Either change alone yields zero quantities on the reproduced payload
+(`tests/fixtures/parity/vto-numeric-hidden.html`).

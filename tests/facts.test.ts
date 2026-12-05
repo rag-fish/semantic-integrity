@@ -100,4 +100,35 @@ describe("extractQuantities (heuristic)", () => {
   it("skips ambiguous units", () => {
     expect(extractQuantities("5 in stock, 3 m away")).toEqual([]);
   });
+
+  it("finds nothing in VTO / SVG-path-like data (live product page case)", () => {
+    expect(extractQuantities("23.4709L 29.3391V 42mP 18.0012H 7.5532l 3.2V 12mp 0.4471v")).toEqual([]);
+  });
+
+  it("rejects values with more than 3 decimal places", () => {
+    expect(extractQuantities("The bottle holds 1.2345 kg of water, about 0.5000 litres.")).toEqual([]);
+    expect(values(extractQuantities("The bag weighs 1.125 kg when empty."))).toEqual(["1.125kg"]);
+  });
+
+  it("accepts L and V only as a separate token in prose", () => {
+    expect(values(extractQuantities("This bottle holds 2 L and the charger outputs 5 V."))).toEqual(["2l", "5v"]);
+    expect(extractQuantities("This bottle holds 2L and the charger outputs 5V.")).toEqual([]);
+    expect(extractQuantities("2 L 3 V 4 L 5 V 6 L 7 V")).toEqual([]);
+  });
+
+  it("accepts a glued unit unless a neighboring token is glued too (data run)", () => {
+    expect(values(extractQuantities("The camera has a 12mp sensor and weighs 180g."))).toEqual(["12mp", "180g"]);
+    expect(extractQuantities("12mp 48mp 180g 3.2kg 7mm 9cm")).toEqual([]);
+    expect(values(extractQuantities("12 mp 48 mp"))).toEqual(["12mp", "48mp"]);
+  });
+
+  it("rejects lowercase-to-uppercase unit spellings except mAh and kW", () => {
+    expect(extractQuantities("Sensor: 42mP, 12gB.")).toEqual([]);
+    expect(values(extractQuantities("A 5000mAh battery, 2 kW motor, 48 MP camera and 3.2GHz chip."))).toEqual([
+      "5000mah",
+      "2kw",
+      "48mp",
+      "3.2ghz",
+    ]);
+  });
 });

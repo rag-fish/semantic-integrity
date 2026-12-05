@@ -33,6 +33,13 @@ must state the same facts as the human-visible page (ADR-0004).
   scanned for injection, and reported as one info line (ADR-0004
   addendum D). Fixes about 160 false "machine-only quantity" warnings on a
   virtual try-on payload.
+- **Quantity extraction precision** (heuristic):
+  - values with more than 3 decimal places are rejected;
+  - single-letter `L`/`V` count only as a separate token in prose;
+  - lowercase-then-uppercase unit spellings (`42mP`) are rejected, except
+    `mAh` and `kW`;
+  - a unit glued to its number is rejected when a neighboring token is also
+    a glued number (a data run such as `23.4709L 29.3391V`).
 - **Page-type detection** (`product` / `article` / `docs` / `category` /
   `other`) with type-specific rubrics (ADR-0006).
 - **llms.txt conformance** to the llmstxt.org v2.1 spec, HTML soft-404

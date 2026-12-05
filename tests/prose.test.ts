@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { analyzeParity } from "../src/analyze/analyzeParity.js";
 import { parsePage } from "../src/parse/parsePage.js";
+import { extractQuantities } from "../src/parity/facts.js";
 import { isProse } from "../src/text/prose.js";
 import { loadFixture } from "./helpers.js";
 
@@ -54,6 +55,12 @@ describe("VTO-like hidden numeric payload (reproduces a live luxury product page
     expect(report.findings.filter((f) => f.id.includes("quantity"))).toEqual([]);
     expect(report.findings.find((f) => f.id === "parity.hidden-ratio")?.severity).toBe("pass");
     expect(report.earned).toBe(20);
+  });
+
+  it("yields zero quantities even without the prose gate (extraction precision)", () => {
+    const payload = /data-vto="face-mesh">([\s\S]*?)<\/div>/.exec(loadFixture("parity/vto-numeric-hidden.html"))?.[1] ?? "";
+    expect(payload.length).toBeGreaterThan(1000);
+    expect(extractQuantities(payload)).toEqual([]);
   });
 
   it("reports the set-aside block as one unscored info line with its word count", () => {
