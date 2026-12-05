@@ -1,5 +1,5 @@
 import { analyzeAgentStandards } from "./analyze/analyzeAgentStandards.js";
-import { analyzeAiAccess } from "./analyze/analyzeAiAccess.js";
+import { analyzeAiAccess, edgeBlockAdvisory } from "./analyze/analyzeAiAccess.js";
 import { analyzeContent } from "./analyze/analyzeContent.js";
 import { detectPageType } from "./analyze/detectPageType.js";
 import { analyzeIntegrity } from "./analyze/analyzeIntegrity.js";
@@ -7,7 +7,8 @@ import { analyzeLlmsTxt } from "./analyze/analyzeLlmsTxt.js";
 import { analyzeParity } from "./analyze/analyzeParity.js";
 import { analyzeMetadata } from "./analyze/analyzeMetadata.js";
 import { analyzeStructuredData } from "./analyze/analyzeStructuredData.js";
-import { fetchPage, validateUrl, type FetchOptions } from "./fetch/fetchPage.js";
+import { FetchError, isEdgeRefusal } from "./fetch/fetchErrors.js";
+import { fetchPage, fetchRobotsTxt, validateUrl, type FetchOptions } from "./fetch/fetchPage.js";
 import { notesForPage, parseLlmsTxt } from "./parse/parseLlmsTxt.js";
 import { parsePage } from "./parse/parsePage.js";
 import { computeScore, verdictOf } from "./score/score.js";
@@ -16,12 +17,31 @@ import { SCHEMA_VERSION, type AuditResult, type PageSnapshot, type ParsedPage } 
 export type { AuditResult, Finding, LLMReadinessScore, PageSnapshot } from "./types.js";
 export { SCHEMA_VERSION } from "./types.js";
 export { validateUrl } from "./fetch/fetchPage.js";
+export { FetchError } from "./fetch/fetchErrors.js";
 
-/** Audit a live URL: fetch, parse, analyze, score. */
+/**
+ * Audit a live URL: fetch, parse, analyze, score.
+ * If the site's edge refuses the page (403/429), robots.txt is still read so
+ * the thrown FetchError can carry the edge-block advisory when AI agents are
+ * invited by robots.txt but may be refused the same way.
+ */
 export async function audit(rawUrl: string, options: FetchOptions = {}): Promise<AuditResult> {
   const url = validateUrl(rawUrl);
-  const snapshot = await fetchPage(url, options);
+  let snapshot: PageSnapshot;
+  try {
+    snapshot = await fetchPage(url, options);
+  } catch (error) {
+    if (error instanceof FetchError && isEdgeRefusal(error)) await addEdgeBlockAdvisory(error, url, options);
+    throw error;
+  }
   return auditSnapshot(snapshot);
+}
+
+async function addEdgeBlockAdvisory(error: FetchError, url: URL, options: FetchOptions): Promise<void> {
+  const robotsTxt = await fetchRobotsTxt(url, options);
+  const access = analyzeAiAccess({ robotsTxt, pageUrl: url.toString(), llmsTxtPresent: false });
+  const advisory = edgeBlockAdvisory(access);
+  if (advisory !== null) error.advisories.push(advisory);
 }
 
 /**

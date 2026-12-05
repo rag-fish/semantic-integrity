@@ -18,6 +18,8 @@ export class FetchError extends Error {
   readonly kind: FetchErrorKind;
   /** HTTP status, for kind "http-status". */
   readonly status?: number;
+  /** Non-scoring notes about the failure, e.g. the edge-block advisory. */
+  readonly advisories: string[] = [];
 
   constructor(kind: FetchErrorKind, message: string, status?: number) {
     super(message);
@@ -56,6 +58,11 @@ export function classifyFetchError(error: unknown, url: URL, timeoutMs: number):
   }
   const reason = code ?? (error instanceof Error ? error.message : String(error));
   return new FetchError("network", `Network error fetching ${url.toString()}: ${reason}`);
+}
+
+/** 403 or 429: the site's edge refused this request (bot protection, rate limit). */
+export function isEdgeRefusal(error: FetchError): boolean {
+  return error.kind === "http-status" && (error.status === 403 || error.status === 429);
 }
 
 export function timeoutError(url: URL, timeoutMs: number): FetchError {

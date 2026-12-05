@@ -71,6 +71,10 @@ must state the same facts as the human-visible page (ADR-0004).
   explains that the tool is for owner-authorized audits and lists
   options: `--file`, `--stdin`, a staging/origin URL, or allowlisting the
   runner in the site's bot management. README section "Authorized audits".
+- **Edge-block advisory** (non-scoring): when the page fetch gets 403/429
+  but robots.txt lets AI agents fetch the page, the error output adds:
+  "robots.txt permits AI agents, but edge/bot protection may block them;
+  verify AI crawler access in your WAF/bot manager."
 - JSON `schemaVersion` (2.2.0) and `docs/json-output.md`.
 
 ### Changed

@@ -23,6 +23,14 @@ additions. Types are defined in `src/types.ts` (`AuditResult`).
 | `aiAccess` | `AiAccessReport` | non-scoring, see below |
 | `standards` | `Finding[]` | non-scoring: llms.txt conformance, UCP, WebMCP |
 
+## When the page cannot be audited
+
+There is no JSON document in that case. Exit code 2; nothing is written to
+stdout. stderr carries the error naming its cause, the blocked-page guidance
+after 401/403/429 or a timeout, and the non-scoring edge-block advisory
+after 403/429 when robots.txt invites AI agents. Library callers get the
+same information from `FetchError` (`kind`, `status`, `advisories`).
+
 ## Finding
 
 | Field | Type | Notes |

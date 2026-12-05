@@ -82,6 +82,20 @@ export async function fetchPage(url: URL, options: FetchOptions = {}): Promise<P
   };
 }
 
+/**
+ * robots.txt alone, after the page itself was refused: one polite request,
+ * used to tell whether AI agents are invited although the edge blocks.
+ */
+export async function fetchRobotsTxt(url: URL, options: FetchOptions = {}): Promise<FetchedResource> {
+  const sleep = options.sleep ?? realSleep;
+  await pacer(options.delayMs ?? DEFAULT_DELAY_MS, sleep)();
+  return fetchResource(new URL("/robots.txt", url.origin).toString(), {
+    userAgent: options.userAgent ?? DEFAULT_USER_AGENT,
+    timeoutMs: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+    sleep,
+  });
+}
+
 interface FetchedPage {
   finalUrl: string;
   statusCode: number;

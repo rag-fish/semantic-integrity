@@ -7,6 +7,11 @@ const CATEGORY = "ai-access" as const;
 /** Agents that crawl on their own schedule (not user-triggered, not control tokens). */
 const CRAWLER_PURPOSES: readonly AgentPurpose[] = ["training", "search", "dataset"];
 
+/** Wording of the edge-block advisory (README "Authorized audits"). */
+export const EDGE_BLOCK_ADVISORY =
+  "robots.txt permits AI agents, but edge/bot protection may block them; verify AI crawler access in your WAF/bot manager.";
+const MAX_TOKENS_LISTED = 5;
+
 export interface AiAccessInput {
   robotsTxt: FetchedResource | undefined;
   pageUrl: string;
@@ -36,6 +41,21 @@ export function analyzeAiAccess(input: AiAccessInput): AiAccessReport {
     ...unenforceableFindings(agents),
   ];
   return { robotsStatus: status, agents, findings };
+}
+
+/**
+ * Non-scoring advisory for when this tool's own page fetch was refused
+ * (403/429) although robots.txt lets AI agents fetch the page: the edge may
+ * be refusing them too, which robots.txt cannot show. Null when robots.txt
+ * was unreachable or blocks every AI agent (a consistent choice).
+ */
+export function edgeBlockAdvisory(report: AiAccessReport): string | null {
+  if (report.robotsStatus !== "ok" && report.robotsStatus !== "not-found") return null;
+  const permitted = report.agents.filter((agent) => agent.purpose !== "training-control" && agent.pageAllowed);
+  if (permitted.length === 0) return null;
+  const tokens = permitted.slice(0, MAX_TOKENS_LISTED).map((agent) => agent.token);
+  const more = permitted.length > MAX_TOKENS_LISTED ? `, +${permitted.length - MAX_TOKENS_LISTED} more` : "";
+  return `${EDGE_BLOCK_ADVISORY} (robots.txt allows this page to: ${tokens.join(", ")}${more})`;
 }
 
 function robotsStatus(resource: FetchedResource): AiAccessReport["robotsStatus"] {

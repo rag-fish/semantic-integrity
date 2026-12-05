@@ -217,6 +217,17 @@ options that stay within the owner's control:
 - allowlist the runner (its IP, or a `--user-agent` you choose) in your bot
   management.
 
+When the page answers `403` or `429`, the CLI also reads `robots.txt`. If
+robots.txt lets AI agents fetch the page (or there is no robots.txt), it adds
+a non-scoring advisory:
+
+> robots.txt permits AI agents, but edge/bot protection may block them;
+> verify AI crawler access in your WAF/bot manager.
+
+robots.txt states who is *invited*; the bot manager decides who actually
+gets through. If the tool was refused, AI crawlers with the same profile may
+be refused too. Check the bot manager's settings for verified AI crawlers.
+
 ## Limitations
 
 - **Static HTML only.** Client-rendered pages are flagged with an advisory,

@@ -96,6 +96,9 @@ function reportFailure(error: unknown, target: string | undefined): void {
   if (error instanceof FetchError && target !== undefined) {
     const guidance = blockedGuidance(error, target);
     if (guidance.length > 0) lines.push("", ...guidance);
+    if (error.advisories.length > 0) {
+      lines.push("", "Advisory (does not affect any score):", ...error.advisories.map((a) => `  ⚑ ${a}`));
+    }
   }
   process.stderr.write(lines.join("\n") + "\n");
 }
