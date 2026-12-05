@@ -144,5 +144,12 @@ deliberately simple so its verdicts are explainable.
   hosts. Hostnames that resolve to internal addresses are not caught, and
   only the status code is read. **Mitigation required before any hosted/service deployment:** resolve
   the host and block private/link-local/loopback ranges, and constrain redirects.
-- **Resource limits:** requests are time-bounded; auxiliary responses are
-  size-capped. The page body itself is not yet capped.
+- **Resource limits:** requests are time-bounded. The page body is capped at
+  5 MB by default (`--max-bytes`): a larger declared `Content-Length` is
+  refused before reading, and a streamed body is aborted as soon as it
+  passes the limit. Auxiliary responses are capped too (512 KiB, stylesheets
+  500 KB, UCP 64 KiB).
+- **Errors:** page-fetch failures surface as a `FetchError` with a kind (`dns`,
+  `connection-refused`, `connection-reset`, `tls`, `timeout`, `http-status`,
+  `too-large`, `network`) and a message naming the cause, instead of Node's
+  bare "fetch failed". HTTP 4xx/5xx pages are not audited.

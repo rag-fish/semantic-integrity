@@ -100,6 +100,9 @@ semantic-integrity https://example.com --json
 # CI gate: exit 1 if the score is below a threshold
 semantic-integrity https://example.com --min-score 70
 
+# limits: refuse pages over 2 MB, give up after 10 s
+semantic-integrity https://example.com --max-bytes 2097152 --timeout 10000
+
 # offline: audit a local file, with optional site files, no network at all
 semantic-integrity --file page.html --url https://example.com/products/tote \
   --llms-txt llms.txt --robots-txt robots.txt
@@ -180,6 +183,11 @@ flowchart LR
 Design rationale lives in [`docs/adr/`](docs/adr/). The type model is in
 [`docs/domain-model.md`](docs/domain-model.md), and the JSON output contract
 is in [`docs/json-output.md`](docs/json-output.md).
+
+Exit codes: `0` audited, `1` below `--min-score`, `2` the page could not be
+audited. Code 2 comes with a message naming the cause: DNS failure, refused
+or reset connection, TLS/certificate error, timeout, an HTTP status of 400 or
+above, or a page over the size limit (default 5 MB).
 
 ## Limitations
 

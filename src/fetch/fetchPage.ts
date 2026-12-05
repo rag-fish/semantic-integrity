@@ -2,16 +2,21 @@ import { allLinks, parseLlmsTxt } from "../parse/parseLlmsTxt.js";
 import { stylesheetUrls } from "../parse/stylesheetLinks.js";
 import type { FetchedResource, LinkCheck, LlmsTxtResult, PageSnapshot } from "../types.js";
 import { checkLinks } from "./checkLinks.js";
+import { classifyFetchError, httpStatusError, tooLargeError } from "./fetchErrors.js";
 import { fetchLlmsTxt } from "./fetchLlmsTxt.js";
 import { fetchResource } from "./fetchResource.js";
 
 const DEFAULT_USER_AGENT =
   "semantic-integrity/0.2 (+https://github.com/rag-fish/semantic-integrity)";
 const DEFAULT_TIMEOUT_MS = 15_000;
+/** Largest page body read before the audit is refused. */
+export const DEFAULT_MAX_PAGE_BYTES = 5 * 1024 * 1024;
 
 export interface FetchOptions {
   userAgent?: string;
   timeoutMs?: number;
+  /** Page body size limit in bytes (default 5 MB). */
+  maxBytes?: number;
 }
 
 /**
@@ -44,7 +49,8 @@ export async function fetchPage(url: URL, options: FetchOptions = {}): Promise<P
   // Stylesheets share the page's time budget: they are part of rendering it.
   const deadline = Date.now() + timeoutMs;
 
-  const page = await fetchHtml(url, userAgent, timeoutMs);
+  const maxBytes = options.maxBytes ?? DEFAULT_MAX_PAGE_BYTES;
+  const page = await fetchHtml(url, { userAgent, timeoutMs, maxBytes });
   const [site, stylesheets] = await Promise.all([
     fetchSiteResources(url, userAgent, timeoutMs),
     fetchStylesheets(page.html, page.finalUrl, userAgent, deadline),
@@ -64,25 +70,61 @@ interface FetchedPage {
   html: string;
 }
 
-async function fetchHtml(url: URL, userAgent: string, timeoutMs: number): Promise<FetchedPage> {
+interface PageRequest {
+  userAgent: string;
+  timeoutMs: number;
+  maxBytes: number;
+}
+
+/**
+ * Fetch the page body. Throws a FetchError naming the cause: DNS, refused or
+ * reset connection, TLS, timeout, HTTP status >= 400, or a body over maxBytes.
+ */
+async function fetchHtml(url: URL, request: PageRequest): Promise<FetchedPage> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const timer = setTimeout(() => controller.abort(), request.timeoutMs);
   try {
     const response = await fetch(url, {
-      headers: { "user-agent": userAgent, accept: "text/html,application/xhtml+xml" },
+      headers: { "user-agent": request.userAgent, accept: "text/html,application/xhtml+xml" },
       redirect: "follow",
       signal: controller.signal,
     });
-    const html = await response.text();
+    if (response.status >= 400) {
+      await response.body?.cancel();
+      throw httpStatusError(url, response.status, response.statusText);
+    }
+    const html = await readCapped(response, url, request.maxBytes);
     return { finalUrl: response.url || url.toString(), statusCode: response.status, html };
   } catch (error) {
-    if (error instanceof Error && error.name === "AbortError") {
-      throw new Error(`Request to ${url.toString()} timed out after ${timeoutMs}ms`);
-    }
-    throw error;
+    throw classifyFetchError(error, url, request.timeoutMs);
   } finally {
     clearTimeout(timer);
   }
+}
+
+/** Read the body as UTF-8, aborting as soon as it exceeds maxBytes. */
+async function readCapped(response: Response, url: URL, maxBytes: number): Promise<string> {
+  const declared = Number(response.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    await response.body?.cancel();
+    throw tooLargeError(url, maxBytes);
+  }
+  if (response.body === null) return "";
+
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let received = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    received += value.byteLength;
+    if (received > maxBytes) {
+      await reader.cancel();
+      throw tooLargeError(url, maxBytes);
+    }
+    chunks.push(value);
+  }
+  return new TextDecoder("utf-8").decode(Buffer.concat(chunks));
 }
 
 async function fetchStylesheets(

@@ -38,6 +38,8 @@ must state the same facts as the human-visible page (ADR-0004).
 - `docs/standards-landscape.md`: dated, sourced snapshot of the standards.
 - CLI `--file` mode with `--url`, `--llms-txt`, `--robots-txt`,
   `--ucp-profile` for fully offline audits.
+- `--max-bytes` (default 5 MB): oversized pages are refused, and a streamed
+  body is aborted as soon as it passes the limit.
 - JSON `schemaVersion` (2.1.0) and `docs/json-output.md`.
 
 ### Changed
@@ -49,6 +51,10 @@ must state the same facts as the human-visible page (ADR-0004).
 - Text report gains Page type, Representation Parity, AI access policy and
   Standards advisories sections; heuristic findings are labeled.
 - User agent is now `semantic-integrity/0.2`.
+- Page-fetch errors name their cause (DNS, connection refused/reset,
+  TLS/certificate, timeout, HTTP status, size) instead of "fetch failed".
+- A page answering with HTTP 4xx/5xx is no longer audited (exit code 2);
+  0.1 scored the error page itself.
 
 ### Score changes (vs 0.1.0, same input)
 | Page | 0.1.0 | 0.2.0 | Why |
