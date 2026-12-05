@@ -105,3 +105,37 @@ describe("CLI --file without --url", { timeout: 30_000 }, () => {
     expect(result.advisories[0]).toMatch(/taken from <link rel="canonical">/);
   });
 });
+
+describe("CLI file batch of saved pages from several sites, without --base-url", { timeout: 30_000 }, () => {
+  const MULTISITE = "tests/fixtures/multisite";
+
+  it("audits each page as its canonical URL, skips pages without one, and exits 2", () => {
+    const { status, stdout } = cli(["--file", "-r", MULTISITE], "");
+    expect(status).toBe(2);
+    const lines = stdout.split("\n");
+    expect(lines[0]).toBe("Batch audit: 4 page(s) — 2 PASS, 0 FAIL, 2 ERROR");
+    expect(lines.slice(2, 8)).toEqual([
+      "Page                                              Type      Score  Verdict  URL from   Top findings",
+      "---------------------------------------------------------------------------------------------------------------------------------------------------------------",
+      "…s/fixtures/multisite/journal-b/field-notes.html  article      81  PASS     canonical  content.factual-density, structured.richness, content.faq",
+      "tests/fixtures/multisite/no-canonical.html        —             —  ERROR    —          skipped: no URL: add --base-url (the page has no absolute <link rel=\"ca…",
+      "tests/fixtures/multisite/relative-canonical.html  —             —  ERROR    —          skipped: no URL: add --base-url (the page has no absolute <link rel=\"ca…",
+      "tests/fixtures/multisite/shop-a/kettle.html       product      76  PASS     canonical  content.factual-density, structured.richness, content.sections",
+    ]);
+    expect(stdout).toContain("Pages per origin: https://journal-b.example ×1, https://shop-a.example ×1");
+    expect(stdout).toContain("FAIL (integrity gate): 0 · could not be audited: 2");
+  });
+
+  it("refuses site files for pages from several origins", () => {
+    const { status, stderr } = cli(["--file", "-r", MULTISITE, "--robots-txt", "tests/fixtures/robots/allow-all.txt"], "");
+    expect(status).toBe(2);
+    expect(stderr).toMatch(/site files \(--robots-txt\) describe one site, but these pages come from 2 origins/);
+  });
+
+  it("accepts site files once --base-url puts every page on one origin", () => {
+    const args = ["--file", "-r", MULTISITE, "--base-url", "https://mirror.example", "--robots-txt", "tests/fixtures/robots/allow-all.txt"];
+    const { status, stdout } = cli(args, "");
+    expect(status).toBe(0);
+    expect(stdout).toContain("Pages per origin: https://mirror.example ×4");
+  });
+});
