@@ -112,8 +112,9 @@ deliberately simple so its verdicts are explainable.
   type-specific checks for products, articles, docs, categories and other
   pages. A misclassified page is scored against the wrong rubric; the
   decisive signals are printed so this is visible.
-- **Representation Parity is heuristic.** Hidden means inline style or the
-  `hidden` attribute; stylesheets are not evaluated. Facts are extracted with
+- **Representation Parity is heuristic.** Hidden means inline style, the
+  `hidden` attribute, or a simple CSS rule (ADR-0004 addendum C: inline
+  `<style>` plus ≤5 same-origin sheets, no cascade). Facts are extracted with
   English-centric regular expressions that favor precision over recall.
   Panels a visible control can open (tabs, accordions) stay visible
   (ADR-0004).
@@ -123,7 +124,8 @@ deliberately simple so its verdicts are explainable.
 
 - Network fetch is the dominant latency cost: the page, then `llms.txt`,
   `llms-full.txt`, `robots.txt` and `/.well-known/ucp` in parallel, then up
-  to 10 `llms.txt` links (HEAD). Each request is bounded by the timeout
+  to 10 `llms.txt` links (HEAD). Up to 5 same-origin stylesheets are fetched
+  alongside, within what remains of the page's own timeout. Each request is bounded by the timeout
   (default 15s) with `AbortController`, and auxiliary bodies are capped
   (512 KiB, UCP 64 KiB). A failed auxiliary probe never aborts the audit.
 - Parsing/analysis is O(size of HTML) and CPU-bound; negligible for typical pages.

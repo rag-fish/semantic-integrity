@@ -64,6 +64,8 @@ One channel through which the page states facts. Each layer has a `kind`:
 | `json-ld` | machines | JSON-LD nodes |
 | `meta` | machines | `<meta name/property>` (description, `og:*`, `product:*`) |
 | `hidden` | machines | inline-hidden or offscreen elements, `[hidden]` |
+| `css-hidden` | machines | hidden by a simple CSS rule (heuristic) |
+| `sr-only` | screen-reader users | CSS clip pattern (heuristic); not counted in the machine-only ratio |
 | `noscript`, `template`, `comment` | machines | non-rendered markup |
 | `custom-tag` | machines | AI-named custom elements (e.g. `<llm-summary>`) |
 | `script-text` | machines | prose in non-executable `<script type="text/…">` |

@@ -1,5 +1,6 @@
 import * as cheerio from "cheerio";
 import type { Heading, ParsedPage, RenderingHint, WebMcpSignals } from "../types.js";
+import { parseCssHidingRules } from "./cssHiding.js";
 import { extractHiddenBlocks, extractMeta } from "./extractMachineLayers.js";
 
 /**
@@ -18,7 +19,12 @@ const THIN_CONTENT_WORDS = 50;
  * Pure function: given the same HTML it always returns the same result, which
  * makes every downstream analyzer trivially unit-testable without the network.
  */
-export function parsePage(html: string): ParsedPage {
+export interface ParseOptions {
+  /** Bodies of linked stylesheets; inline <style> blocks are always read. */
+  stylesheets?: string[];
+}
+
+export function parsePage(html: string, options: ParseOptions = {}): ParsedPage {
   const $ = cheerio.load(html);
 
   const title = textOrNull($("head > title").first().text());
@@ -38,7 +44,9 @@ export function parsePage(html: string): ParsedPage {
   const meta = extractMeta($);
   // Collects machine-facing blocks and removes the hidden ones from the DOM,
   // so the visible text below is what a person actually sees.
-  const hiddenBlocks = extractHiddenBlocks($);
+  const inlineCss = $("style").map((_, el) => $(el).text()).get();
+  const cssRules = parseCssHidingRules([...inlineCss, ...(options.stylesheets ?? [])]);
+  const hiddenBlocks = extractHiddenBlocks($, cssRules);
 
   $("script, style, noscript, template").remove();
   const visibleText = collapseWhitespace($("body").text());

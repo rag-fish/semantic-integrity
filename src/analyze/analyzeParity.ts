@@ -10,7 +10,7 @@ import {
 } from "../parity/claims.js";
 import { extractTextFacts, type Fact } from "../parity/facts.js";
 import { scanForInjection, type InjectionHit } from "../parity/injection.js";
-import type { AnalyzerReport, Finding, ParsedPage } from "../types.js";
+import type { AnalyzerReport, Finding, HiddenBlockKind, ParsedPage } from "../types.js";
 
 const CATEGORY = "parity" as const;
 const POSSIBLE = 20;
@@ -24,6 +24,7 @@ const RATIO_PASS = 0.25;
 const RATIO_WARN = 0.5;
 /** Below this many machine-only words the ratio is noise (a noscript notice on a short page). */
 const RATIO_MIN_WORDS = 20;
+const RATIO_EXCLUDED_KINDS: ReadonlySet<HiddenBlockKind> = new Set(["comment", "sr-only"]);
 
 export interface ParityInput {
   parsed: ParsedPage;
@@ -161,14 +162,15 @@ function scoreComparison(comparison: Comparison, findings: Finding[]): number {
 }
 
 function scoreRatio(parsed: ParsedPage, findings: Finding[]): number {
-  // Comments are scanned for claims and injection, but developer notes are
-  // too common to count toward the volume ratio.
+  // Comments and sr-only text are scanned for claims and injection, but
+  // developer notes and screen-reader text are too common (and legitimate)
+  // to count toward the volume ratio.
   const machineWords = parsed.hiddenBlocks
-    .filter((block) => MACHINE_ONLY_KINDS.has(block.kind) && block.kind !== "comment")
+    .filter((block) => MACHINE_ONLY_KINDS.has(block.kind) && !RATIO_EXCLUDED_KINDS.has(block.kind))
     .reduce((sum, block) => sum + wordCount(block.text), 0);
   const visibleWords = wordCount(parsed.visibleText);
   const ratio = machineWords === 0 ? 0 : machineWords / Math.max(visibleWords, 1);
-  const detail = `machine-only words=${machineWords}, visible words=${visibleWords} (comments excluded)`;
+  const detail = `machine-only words=${machineWords}, visible words=${visibleWords} (comments and sr-only excluded)`;
   const label = `Machine-only text is ${Math.round(ratio * 100)}% of visible text`;
 
   if (machineWords < RATIO_MIN_WORDS) {

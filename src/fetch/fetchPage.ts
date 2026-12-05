@@ -1,5 +1,6 @@
 import { allLinks, parseLlmsTxt } from "../parse/parseLlmsTxt.js";
-import type { LinkCheck, LlmsTxtResult, PageSnapshot } from "../types.js";
+import { stylesheetUrls } from "../parse/stylesheetLinks.js";
+import type { FetchedResource, LinkCheck, LlmsTxtResult, PageSnapshot } from "../types.js";
 import { checkLinks } from "./checkLinks.js";
 import { fetchLlmsTxt } from "./fetchLlmsTxt.js";
 import { fetchResource } from "./fetchResource.js";
@@ -33,14 +34,37 @@ export function validateUrl(raw: string): URL {
 
 /**
  * Fetch the page HTML, then the site-level resources the analyzers need:
- * llms.txt (+ a bounded probe of its links), llms-full.txt, robots.txt and
- * the UCP business profile.
+ * llms.txt (+ a bounded probe of its links), llms-full.txt, robots.txt,
+ * the UCP business profile, and same-origin stylesheets.
  * Only the page fetch may throw; every auxiliary probe degrades to "absent".
  */
 export async function fetchPage(url: URL, options: FetchOptions = {}): Promise<PageSnapshot> {
   const userAgent = options.userAgent ?? DEFAULT_USER_AGENT;
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  // Stylesheets share the page's time budget: they are part of rendering it.
+  const deadline = Date.now() + timeoutMs;
 
+  const page = await fetchHtml(url, userAgent, timeoutMs);
+  const [site, stylesheets] = await Promise.all([
+    fetchSiteResources(url, userAgent, timeoutMs),
+    fetchStylesheets(page.html, page.finalUrl, userAgent, deadline),
+  ]);
+  return {
+    requestedUrl: url.toString(),
+    fetchedAt: new Date().toISOString(),
+    ...page,
+    ...site,
+    stylesheets,
+  };
+}
+
+interface FetchedPage {
+  finalUrl: string;
+  statusCode: number;
+  html: string;
+}
+
+async function fetchHtml(url: URL, userAgent: string, timeoutMs: number): Promise<FetchedPage> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -50,15 +74,7 @@ export async function fetchPage(url: URL, options: FetchOptions = {}): Promise<P
       signal: controller.signal,
     });
     const html = await response.text();
-    const site = await fetchSiteResources(url, userAgent, timeoutMs);
-    return {
-      requestedUrl: url.toString(),
-      finalUrl: response.url || url.toString(),
-      statusCode: response.status,
-      html,
-      fetchedAt: new Date().toISOString(),
-      ...site,
-    };
+    return { finalUrl: response.url || url.toString(), statusCode: response.status, html };
   } catch (error) {
     if (error instanceof Error && error.name === "AbortError") {
       throw new Error(`Request to ${url.toString()} timed out after ${timeoutMs}ms`);
@@ -69,7 +85,24 @@ export async function fetchPage(url: URL, options: FetchOptions = {}): Promise<P
   }
 }
 
+async function fetchStylesheets(
+  html: string,
+  pageUrl: string,
+  userAgent: string,
+  deadline: number,
+): Promise<FetchedResource[]> {
+  const remainingMs = deadline - Date.now();
+  if (remainingMs <= 0) return [];
+  const urls = stylesheetUrls(html, pageUrl);
+  return Promise.all(
+    urls.map((url) => fetchResource(url, { userAgent, timeoutMs: remainingMs, maxBytes: STYLESHEET_MAX_BYTES })),
+  );
+}
+
 type SiteResources = Pick<PageSnapshot, "llmsTxt" | "llmsFullTxt" | "llmsLinkChecks" | "robotsTxt" | "ucpProfile">;
+
+/** Per-stylesheet cap; a truncated sheet is still parsed up to the cap. */
+const STYLESHEET_MAX_BYTES = 500 * 1024;
 
 /** UCP business profiles are JSON documents; 64 KiB is ample. */
 const UCP_PROFILE_MAX_BYTES = 64 * 1024;

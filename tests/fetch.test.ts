@@ -81,6 +81,34 @@ describe("fetchPage (network stubbed at the fetch boundary)", () => {
   });
 });
 
+describe("stylesheet fetching (CSS-hidden detection)", () => {
+  const page = '<html><head><link rel="stylesheet" href="/s.css"><link rel="stylesheet" href="https://cdn.example.net/x.css"></head><body></body></html>';
+
+  it("fetches same-origin stylesheets only", async () => {
+    const calls = stubFetch({
+      "https://example.com/p": text(page),
+      "https://example.com/s.css": text(".llm{display:none}"),
+    });
+    const snapshot = await fetchPage(new URL("https://example.com/p"));
+    expect(snapshot.stylesheets).toEqual([{ url: "https://example.com/s.css", statusCode: 200, body: ".llm{display:none}" }]);
+    expect(calls.some((c) => c.url.startsWith("https://cdn.example.net"))).toBe(false);
+  });
+
+  it("gives stylesheets only what is left of the page's time budget", async () => {
+    stubFetch({
+      "https://example.com/p": text(page),
+      "https://example.com/s.css": (init) =>
+        new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+        }),
+    });
+    const started = Date.now();
+    const snapshot = await fetchPage(new URL("https://example.com/p"), { timeoutMs: 40 });
+    expect(snapshot.stylesheets).toEqual([{ url: "https://example.com/s.css" }]);
+    expect(Date.now() - started).toBeLessThan(1000);
+  });
+});
+
 describe("checkLinks", () => {
   it("caps the number of probes", async () => {
     const urls = Array.from({ length: MAX_LINK_CHECKS + 5 }, (_, i) => `https://example.com/${i}`);

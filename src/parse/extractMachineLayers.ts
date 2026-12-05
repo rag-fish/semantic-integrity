@@ -1,12 +1,13 @@
 import * as cheerio from "cheerio";
 import type { HiddenBlock, HiddenBlockKind } from "../types.js";
+import type { CssHidingRules, HidingRule } from "./cssHiding.js";
 
 /**
  * Extraction of machine-facing layers that people do not see (ADR-0004).
  *
- * Heuristic by nature: stylesheets are not evaluated, so only inline styles
- * and the `hidden` attribute count as "hidden". Text hidden by CSS classes
- * stays in the visible layer.
+ * Heuristic by nature: inline styles, the `hidden` attribute and simple CSS
+ * rules (see cssHiding.ts) count as "hidden"; there is no cascade. Text hidden
+ * by anything more complex stays in the visible layer.
  */
 
 /** The parts of a DOM element this module reads (avoids importing domhandler types). */
@@ -15,8 +16,21 @@ interface TaggedElement {
   attribs: Record<string, string>;
 }
 
+/** Prefix of the marker attributes this module adds to the DOM. */
+const MARKER_PREFIX = "data-semantic-integrity-";
 /** Marks elements already collected so nested hidden elements are not double counted. */
-const COLLECTED = "data-semantic-integrity-collected";
+const COLLECTED = `${MARKER_PREFIX}collected`;
+/** Marks elements hidden by a CSS rule; the value is the kind, CSS_SOURCE the selector. */
+const CSS_KIND = `${MARKER_PREFIX}css-kind`;
+const CSS_SOURCE = `${MARKER_PREFIX}css-source`;
+
+/**
+ * Class names of interactive UI that scripts reveal (menus, dialogs, tabs).
+ * Hiding them in CSS is ordinary UI, not cloaking.
+ */
+const INTERACTIVE_UI_CLASS = /(menu|dropdown|modal|popover|tooltip|collapse|drawer|offcanvas|accordion|tab-pane|dialog|toast|lightbox|carousel)/i;
+/** Breakpoint-variant classes (Tailwind "md:block"): visible at some widths. */
+const BREAKPOINT_VARIANT = /^(sm|md|lg|xl|2xl|min-|max-)[^:]*:/;
 
 /** Comments shorter than this are build markers, not prose. */
 const MIN_COMMENT_WORDS = 5;
@@ -37,14 +51,24 @@ const AI_TAG_NAME = /(^|[-_])(llm|llms|llmo|ai|gpt|genai|geo|aeo|machine|bot|age
 const PROSE_SCRIPT_TYPE = /plain|markdown|llm/;
 
 /** Kinds removed from the visible layer. The others stay rendered. */
-const REMOVED_KINDS: ReadonlySet<HiddenBlockKind> = new Set(["hidden", "offscreen", "noscript", "template"]);
+const REMOVED_KINDS: ReadonlySet<HiddenBlockKind> = new Set([
+  "hidden",
+  "offscreen",
+  "css-hidden",
+  "sr-only",
+  "noscript",
+  "template",
+]);
+
+const NO_CSS_RULES: CssHidingRules = { rules: [], responsiveShowClasses: new Set() };
 
 /**
  * Collect non-visible text blocks and remove the non-rendered ones from the
  * DOM, so the caller's visible-text read excludes them. Mutates `$`.
  */
-export function extractHiddenBlocks($: cheerio.CheerioAPI): HiddenBlock[] {
+export function extractHiddenBlocks($: cheerio.CheerioAPI, cssRules: CssHidingRules = NO_CSS_RULES): HiddenBlock[] {
   const revealable = revealableIds($);
+  markCssHidden($, cssRules);
   const blocks: HiddenBlock[] = [
     ...collectStyledHidden($, revealable),
     ...collectNonRendered($, "noscript"),
@@ -85,9 +109,50 @@ function revealableIds($: cheerio.CheerioAPI): Set<string> {
   return ids;
 }
 
+/**
+ * Mark elements matched by a hiding rule. Skips elements that are probably
+ * visible after all: shown at a breakpoint, or interactive UI a script opens.
+ */
+function markCssHidden($: cheerio.CheerioAPI, cssRules: CssHidingRules): void {
+  const present = presentClassesAndIds($);
+  for (const rule of cssRules.rules) {
+    const { className, id } = rule.selector;
+    if ((className !== null && !present.has(`.${className}`)) || (id !== null && !present.has(`#${id}`))) continue;
+    const selector = toCheerioSelector(rule);
+    if (selector === null) continue;
+    $(selector).each((_, el) => {
+      if (!isTagged(el)) return;
+      const classes = (el.attribs["class"] ?? "").split(/\s+/).filter(Boolean);
+      const shownSomewhere = classes.some((c) => cssRules.responsiveShowClasses.has(c) || BREAKPOINT_VARIANT.test(c));
+      const interactive = classes.some((c) => INTERACTIVE_UI_CLASS.test(c)) || /^(dialog|menu|tooltip|tabpanel)$/.test(el.attribs["role"] ?? "");
+      if (shownSomewhere || interactive || el.attribs[CSS_KIND] !== undefined) return;
+      $(el).attr(CSS_KIND, rule.kind).attr(CSS_SOURCE, rule.source);
+    });
+  }
+}
+
+/** Every ".class" and "#id" used in <body>, so rules for absent ones are skipped cheaply. */
+function presentClassesAndIds($: cheerio.CheerioAPI): Set<string> {
+  const present = new Set<string>();
+  $("body [class], body [id]").each((_, el) => {
+    for (const c of (el.attribs["class"] ?? "").split(/\s+/)) if (c) present.add(`.${c}`);
+    if (el.attribs["id"]) present.add(`#${el.attribs["id"]}`);
+  });
+  return present;
+}
+
+/** Attribute selectors avoid CSS escaping; names with quotes or backslashes are skipped. */
+function toCheerioSelector(rule: HidingRule): string | null {
+  const { tag, className, id } = rule.selector;
+  const name = className ?? id ?? "";
+  if (/["\\]/.test(name)) return null;
+  const attribute = className !== null ? `[class~="${name}"]` : `[id="${name}"]`;
+  return `body ${tag ?? ""}${attribute}`;
+}
+
 function collectStyledHidden($: cheerio.CheerioAPI, revealable: Set<string>): HiddenBlock[] {
   const blocks: HiddenBlock[] = [];
-  $("body [style], body [hidden], body [aria-hidden]").each((_, el) => {
+  $(`body [style], body [hidden], body [aria-hidden], body [${CSS_KIND}]`).each((_, el) => {
     const node = $(el);
     if (node.closest(`[${COLLECTED}]`).length > 0) return;
     const kind = hiddenKind(el.attribs);
@@ -95,7 +160,9 @@ function collectStyledHidden($: cheerio.CheerioAPI, revealable: Set<string>): Hi
     const isRevealable = node.attr("role") === "tabpanel" || revealable.has(node.attr("id") ?? "");
     if (isRevealable && kind !== "aria-hidden") return;
     if (REMOVED_KINDS.has(kind)) node.attr(COLLECTED, "");
-    blocks.push({ kind, text: collapse(node.text()), where: describe(el) });
+    const cssSource = el.attribs[CSS_SOURCE];
+    const where = cssSource && kind === el.attribs[CSS_KIND] ? `${describe(el)} [css ${cssSource}, heuristic]` : describe(el);
+    blocks.push({ kind, text: collapse(node.text()), where });
   });
   return blocks;
 }
@@ -108,6 +175,8 @@ function hiddenKind(attribs: Record<string, string>): HiddenBlockKind | null {
   if (/(^|;)(max-)?height:0(px)?(;|$)/.test(style) && style.includes("overflow:hidden")) return "hidden";
   if (/(^|;)(left|top|right|text-indent|margin-left):-\d{3,}/.test(style)) return "offscreen";
   if (/(^|;)clip:rect\(0/.test(style) || /(^|;)clip-path:inset\(50%\)/.test(style)) return "offscreen";
+  const cssKind = attribs[CSS_KIND];
+  if (cssKind === "css-hidden" || cssKind === "sr-only") return cssKind;
   if (attribs["aria-hidden"] === "true") return "aria-hidden";
   return null;
 }
@@ -165,7 +234,7 @@ function collectDataAttributes($: cheerio.CheerioAPI): HiddenBlock[] {
   $("html *").each((_, el) => {
     if (!isTagged(el)) return;
     for (const [name, value] of Object.entries(el.attribs)) {
-      if (!name.startsWith("data-") || name === COLLECTED) continue;
+      if (!name.startsWith("data-") || name.startsWith(MARKER_PREFIX)) continue;
       const text = collapse(proseOf(value));
       if (wordCount(text) >= MIN_DATA_ATTRIBUTE_WORDS && looksLikeProse(text)) {
         blocks.push({ kind: "data-attribute", text, where: `${describe(el)}[${name}]` });

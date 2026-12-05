@@ -91,6 +91,8 @@ export interface PageSnapshot {
   robotsTxt?: FetchedResource;
   /** UCP business profile probe at /.well-known/ucp (detection only). */
   ucpProfile?: FetchedResource;
+  /** Same-origin linked stylesheets (at most 5), read for CSS-hidden detection. */
+  stylesheets?: FetchedResource[];
 }
 
 export interface Heading {
@@ -113,6 +115,9 @@ export interface RenderingHint {
 /**
  * Where a machine-facing, non-visible block came from (ADR-0004).
  * - hidden / offscreen / noscript / template: removed from the visible layer;
+ * - css-hidden / sr-only: hidden by a simple CSS rule (heuristic, no cascade);
+ *   removed from the visible layer. sr-only text serves screen-reader users,
+ *   so it is never counted in the machine-only text ratio;
  * - comment / script-text / data-attribute: never rendered as text;
  * - custom-tag: AI-named custom element; may or may not be visible;
  * - aria-hidden: seen by sighted users, hidden from assistive tech. Scanned
@@ -121,6 +126,8 @@ export interface RenderingHint {
 export type HiddenBlockKind =
   | "hidden"
   | "offscreen"
+  | "css-hidden"
+  | "sr-only"
   | "noscript"
   | "template"
   | "comment"

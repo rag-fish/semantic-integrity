@@ -19,7 +19,7 @@ additions. Types are defined in `src/types.ts` (`AuditResult`).
 | `score` | `{ total, uncappedTotal, gate, byCategory[] }` | `total` is after the gate; `gate` is `null` or `{ reason: "injection", cap: 20, findingIds[] }`; `byCategory[]`: `{ category, earned, possible }`, `possible` may vary by page type |
 | `findings` | `Finding[]` | scoring findings: metadata, structured-data, content, integrity, parity |
 | `advisories` | string[] | measurement-limit notices (e.g. client-rendered page) |
-| `parity` | `{ layers: { kind, where, words }[] }` | non-visible layers that were compared |
+| `parity` | `{ layers: { kind, where, words }[] }` | non-visible layers that were compared. `kind` adds `css-hidden` and `sr-only` in 2.1.0 (heuristic CSS detection); their `where` ends with `[css <selector>, heuristic]` |
 | `aiAccess` | `AiAccessReport` | non-scoring, see below |
 | `standards` | `Finding[]` | non-scoring: llms.txt conformance, UCP, WebMCP |
 
@@ -57,6 +57,7 @@ additions. Types are defined in `src/types.ts` (`AuditResult`).
 
 - Added `verdict`, `score.uncappedTotal`, `score.gate` (integrity gate,
   ADR-0004 addendum A).
+- Layer kinds `css-hidden` and `sr-only` (ADR-0004 addendum C).
 - Parity can be not applicable (`possible: 0`, finding `parity.not-applicable`,
   ADR-0004 addendum B); the former info-level `parity.consistency` "nothing to
   compare" finding is gone.

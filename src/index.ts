@@ -29,7 +29,7 @@ export async function audit(rawUrl: string, options: FetchOptions = {}): Promise
  * This is the seam used by tests and by any caller that supplies its own HTML.
  */
 export function auditSnapshot(snapshot: PageSnapshot): AuditResult {
-  const parsed = parsePage(snapshot.html);
+  const parsed = parsePage(snapshot.html, { stylesheets: stylesheetBodies(snapshot) });
   const pageType = detectPageType(parsed, snapshot.finalUrl);
 
   const reports = [
@@ -71,6 +71,13 @@ function renderingAdvisories(parsed: ParsedPage): string[] {
       parsed.renderingHint.signals.join("; ") +
       ".",
   ];
+}
+
+/** Bodies of the linked stylesheets that were fetched successfully. */
+function stylesheetBodies(snapshot: PageSnapshot): string[] {
+  return (snapshot.stylesheets ?? [])
+    .filter((sheet) => sheet.statusCode !== undefined && sheet.statusCode < 300 && sheet.body !== undefined)
+    .map((sheet) => sheet.body ?? "");
 }
 
 /** llms.txt notes describing the audited URL, if llms.txt lists it. */

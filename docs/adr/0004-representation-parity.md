@@ -109,3 +109,31 @@ machine-only text ratio is still reported, marked "not scored".
 **Consequence.** Hidden text with no extractable facts does not affect the
 score when nothing else is comparable. It stays visible in the report through
 the unscored ratio finding and the layers list.
+
+## Addendum C (2026-12-05): heuristic CSS-hidden detection
+
+Most real hiding is done with classes, not inline styles, and the first
+version counted class-hidden text as visible.
+
+**Decision.** Read inline `<style>` blocks and up to 5 same-origin linked
+stylesheets (500 KB each, sharing the page's time budget; `--file` mode reads
+inline `<style>` only). Recognize only top-level rules with a simple selector
+(`.class`, `#id`, `tag.class`, `tag#id`) and:
+
+- `display: none` / `visibility: hidden` → layer kind `css-hidden`;
+- `position: absolute` + `clip`/`clip-path` + 1px width or height → `sr-only`.
+
+There is no cascade, specificity or inheritance evaluation, and the output
+labels these layers "heuristic". To limit false positives, an element is not
+treated as hidden when:
+
+- it carries a class that shows it at a breakpoint (a `display` rule inside
+  `@media`/`@supports`/`@container`, or a Tailwind-style `md:` variant);
+- it looks like interactive UI that a script opens (class names like
+  menu/dropdown/modal/collapse/tab-pane, or `role=dialog|menu|tooltip|tabpanel`);
+- a visible control reveals it (`aria-controls`, `href="#id"`).
+
+Rules inside conditional at-rules never hide anything.
+
+`sr-only` text serves screen-reader users, so it is checked for claims and
+injection but never counted in the machine-only text ratio.

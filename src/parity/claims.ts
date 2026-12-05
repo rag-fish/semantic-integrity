@@ -31,6 +31,8 @@ export interface NameClaim {
 export const MACHINE_ONLY_KINDS: ReadonlySet<HiddenBlockKind> = new Set([
   "hidden",
   "offscreen",
+  "css-hidden",
+  "sr-only",
   "noscript",
   "template",
   "comment",

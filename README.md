@@ -185,8 +185,14 @@ is in [`docs/json-output.md`](docs/json-output.md).
 
 - **Static HTML only.** Client-rendered pages are flagged with an advisory,
   not rendered.
-- **Stylesheets are not evaluated.** Only inline styles and the `hidden`
-  attribute count as hidden. Text hidden by CSS classes counts as visible.
+- **CSS hiding is detected heuristically, not evaluated.** Inline styles,
+  `hidden`, and simple top-level rules (`.class`, `#id`, `tag.class`) with
+  `display:none`, `visibility:hidden` or the sr-only clip pattern are
+  recognized. The stylesheets read are inline `<style>` plus up to 5
+  same-origin linked ones; `--file` mode reads inline `<style>` only. There
+  is no cascade: complex selectors, JS-toggled classes and cross-origin CSS
+  are not seen. Breakpoint-shown and interactive-UI elements are left
+  visible.
 - **Fact extraction is heuristic and English-centric.** Prices, stock
   phrases, dates and units are matched by regular expressions. Precision is
   favored over recall, so unusual formats are missed rather than guessed.

@@ -24,6 +24,9 @@ must state the same facts as the human-visible page (ADR-0004).
 - **Integrity gate** in the scorer: any injection finding caps the total at
   20 and sets `verdict: "FAIL"`; the text report opens with `INTEGRITY FAIL`
   (ADR-0004 addendum A).
+- **Heuristic CSS-hidden detection**: simple selectors in inline `<style>` and
+  up to 5 same-origin stylesheets (500 KB each, sharing the page timeout);
+  `display:none`, `visibility:hidden`, sr-only clip pattern. No cascade.
 - **Page-type detection** (`product` / `article` / `docs` / `category` /
   `other`) with type-specific rubrics (ADR-0006).
 - **llms.txt conformance** to the llmstxt.org v2.1 spec, HTML soft-404
