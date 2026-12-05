@@ -57,6 +57,9 @@ function statistics(summary: BatchSummary): string[] {
   const verdicts = [`FAIL (integrity gate): ${summary.fail}`, `could not be audited: ${summary.errors}`];
   if (summary.failUnder !== null) verdicts.push(`below --fail-under ${summary.failUnder}: ${summary.belowFailUnder}`);
   lines.push(verdicts.join(" · "));
+  if (summary.advisories.length > 0) {
+    lines.push("", "Advisories (do not affect any score):", ...summary.advisories.map((a) => `  ⚑ ${a}`));
+  }
   return lines;
 }
 

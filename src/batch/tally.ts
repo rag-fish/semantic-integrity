@@ -10,6 +10,8 @@ export interface BatchError {
   kind: string;
   message: string;
   advisories: string[];
+  /** Refused with 401/403/429, timed out, or skipped after a 429. */
+  blocked?: boolean;
 }
 
 /** What the summary keeps of a page: a few fields, never the parsed page. */
@@ -29,6 +31,10 @@ export interface BatchSummary {
   pass: number;
   fail: number;
   errors: number;
+  /** Errors that look like bot protection or rate limiting (live batches). */
+  blocked: number;
+  /** Distinct non-scoring advisories raised by failed pages (e.g. the edge-block note). */
+  advisories: string[];
   failUnder: number | null;
   belowFailUnder: number;
   scores: { min: number; median: number; mean: number; max: number } | null;
@@ -41,6 +47,8 @@ export interface BatchSummary {
 export interface Tally {
   rows: BatchRow[];
   findingPages: Map<string, number>;
+  blocked: number;
+  advisories: Set<string>;
 }
 
 const TOP_PER_PAGE = 3;
@@ -56,12 +64,16 @@ const BUCKETS: [string, number, number][] = [
 ];
 
 export function newTally(): Tally {
-  return { rows: [], findingPages: new Map() };
+  return { rows: [], findingPages: new Map(), blocked: 0, advisories: new Set() };
 }
 
 export function addToTally(tally: Tally, item: BatchItem): BatchRow {
   const row = "result" in item ? auditedRow(item.source, item.result) : errorRow(item.source, item.error);
   tally.rows.push(row);
+  if ("error" in item) {
+    if (item.error.blocked) tally.blocked += 1;
+    for (const advisory of item.error.advisories) tally.advisories.add(advisory);
+  }
   if ("result" in item) {
     const ids = new Set(item.result.findings.filter((f) => NOTEWORTHY.has(f.severity)).map((f) => f.id));
     for (const id of ids) tally.findingPages.set(id, (tally.findingPages.get(id) ?? 0) + 1);
@@ -95,6 +107,8 @@ export function summarize(tally: Tally, failUnder: number | null): BatchSummary 
     pass: tally.rows.filter((row) => row.verdict === "PASS").length,
     fail: tally.rows.filter((row) => row.verdict === "FAIL").length,
     errors: tally.rows.filter((row) => row.verdict === "ERROR").length,
+    blocked: tally.blocked,
+    advisories: [...tally.advisories],
     failUnder,
     belowFailUnder: failUnder === null ? 0 : scores.filter((score) => score < failUnder).length,
     scores: scoreStats(scores),

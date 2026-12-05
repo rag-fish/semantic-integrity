@@ -5,6 +5,7 @@ import { Command, InvalidArgumentError } from "commander";
 import { audit, auditSnapshot } from "./index.js";
 import { collectFiles, DEFAULT_INCLUDE, DEFAULT_MAX_FILES } from "./batch/collectFiles.js";
 import { auditFiles } from "./batch/fileBatch.js";
+import { auditUrls, parseUrlList } from "./batch/liveBatch.js";
 import { runBatch } from "./batch/runBatch.js";
 import { batchExitCode } from "./batch/tally.js";
 import { urlForFile } from "./batch/urlForFile.js";
@@ -12,7 +13,7 @@ import { UsageError } from "./batch/usageError.js";
 import { FetchError } from "./fetch/fetchErrors.js";
 import { DEFAULT_MAX_PAGE_BYTES } from "./fetch/fetchPage.js";
 import { localSnapshot, type LocalSiteFiles } from "./localSnapshot.js";
-import { blockedGuidance } from "./report/renderFetchError.js";
+import { batchBlockedGuidance, blockedGuidance } from "./report/renderFetchError.js";
 import { renderJson } from "./report/renderJson.js";
 import { renderText } from "./report/renderText.js";
 import type { AuditResult } from "./types.js";
@@ -37,6 +38,8 @@ interface CliOptions {
   exclude: string[];
   maxFiles: number;
   details?: boolean;
+  urls?: string;
+  allowCrossOrigin?: boolean;
   llmsTxt?: string;
   robotsTxt?: string;
   ucpProfile?: string;
@@ -69,9 +72,11 @@ program
   .option("-r, --recursive", "with --file: walk directories for *.html/*.htm (symlinks are not followed)")
   .option("--include <glob>", "with -r: only files matching this glob (repeatable; default *.html, *.htm)", collect, [])
   .option("--exclude <glob>", "with -r: skip files/directories matching this glob (repeatable)", collect, [])
-  .option("--max-files <n>", `refuse batches of more than n pages (default ${DEFAULT_MAX_FILES})`, parsePositiveInt)
+  .option("--max-files <n>", `refuse batches of more than n files or URLs (default ${DEFAULT_MAX_FILES})`, parsePositiveInt)
   .option("--base-url <url>", "batch: URL that each file's path (relative to its directory argument) is mapped onto")
   .option("--details", "batch, text format: print every page's full report before the summary")
+  .option("--urls <file>", "live batch: audit the URLs listed in a file (one per line, # comments), one at a time")
+  .option("--allow-cross-origin", "with --urls: allow URLs from more than one origin")
   .option("--stdin", "audit HTML read from standard input, without any network access")
   .option(
     "--url <url>",
@@ -96,6 +101,7 @@ program.parseAsync();
 async function main(targets: string[], opts: CliOptions): Promise<number> {
   const format: Format = opts.json ? "json" : opts.format;
   const threshold = opts.failUnder ?? opts.minScore ?? null;
+  if (opts.urls !== undefined) return urlBatch(targets, opts, format, threshold);
   if (opts.file && isBatch(targets)) return fileBatch(targets, opts, format, threshold);
   if (format === "jsonl") throw new UsageError("--format jsonl is for batches; use --format json for one page");
 
@@ -134,6 +140,30 @@ async function fileBatch(targets: string[], opts: CliOptions, format: Format, th
     maxBytes: opts.maxBytes ?? DEFAULT_MAX_PAGE_BYTES,
   });
   const summary = await runBatch(items, batchOutput(opts, format, threshold));
+  return batchExitCode(summary);
+}
+
+/**
+ * Live batch: same polite client as a single audit (honest User-Agent,
+ * pauses, Retry-After), one page at a time, site resources once per origin.
+ */
+async function urlBatch(targets: string[], opts: CliOptions, format: Format, threshold: number | null) {
+  if (format === "json") throw new UsageError("a batch prints one JSON object per page: use --format jsonl");
+  if (targets.length > 0 || opts.file || opts.stdin) {
+    throw new UsageError("--urls takes its URLs from the file; give no other targets, --file or --stdin");
+  }
+  const urls = parseUrlList(readFileSync(opts.urls ?? "", "utf8"), {
+    allowCrossOrigin: opts.allowCrossOrigin ?? false,
+    maxUrls: opts.maxFiles ?? DEFAULT_MAX_FILES,
+  });
+  const items = auditUrls(urls, {
+    timeoutMs: opts.timeout,
+    maxBytes: opts.maxBytes,
+    delayMs: opts.delay,
+    userAgent: opts.userAgent,
+  });
+  const summary = await runBatch(items, batchOutput(opts, format, threshold));
+  if (summary.blocked > 0) process.stderr.write(`\n${batchBlockedGuidance(summary.blocked).join("\n")}\n`);
   return batchExitCode(summary);
 }
 

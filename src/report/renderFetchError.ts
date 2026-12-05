@@ -21,8 +21,20 @@ export function blockedGuidance(error: FetchError, pageUrl: string): string[] {
       ? "The site did not answer in time: a slow origin, or bot protection holding the request" +
         " (--timeout raises the limit)."
       : `The site answered ${error.status}, which usually means bot protection or rate limiting, not an outage.`;
+  return [why, ...ownerOptions(pageUrl)];
+}
+
+/** Guidance after a batch in which some pages were refused or timed out. */
+export function batchBlockedGuidance(blocked: number): string[] {
   return [
-    why,
+    `${blocked} page(s) were refused (401/403/429), skipped after a 429, or timed out:` +
+      " usually bot protection or rate limiting, not an outage.",
+    ...ownerOptions("<page URL>"),
+  ];
+}
+
+function ownerOptions(pageUrl: string): string[] {
+  return [
     "semantic-integrity is meant for audits the site owner has authorized. To audit this page:",
     `  • a saved copy:    semantic-integrity --file saved.html --url ${pageUrl}`,
     `  • piped HTML:      curl -s ${pageUrl} | semantic-integrity --stdin --url ${pageUrl}`,

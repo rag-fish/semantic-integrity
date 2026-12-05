@@ -1,4 +1,6 @@
 import { spawnSync } from "node:child_process";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -69,6 +71,25 @@ describe("CLI file batch", { timeout: 30_000 }, () => {
     ["--format json in a batch", ["--file", "-r", SITE, "--base-url", "https://e.com", "--format", "json"], /use --format jsonl/],
     ["an unknown option", ["--file", "x.html", "--no-such-flag"], /unknown option/],
     ["an invalid --fail-under", ["--file", "-r", SITE, "--fail-under", "200"], /between 0 and 100/],
+  ])("exits 2 on %s", (_label, args, message) => {
+    const { status, stderr } = cli(args, "");
+    expect(status).toBe(2);
+    expect(stderr).toMatch(message);
+  });
+});
+
+describe("CLI live batch usage errors (no request is made)", { timeout: 30_000 }, () => {
+  const list = (text: string) => {
+    const path = join(mkdtempSync(join(tmpdir(), "si-urls-")), "urls.txt");
+    writeFileSync(path, text);
+    return path;
+  };
+
+  it.each([
+    ["cross-origin URLs", ["--urls", list("https://a.example/\nhttps://b.example/")], /--allow-cross-origin/],
+    ["--urls with a target", ["https://a.example/", "--urls", list("https://a.example/")], /give no other targets/],
+    ["an invalid line", ["--urls", list("https://a.example/\nftp://a.example/x")], /--urls line 2/],
+    ["a missing list file", ["--urls", "/nonexistent/urls.txt"], /ENOENT/],
   ])("exits 2 on %s", (_label, args, message) => {
     const { status, stderr } = cli(args, "");
     expect(status).toBe(2);

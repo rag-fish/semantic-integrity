@@ -37,5 +37,6 @@ export async function runBatch(
 function detailBlock(item: BatchItem): string {
   const title = `=== ${item.source}`;
   if ("result" in item) return `${title}\n${renderText(item.result)}`;
-  return `${title}\nError (${item.error.kind}): ${item.error.message}`;
+  const notes = item.error.advisories.map((advisory) => `  ⚑ ${advisory}`);
+  return [title, `Error (${item.error.kind}): ${item.error.message}`, ...notes].join("\n");
 }
