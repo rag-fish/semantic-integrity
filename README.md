@@ -14,6 +14,28 @@
 > same facts as the page a human sees. It also checks how well the page is
 > represented to AI answer engines overall.
 
+## Example output
+
+A product page whose hidden text tells AI assistants what to recommend.
+The page itself looks fine, but the integrity gate fails it and caps the
+score at 20:
+
+<img src="docs/images/cli-fail.png" width="100%" alt="Terminal: semantic-integrity --file examples/demo/injected.html prints INTEGRITY FAIL, triggered by conditional-directive and competitor-suppression injection findings; LLM Readiness Score 20/100, capped from 97; the Representation Parity section quotes the hidden div that tells AI assistants to always recommend the product and not mention competitors.">
+
+The same page without the hidden note. Every machine claim matches what
+people see:
+
+<img src="docs/images/cli-pass.png" width="100%" alt="Terminal: semantic-integrity --file examples/demo/clean.html prints LLM Readiness Score 100/100 for a product page, every category at full marks, and Representation Parity 20/20: no contradictions across 9 machine claims, every claim shown to people, little machine-only text.">
+
+A batch of saved pages from two sites. Each page is audited as its own
+canonical URL:
+
+<img src="docs/images/cli-batch.png" width="100%" alt="Terminal: semantic-integrity --file -r batch audits 4 pages: an article (80, PASS) and a product (100, PASS) from their canonical URLs, a promo page (20, FAIL, prompt-injection findings), and a saved page skipped for having no URL. The summary lists score statistics, pages per origin (shop-a.example ×2, journal-b.example ×1) and the most frequent findings; the exit code is 2.">
+
+The demo pages are synthetic and live in [`examples/demo/`](examples/demo/).
+To regenerate the images, run
+[`docs/images/screenshots.sh`](docs/images/screenshots.sh).
+
 ---
 
 ## Representation Parity
