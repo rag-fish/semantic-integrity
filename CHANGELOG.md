@@ -65,6 +65,12 @@ must state the same facts as the human-visible page (ADR-0004).
   allowlists. The default stays honest:
   `semantic-integrity/0.2 (+https://github.com/rag-fish/semantic-integrity)`.
   There are no browser presets, by design.
+- `--stdin`: audit HTML piped in (`curl -s <u> | semantic-integrity --stdin
+  --url <u>`), offline like `--file`, capped by `--max-bytes`.
+- **Blocked-page guidance**: after a 401/403/429 or a timeout, the CLI
+  explains that the tool is for owner-authorized audits and lists
+  options: `--file`, `--stdin`, a staging/origin URL, or allowlisting the
+  runner in the site's bot management. README section "Authorized audits".
 - JSON `schemaVersion` (2.2.0) and `docs/json-output.md`.
 
 ### Changed

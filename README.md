@@ -110,6 +110,10 @@ semantic-integrity https://example.com --user-agent "acme-audit/1.0 (+https://ac
 # offline: audit a local file, with optional site files, no network at all
 semantic-integrity --file page.html --url https://example.com/products/tote \
   --llms-txt llms.txt --robots-txt robots.txt
+
+# offline: audit HTML you fetched yourself (stdin), links resolved against --url
+curl -s https://example.com/products/tote | \
+  semantic-integrity --stdin --url https://example.com/products/tote
 ```
 
 ## What it checks
@@ -192,6 +196,26 @@ Exit codes: `0` audited, `1` below `--min-score`, `2` the page could not be
 audited. Code 2 comes with a message naming the cause: DNS failure, refused
 or reset connection, TLS/certificate error, timeout, an HTTP status of 400 or
 above, or a page over the size limit (default 5 MB).
+
+## Authorized audits
+
+`semantic-integrity` is for auditing pages you own or are authorized to
+audit. It identifies itself honestly
+(`semantic-integrity/0.2 (+https://github.com/rag-fish/semantic-integrity)`),
+pauses between requests, and honors `Retry-After`. It does not try to get past
+bot protection: no browser User-Agent presets, no headless browser, no
+fingerprint tricks.
+
+Many production sites put a bot manager or WAF in front of their pages, so
+a live audit may get `401`, `403` or `429`, or time out. The CLI then prints
+options that stay within the owner's control:
+
+- audit a saved copy: `--file saved.html --url <page URL>`;
+- pipe HTML you fetched from a trusted network or with your own credentials:
+  `curl -s <page URL> | semantic-integrity --stdin --url <page URL>`;
+- audit a staging or origin URL that is not behind the bot manager;
+- allowlist the runner (its IP, or a `--user-agent` you choose) in your bot
+  management.
 
 ## Limitations
 
