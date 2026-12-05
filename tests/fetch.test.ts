@@ -112,6 +112,32 @@ describe("stylesheet fetching (CSS-hidden detection)", () => {
   });
 });
 
+describe("User-Agent", () => {
+  const userAgents = () => {
+    const seen: string[] = [];
+    vi.stubGlobal("fetch", async (input: string | URL, init?: RequestInit) => {
+      seen.push(new Headers(init?.headers).get("user-agent") ?? "");
+      if (input.toString() === "https://example.com/p") return new Response(PAGE_WITH_SHEET);
+      throw new TypeError("fetch failed");
+    });
+    return seen;
+  };
+  const PAGE_WITH_SHEET = '<html><head><link rel="stylesheet" href="/s.css"></head><body>x</body></html>';
+
+  it("identifies the tool and its repository by default, on every request", async () => {
+    const seen = userAgents();
+    await fetchPage(new URL("https://example.com/p"), FAST);
+    expect(seen.length).toBeGreaterThan(4);
+    expect(new Set(seen)).toEqual(new Set(["semantic-integrity/0.2 (+https://github.com/rag-fish/semantic-integrity)"]));
+  });
+
+  it("sends the operator's --user-agent unchanged on every request", async () => {
+    const seen = userAgents();
+    await fetchPage(new URL("https://example.com/p"), { ...FAST, userAgent: "acme-seo-audit/1.0 (ops@acme.example)" });
+    expect(new Set(seen)).toEqual(new Set(["acme-seo-audit/1.0 (ops@acme.example)"]));
+  });
+});
+
 describe("checkLinks", () => {
   it("caps the number of probes", async () => {
     const urls = Array.from({ length: MAX_LINK_CHECKS + 5 }, (_, i) => `https://example.com/${i}`);

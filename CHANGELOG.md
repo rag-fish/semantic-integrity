@@ -61,6 +61,10 @@ must state the same facts as the human-visible page (ADR-0004).
   llms.txt, llms-full.txt, UCP, link checks) run one at a time with a pause
   before each (`--delay`, default 250 ms). A 429 with `Retry-After` of at
   most 10 s is retried once.
+- `--user-agent <ua>`: send your own User-Agent, e.g. one your bot manager
+  allowlists. The default stays honest:
+  `semantic-integrity/0.2 (+https://github.com/rag-fish/semantic-integrity)`.
+  There are no browser presets, by design.
 - JSON `schemaVersion` (2.2.0) and `docs/json-output.md`.
 
 ### Changed
@@ -72,6 +76,8 @@ must state the same facts as the human-visible page (ADR-0004).
 - Text report gains Page type, Representation Parity, AI access policy and
   Standards advisories sections; heuristic findings are labeled.
 - User agent is now `semantic-integrity/0.2`.
+- Invalid option values (`--min-score`, `--max-bytes`, `--delay`,
+  `--user-agent`) print a one-line usage error instead of a stack trace.
 - Page-fetch errors name their cause (DNS, connection refused/reset,
   TLS/certificate, timeout, HTTP status, size) instead of "fetch failed".
 - A page answering with HTTP 4xx/5xx is no longer audited (exit code 2);
