@@ -4,7 +4,7 @@ import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { collectFiles, DEFAULT_INCLUDE, globToRegExp, type CollectOptions } from "../src/batch/collectFiles.js";
-import { auditFiles, batchPageUrl, NO_PAGE_URL } from "../src/batch/fileBatch.js";
+import { assertOneOrigin, auditFiles, batchPageUrl, NO_PAGE_URL } from "../src/batch/fileBatch.js";
 import { runBatch } from "../src/batch/runBatch.js";
 import { batchExitCode, type BatchItem } from "../src/batch/tally.js";
 import { urlForFile } from "../src/batch/urlForFile.js";
@@ -238,3 +238,20 @@ describe("file batch without --base-url", () => {
   });
 });
 
+describe("site files in a batch without --base-url", () => {
+  const MULTISITE = join(dirname(fileURLToPath(import.meta.url)), "fixtures/multisite");
+  const all = () => collectFiles([MULTISITE], OPTIONS);
+
+  it("refuses site files when the pages' canonicals span several origins", () => {
+    expect(() => assertOneOrigin(all(), 5_000_000, ["--llms-txt"])).toThrow(UsageError);
+    expect(() => assertOneOrigin(all(), 5_000_000, ["--llms-txt", "--robots-txt"])).toThrow(
+      "site files (--llms-txt, --robots-txt) describe one site, but these pages come from 2 origins " +
+        "(https://journal-b.example, https://shop-a.example); audit each site separately, or pass --base-url",
+    );
+  });
+
+  it("accepts them for one origin; pages without a URL do not count", () => {
+    const oneSite = all().filter((file) => !file.relative.startsWith("journal-b/"));
+    expect(() => assertOneOrigin(oneSite, 5_000_000, ["--llms-txt"])).not.toThrow();
+  });
+});

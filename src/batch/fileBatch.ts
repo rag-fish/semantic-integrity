@@ -4,6 +4,7 @@ import { canonicalUrl, localSnapshot, type LocalPageUrl, type LocalSiteFiles } f
 import type { PageFile } from "./collectFiles.js";
 import type { BatchItem } from "./tally.js";
 import { urlForFile } from "./urlForFile.js";
+import { UsageError } from "./usageError.js";
 
 export interface FileBatchOptions {
   /** Each file's path is mapped onto this URL; without it, each page's own canonical URL is used. */
@@ -47,6 +48,35 @@ export function batchPageUrl(file: PageFile, html: string, baseUrl: string | und
   if (baseUrl !== undefined) return { url: urlForFile(baseUrl, file.relative), source: "base-url" };
   const canonical = canonicalUrl(html);
   return canonical === null ? null : { url: canonical, source: "canonical" };
+}
+
+/**
+ * Site files (--llms-txt, --robots-txt, --ucp-profile) describe one site, so
+ * they are refused for pages whose canonical URLs span several origins.
+ * This reads each file once more and keeps only its origin; files that
+ * cannot be read or have no URL are left to the batch to report.
+ */
+export function assertOneOrigin(files: PageFile[], maxBytes: number, siteOptions: string[]): void {
+  const origins = new Set<string>();
+  for (const file of files) {
+    const canonical = readCanonical(file, maxBytes);
+    if (canonical !== null) origins.add(new URL(canonical).origin);
+  }
+  if (origins.size <= 1) return;
+  const listed = [...origins].sort().join(", ");
+  throw new UsageError(
+    `site files (${siteOptions.join(", ")}) describe one site, but these pages come from ${origins.size} origins (${listed}); ` +
+      "audit each site separately, or pass --base-url",
+  );
+}
+
+function readCanonical(file: PageFile, maxBytes: number): string | null {
+  try {
+    if (statSync(file.path).size > maxBytes) return null;
+    return canonicalUrl(readFileSync(file.path, "utf8"));
+  } catch {
+    return null;
+  }
 }
 
 function fileError(source: string, kind: string, message: string): BatchItem {

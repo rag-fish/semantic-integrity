@@ -4,7 +4,7 @@ import { basename, relative, sep } from "node:path";
 import { Command, InvalidArgumentError } from "commander";
 import { audit, auditSnapshot } from "./index.js";
 import { collectFiles, DEFAULT_INCLUDE, DEFAULT_MAX_FILES } from "./batch/collectFiles.js";
-import { auditFiles } from "./batch/fileBatch.js";
+import { assertOneOrigin, auditFiles } from "./batch/fileBatch.js";
 import { auditUrls, parseUrlList } from "./batch/liveBatch.js";
 import { runBatch } from "./batch/runBatch.js";
 import { batchExitCode } from "./batch/tally.js";
@@ -138,11 +138,11 @@ async function fileBatch(targets: string[], opts: CliOptions, format: Format, th
     maxFiles: opts.maxFiles ?? DEFAULT_MAX_FILES,
   });
   if (files.length === 0) throw new UsageError("no files to audit (check --include/--exclude)");
-  const items = auditFiles(files, {
-    baseUrl: opts.baseUrl,
-    site: readSiteFiles(opts),
-    maxBytes: opts.maxBytes ?? DEFAULT_MAX_PAGE_BYTES,
-  });
+  const maxBytes = opts.maxBytes ?? DEFAULT_MAX_PAGE_BYTES;
+  const siteOptions = givenSiteOptions(opts);
+  // With --base-url every page shares its origin; otherwise the canonicals decide.
+  if (opts.baseUrl === undefined && siteOptions.length > 0) assertOneOrigin(files, maxBytes, siteOptions);
+  const items = auditFiles(files, { baseUrl: opts.baseUrl, site: readSiteFiles(opts), maxBytes });
   const summary = await runBatch(items, batchOutput(opts, format, threshold));
   return batchExitCode(summary);
 }
@@ -225,6 +225,16 @@ function operatorUrl(opts: CliOptions, path?: string): LocalPageUrl | undefined 
     return { url: urlForFile(opts.baseUrl, relative(process.cwd(), path).split(sep).join("/")), source: "base-url" };
   }
   return undefined;
+}
+
+/** The site-file options given on the command line, by flag name. */
+function givenSiteOptions(opts: CliOptions): string[] {
+  const flags: [string, string | undefined][] = [
+    ["--llms-txt", opts.llmsTxt],
+    ["--robots-txt", opts.robotsTxt],
+    ["--ucp-profile", opts.ucpProfile],
+  ];
+  return flags.filter(([, path]) => path !== undefined).map(([flag]) => flag);
 }
 
 /** Site-level files are read once, then shared by every page. */

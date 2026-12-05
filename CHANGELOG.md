@@ -55,6 +55,11 @@ Each pattern is reproduced by a minimal synthetic fixture in
   one batch. `--base-url`, when given, still wins. A file with no absolute
   canonical is skipped with "no URL: add --base-url" while the rest are
   audited; a skipped file makes the batch exit 2.
+- **Site files in multi-origin batches**: `--llms-txt`, `--robots-txt` and
+  `--ucp-profile` describe one site. A batch whose pages' canonical URLs
+  span several origins now refuses them with a usage error (exit 2) that
+  names the origins. Without them, every page reports those files as "not
+  checked (offline)", as before.
 - **Product provenance** (rubric, ADR-0006 addendum B): a named JSON-LD
   brand (`Brand`/`Organization` with `name`, also on a ProductGroup) or an
   offer's named `seller` now satisfies provenance on product pages.
