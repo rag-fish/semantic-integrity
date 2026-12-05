@@ -64,6 +64,8 @@ Each pattern is reproduced by a minimal synthetic fixture in
   the text table and `urlSource` (`url` | `base-url` | `canonical`) on JSONL
   page lines. The summary counts audited pages per origin ("Pages per
   origin" / `origins[]`).
+- README batch section and `--help`: `--base-url` is optional and defaults
+  to each page's canonical URL.
 - **Product provenance** (rubric, ADR-0006 addendum B): a named JSON-LD
   brand (`Brand`/`Organization` with `name`, also on a ProductGroup) or an
   offer's named `seller` now satisfies provenance on product pages.

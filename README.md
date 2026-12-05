@@ -125,6 +125,9 @@ curl -s https://example.com/products/tote | \
 semantic-integrity --file -r ./dist --base-url https://example.com \
   --llms-txt dist/llms.txt --robots-txt dist/robots.txt
 
+# saved pages from several sites: no --base-url, each page's own canonical URL is used
+semantic-integrity --file -r ./saved-pages
+
 # only some files; one JSON line per page plus a summary line, for CI
 semantic-integrity --file -r ./dist --base-url https://example.com \
   --include 'products/**' --exclude '**/drafts/**' --format jsonl > audit.jsonl
@@ -141,13 +144,25 @@ semantic-integrity --urls urls.txt --delay 1000 --fail-under 60
     a glob without `/` matches the file name).
   - `node_modules` and `.git` are skipped, symbolic links are not followed,
     and `--max-files` caps the batch (default 1000).
-- **URLs for files**: `--base-url` is required for a batch. Each file's path
-  relative to its directory argument is appended to it: `blog/post.html` →
-  `https://example.com/blog/post.html`, and `blog/index.html` →
-  `https://example.com/blog/`. A file named directly is mapped relative to
-  the working directory. `--url` still names a single page.
+- **URLs for files**, per file:
+  1. With `--base-url` (optional), the file's path relative to its directory
+     argument is appended to it: `blog/post.html` →
+     `https://example.com/blog/post.html`, and `blog/index.html` →
+     `https://example.com/blog/`. A file named directly is mapped relative
+     to the working directory.
+  2. Without it, the page's own absolute `<link rel="canonical">` is used,
+     as for a single file. A relative canonical names no origin and is
+     ignored.
+  3. A file with neither is skipped ("no URL: add --base-url"); the other
+     files are still audited, and the batch exits 2.
+
+  `--url` still names a single page. The table's "URL from" column and the
+  JSONL `urlSource` field say which rule applied.
 - **Site files** (`--llms-txt`, `--robots-txt`, `--ucp-profile`) are read
-  once and shared by every page.
+  once and shared by every page, so they describe one site. Without
+  `--base-url`, a batch whose canonicals span several origins refuses them
+  (exit 2); audit each site separately. Unsupplied site files are "not
+  checked (offline)".
 - **Live**: `--urls <file>` lists one URL per line (`#` comments allowed).
   All URLs must share one origin unless you pass `--allow-cross-origin`.
   - Pages are fetched one at a time with `--delay` between them, and
@@ -156,9 +171,9 @@ semantic-integrity --urls urls.txt --delay 1000 --fail-under 60
   - An origin that answers 429 gets no further requests; its remaining URLs
     are reported as skipped.
   - The [authorized-audit](#authorized-audits) stance is unchanged.
-- **Output**: in text, a table (page, type, score, verdict, top 3 findings)
-  and aggregate statistics: score distribution, most frequent finding ids,
-  FAIL count. `--details` adds every full report. `--format jsonl` streams
+- **Output**: in text, a table (page, type, score, verdict, URL source, top
+  3 findings) and aggregate statistics: score distribution, pages per
+  origin, most frequent finding ids, FAIL count. `--details` adds every full report. `--format jsonl` streams
   one object per page, then a summary object (see
   [`docs/json-output.md`](docs/json-output.md)).
 - **Exit codes**:

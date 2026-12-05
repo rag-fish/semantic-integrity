@@ -79,7 +79,10 @@ program
   .option("--include <glob>", "with -r: only files matching this glob (repeatable; default *.html, *.htm)", collect, [])
   .option("--exclude <glob>", "with -r: skip files/directories matching this glob (repeatable)", collect, [])
   .option("--max-files <n>", `refuse batches of more than n files or URLs (default ${DEFAULT_MAX_FILES})`, parsePositiveInt)
-  .option("--base-url <url>", "batch: URL that each file's path (relative to its directory argument) is mapped onto")
+  .option(
+    "--base-url <url>",
+    "batch: URL that each file's path (relative to its directory argument) is mapped onto; optional, defaults to each page's canonical",
+  )
   .option("--details", "batch, text format: print every page's full report before the summary")
   .option("--urls <file>", "live batch: audit the URLs listed in a file (one per line, # comments), one at a time")
   .option("--allow-cross-origin", "with --urls: allow URLs from more than one origin")
