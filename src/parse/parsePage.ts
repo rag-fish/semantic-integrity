@@ -1,5 +1,14 @@
 import * as cheerio from "cheerio";
 import type { Heading, ParsedPage, RenderingHint } from "../types.js";
+import { extractHiddenBlocks, extractMeta } from "./extractMachineLayers.js";
+
+/**
+ * Elements that break a line when rendered. cheerio's .text() concatenates
+ * adjacent elements with no whitespace ("€290</p><p>In stock" → "€290In stock"),
+ * which hides word boundaries from every text heuristic downstream.
+ */
+const BLOCK_ELEMENTS =
+  "p, div, li, dt, dd, h1, h2, h3, h4, h5, h6, td, th, tr, br, section, article, aside, header, footer, nav, main, summary, details, blockquote, figcaption, button, label, option";
 
 /** Below this visible word count, body text is considered "thin". */
 const THIN_CONTENT_WORDS = 50;
@@ -24,14 +33,31 @@ export function parsePage(html: string): ParsedPage {
   // are stripped below — that is where the framework fingerprints live.
   const frameworkSignals = collectFrameworkSignals($);
 
-  // Remove non-visible nodes before reading body text.
+  $(BLOCK_ELEMENTS).after(" ");
+  const meta = extractMeta($);
+  // Collects machine-facing blocks and removes the hidden ones from the DOM,
+  // so the visible text below is what a person actually sees.
+  const hiddenBlocks = extractHiddenBlocks($);
+
   $("script, style, noscript, template").remove();
   const visibleText = collapseWhitespace($("body").text());
 
   const faqVisible = detectVisibleFaq($, headings);
   const renderingHint = assessRendering(frameworkSignals, visibleText);
 
-  return { title, metaDescription, canonicalUrl, robots, headings, visibleText, jsonLd, faqVisible, renderingHint };
+  return {
+    title,
+    metaDescription,
+    canonicalUrl,
+    robots,
+    headings,
+    visibleText,
+    hiddenBlocks,
+    meta,
+    jsonLd,
+    faqVisible,
+    renderingHint,
+  };
 }
 
 /**

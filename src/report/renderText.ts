@@ -5,6 +5,7 @@ const SYMBOL: Record<Severity, string> = {
   warn: "⚠",
   fail: "✗",
   info: "•",
+  critical: "‼",
 };
 
 const CATEGORY_LABEL: Record<string, string> = {
@@ -12,6 +13,7 @@ const CATEGORY_LABEL: Record<string, string> = {
   "structured-data": "Structured Data",
   content: "Content",
   integrity: "Integrity",
+  parity: "Representation Parity",
 };
 
 /** Render an AuditResult as a human-readable CLI report. */

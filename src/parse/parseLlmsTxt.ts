@@ -155,3 +155,29 @@ export function resolveHttpUrl(url: string, base: string): string | null {
 export function allLinks(doc: LlmsTxtDocument): LlmsTxtLink[] {
   return doc.sections.flatMap((section) => section.links);
 }
+
+/**
+ * Notes of every link that points at the given page, counting the spec's
+ * markdown variants (page.md, index.html.md) as the same page.
+ */
+export function notesForPage(doc: LlmsTxtDocument, pageUrl: string): string[] {
+  const target = pageKey(pageUrl);
+  return allLinks(doc)
+    .filter((link) => link.resolvedUrl !== null && pageKey(link.resolvedUrl) === target)
+    .map((link) => link.notes)
+    .filter((notes): notes is string => notes !== null);
+}
+
+/** Origin + path with ".md", "index.html" and trailing "/" removed. */
+function pageKey(url: string): string {
+  try {
+    const parsed = new URL(url);
+    const path = parsed.pathname
+      .replace(/\.md$/, "")
+      .replace(/\/index(\.html?)?$/, "/")
+      .replace(/\/$/, "");
+    return `${parsed.origin}${path}`;
+  } catch {
+    return url;
+  }
+}

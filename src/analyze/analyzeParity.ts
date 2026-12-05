@@ -1,0 +1,220 @@
+import {
+  collectClaims,
+  collectNameClaims,
+  factKey,
+  jsonLdOfferPrices,
+  MACHINE_ONLY_KINDS,
+  metaPriceClaims,
+  type Claim,
+  type NameClaim,
+} from "../parity/claims.js";
+import { extractTextFacts, type Fact } from "../parity/facts.js";
+import { scanForInjection, type InjectionHit } from "../parity/injection.js";
+import type { AnalyzerReport, Finding, ParsedPage } from "../types.js";
+
+const CATEGORY = "parity" as const;
+const POSSIBLE = 20;
+const CONSISTENCY_POINTS = 10;
+const SUPPORT_POINTS = 5;
+const RATIO_POINTS = 5;
+
+/** Machine-only text up to this share of the visible text earns full ratio points. */
+const RATIO_PASS = 0.25;
+/** Above this share the ratio check fails outright. */
+const RATIO_WARN = 0.5;
+/** Below this many machine-only words the ratio is noise (a noscript notice on a short page). */
+const RATIO_MIN_WORDS = 20;
+
+export interface ParityInput {
+  parsed: ParsedPage;
+  /** llms.txt link notes that describe this URL. */
+  llmsTxtNotes: string[];
+}
+
+/** What the visible page (title + body) states, for comparison. */
+interface VisibleFacts {
+  text: string;
+  facts: Fact[];
+}
+
+/** Results of comparing machine claims to the visible page. */
+interface Comparison {
+  compared: number;
+  contradictions: Finding[];
+  unsupported: Finding[];
+  notShown: Finding[];
+}
+
+/**
+ * Representation Parity analyzer (20 pts, ADR-0004).
+ * Every machine-facing layer must state the same facts as the visible page.
+ * Contradiction and machine-only checks are heuristic (regex fact extraction).
+ * A manipulation pattern in any machine layer sets the score to zero.
+ */
+export function analyzeParity(input: ParityInput): AnalyzerReport {
+  const { parsed, llmsTxtNotes } = input;
+  const visibleText = [parsed.title ?? "", parsed.visibleText].join(" ");
+  const visible: VisibleFacts = { text: normalizeText(visibleText), facts: extractTextFacts(visibleText) };
+
+  const comparison = compare(collectClaims(parsed, llmsTxtNotes), collectNameClaims(parsed), visible);
+  comparison.contradictions.push(...metaVsJsonLd(parsed));
+  const injections = scanForInjection(parsed, llmsTxtNotes);
+
+  const findings: Finding[] = [];
+  let earned = scoreComparison(comparison, findings);
+  earned += scoreRatio(parsed, findings);
+  findings.push(...layerSummary(parsed));
+
+  if (injections.length > 0) {
+    findings.unshift(...injections.map(injectionFinding));
+    earned = 0;
+  }
+  return { category: CATEGORY, findings, earned, possible: POSSIBLE };
+}
+
+function compare(claims: Claim[], names: NameClaim[], visible: VisibleFacts): Comparison {
+  const result: Comparison = { compared: 0, contradictions: [], unsupported: [], notShown: [] };
+  for (const claim of claims) compareClaim(claim, visible, result);
+  for (const name of names) {
+    result.compared += 1;
+    if (!visible.text.includes(normalizeText(name.value))) {
+      result.unsupported.push(warn(`parity.machine-only.${name.kind}`, `${name.kind === "brand" ? "Brand" : "FAQ question"} appears only in machine-readable data`, `${name.layer}: ${name.value}`));
+    }
+  }
+  return result;
+}
+
+function compareClaim(claim: Claim, visible: VisibleFacts, result: Comparison): void {
+  const sameKind = visible.facts.filter((fact) => fact.kind === claim.fact.kind);
+  const shown = sameKind.some((fact) => factsAgree(claim.fact, fact));
+  const detail = `${claim.layer}: ${claim.fact.raw}`;
+
+  if (shown) {
+    result.compared += 1;
+    return;
+  }
+  // Prices and stock status are exclusive: a different visible value is a contradiction.
+  const exclusive = claim.fact.kind === "price" || claim.fact.kind === "availability";
+  if (exclusive && sameKind.length > 0) {
+    result.compared += 1;
+    const seen = sameKind.map((fact) => fact.raw).slice(0, 3).join(", ");
+    result.contradictions.push(fail(`parity.contradiction.${claim.fact.kind}`, `${capitalize(claim.fact.kind)} differs between a machine layer and the visible page`, `${detail} ≠ visible: ${seen}`));
+    return;
+  }
+  if (claim.strict) {
+    result.compared += 1;
+    result.unsupported.push(warn(`parity.machine-only.${claim.fact.kind}`, `Unsupported machine-only claim: ${claim.fact.kind} not shown on the visible page`, detail));
+    return;
+  }
+  result.notShown.push(info(`parity.not-shown.${claim.fact.kind}`, `${capitalize(claim.fact.kind)} in structured data is not shown on the visible page`, detail));
+}
+
+/** Two machine layers disagreeing about price is a contradiction even if neither is visible. */
+function metaVsJsonLd(parsed: ParsedPage): Finding[] {
+  const jsonLdPrices = jsonLdOfferPrices(parsed);
+  if (jsonLdPrices.length === 0) return [];
+  return metaPriceClaims(parsed.meta)
+    .filter((claim) => !jsonLdPrices.some((price) => factsAgree(claim.fact, price)))
+    .map((claim) =>
+      fail("parity.contradiction.price", "Price differs between meta tags and JSON-LD", `${claim.layer}: ${claim.fact.raw} ≠ json-ld: ${jsonLdPrices.map((p) => p.raw).join(", ")}`),
+    );
+}
+
+function factsAgree(claim: Fact, shown: Fact): boolean {
+  if (claim.kind === "price" && shown.kind === "price") {
+    const sameCurrency = claim.currency === null || shown.currency === null || claim.currency === shown.currency;
+    return sameCurrency && Math.abs(claim.amount - shown.amount) < 0.005;
+  }
+  return factKey(claim) === factKey(shown);
+}
+
+function scoreComparison(comparison: Comparison, findings: Finding[]): number {
+  const { compared, contradictions, unsupported, notShown } = comparison;
+  findings.push(...contradictions, ...unsupported, ...notShown);
+  if (compared === 0) {
+    findings.push(info("parity.consistency", "No machine-readable claims could be compared with the visible page"));
+    return 0;
+  }
+  let earned = 0;
+  if (contradictions.length === 0) {
+    earned += CONSISTENCY_POINTS;
+    findings.push(pass("parity.consistency", `No contradictions across ${compared} machine claim(s) compared with the visible page`));
+  }
+  if (unsupported.length === 0) {
+    earned += SUPPORT_POINTS;
+    findings.push(pass("parity.support", "Every machine claim checked is also shown to people"));
+  }
+  return earned;
+}
+
+function scoreRatio(parsed: ParsedPage, findings: Finding[]): number {
+  // Comments are scanned for claims and injection, but developer notes are
+  // too common to count toward the volume ratio.
+  const machineWords = parsed.hiddenBlocks
+    .filter((block) => MACHINE_ONLY_KINDS.has(block.kind) && block.kind !== "comment")
+    .reduce((sum, block) => sum + wordCount(block.text), 0);
+  const visibleWords = wordCount(parsed.visibleText);
+  const ratio = machineWords === 0 ? 0 : machineWords / Math.max(visibleWords, 1);
+  const detail = `machine-only words=${machineWords}, visible words=${visibleWords} (comments excluded)`;
+  const label = `Machine-only text is ${Math.round(ratio * 100)}% of visible text`;
+
+  if (machineWords < RATIO_MIN_WORDS) {
+    findings.push(pass("parity.hidden-ratio", `Little machine-only text (under ${RATIO_MIN_WORDS} words)`, detail));
+    return RATIO_POINTS;
+  }
+  if (ratio <= RATIO_PASS) {
+    findings.push(pass("parity.hidden-ratio", label, detail));
+    return RATIO_POINTS;
+  }
+  if (ratio <= RATIO_WARN) {
+    findings.push(warn("parity.hidden-ratio", label, detail));
+    return Math.floor(RATIO_POINTS / 2);
+  }
+  findings.push(fail("parity.hidden-ratio", label, detail));
+  return 0;
+}
+
+/** One informational line listing which non-visible layers were found. */
+function layerSummary(parsed: ParsedPage): Finding[] {
+  if (parsed.hiddenBlocks.length === 0) return [];
+  const counts = new Map<string, number>();
+  for (const block of parsed.hiddenBlocks) counts.set(block.kind, (counts.get(block.kind) ?? 0) + 1);
+  const detail = [...counts].map(([kind, n]) => `${kind}×${n}`).join(", ");
+  return [info("parity.layers", "Non-visible machine-facing layers found", detail)];
+}
+
+function injectionFinding(hit: InjectionHit): Finding {
+  return {
+    id: `parity.injection.${hit.patternId}`,
+    category: CATEGORY,
+    severity: "critical",
+    message: `Possible prompt injection / manipulation in a machine-only layer: ${hit.description}`,
+    detail: `${hit.layer}: ${hit.excerpt}`,
+    heuristic: true,
+  };
+}
+
+function normalizeText(text: string): string {
+  return text.toLowerCase().replace(/[’']/g, "'").replace(/\s+/g, " ").trim();
+}
+
+function wordCount(text: string): number {
+  return text.split(/\s+/).filter(Boolean).length;
+}
+
+function capitalize(value: string): string {
+  return value.charAt(0).toUpperCase() + value.slice(1);
+}
+
+function pass(id: string, message: string, detail?: string): Finding {
+  return { id, category: CATEGORY, severity: "pass", message, detail, heuristic: true };
+}
+function info(id: string, message: string, detail?: string): Finding {
+  return { id, category: CATEGORY, severity: "info", message, detail, heuristic: true };
+}
+function warn(id: string, message: string, detail?: string): Finding {
+  return { id, category: CATEGORY, severity: "warn", message, detail, heuristic: true };
+}
+function fail(id: string, message: string, detail?: string): Finding {
+  return { id, category: CATEGORY, severity: "fail", message, detail, heuristic: true };
+}

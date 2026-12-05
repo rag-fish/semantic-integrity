@@ -5,7 +5,8 @@
  *   TargetUrl -> PageSnapshot -> ParsedPage -> AnalyzerReport[] -> LLMReadinessScore
  */
 
-export type Severity = "pass" | "warn" | "fail" | "info";
+/** "critical" marks manipulation (e.g. prompt injection), the most serious verdict. */
+export type Severity = "pass" | "warn" | "fail" | "info" | "critical";
 
 /**
  * Scoring categories own a point budget. "ai-access" and "standards" are
@@ -16,6 +17,7 @@ export type Category =
   | "structured-data"
   | "content"
   | "integrity"
+  | "parity"
   | "ai-access"
   | "standards";
 
@@ -106,6 +108,32 @@ export interface RenderingHint {
   signals: string[];
 }
 
+/**
+ * Where a machine-facing, non-visible block came from (ADR-0004).
+ * - hidden / offscreen / noscript / template: removed from the visible layer;
+ * - comment / script-text / data-attribute: never rendered as text;
+ * - custom-tag: AI-named custom element; may or may not be visible;
+ * - aria-hidden: seen by sighted users, hidden from assistive tech. Scanned
+ *   for manipulation only, never counted as machine-only text.
+ */
+export type HiddenBlockKind =
+  | "hidden"
+  | "offscreen"
+  | "noscript"
+  | "template"
+  | "comment"
+  | "custom-tag"
+  | "script-text"
+  | "data-attribute"
+  | "aria-hidden";
+
+export interface HiddenBlock {
+  kind: HiddenBlockKind;
+  text: string;
+  /** Short locator for the report, e.g. "div#promo". */
+  where: string;
+}
+
 /** Normalized, network-free view of the page produced by the parser. */
 export interface ParsedPage {
   title: string | null;
@@ -114,8 +142,12 @@ export interface ParsedPage {
   /** Raw content of <meta name="robots">, if any. */
   robots: string | null;
   headings: Heading[];
-  /** Collapsed visible text content of <body>. */
+  /** Collapsed visible text content of <body>, hidden elements excluded. */
   visibleText: string;
+  /** Non-visible, machine-facing text blocks (heuristic; see ADR-0004). */
+  hiddenBlocks: HiddenBlock[];
+  /** Lowercased <meta> name/property → content (first occurrence wins). */
+  meta: Record<string, string>;
   /** Parsed JSON-LD blocks. Untyped until validated by analyzers. */
   jsonLd: unknown[];
   /** Heuristic: a visible FAQ-like structure was detected. */

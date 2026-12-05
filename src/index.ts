@@ -2,9 +2,11 @@ import { analyzeAiAccess } from "./analyze/analyzeAiAccess.js";
 import { analyzeContent } from "./analyze/analyzeContent.js";
 import { analyzeIntegrity } from "./analyze/analyzeIntegrity.js";
 import { analyzeLlmsTxt } from "./analyze/analyzeLlmsTxt.js";
+import { analyzeParity } from "./analyze/analyzeParity.js";
 import { analyzeMetadata } from "./analyze/analyzeMetadata.js";
 import { analyzeStructuredData } from "./analyze/analyzeStructuredData.js";
 import { fetchPage, validateUrl, type FetchOptions } from "./fetch/fetchPage.js";
+import { notesForPage, parseLlmsTxt } from "./parse/parseLlmsTxt.js";
 import { parsePage } from "./parse/parsePage.js";
 import { computeScore } from "./score/score.js";
 import type { AuditResult, PageSnapshot } from "./types.js";
@@ -31,6 +33,7 @@ export function auditSnapshot(snapshot: PageSnapshot): AuditResult {
     analyzeStructuredData(parsed),
     analyzeContent(parsed),
     analyzeIntegrity(parsed),
+    analyzeParity({ parsed, llmsTxtNotes: llmsTxtNotesFor(snapshot) }),
   ];
 
   const advisories: string[] = [];
@@ -58,4 +61,11 @@ export function auditSnapshot(snapshot: PageSnapshot): AuditResult {
     }),
     standards: analyzeLlmsTxt(snapshot),
   };
+}
+
+/** llms.txt notes describing the audited URL, if llms.txt lists it. */
+function llmsTxtNotesFor(snapshot: PageSnapshot): string[] {
+  const { llmsTxt } = snapshot;
+  if (!llmsTxt.present || llmsTxt.body === undefined) return [];
+  return notesForPage(parseLlmsTxt(llmsTxt.body, llmsTxt.url), snapshot.finalUrl);
 }
