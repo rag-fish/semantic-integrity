@@ -16,6 +16,7 @@ describe("renderJson", () => {
     expect(json.schemaVersion).toBe(SCHEMA_VERSION);
     expect(Object.keys(json)).toEqual([
       "schemaVersion",
+      "verdict",
       "url",
       "finalUrl",
       "fetchedAt",

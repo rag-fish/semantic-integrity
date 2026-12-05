@@ -10,7 +10,7 @@ import { analyzeStructuredData } from "./analyze/analyzeStructuredData.js";
 import { fetchPage, validateUrl, type FetchOptions } from "./fetch/fetchPage.js";
 import { notesForPage, parseLlmsTxt } from "./parse/parseLlmsTxt.js";
 import { parsePage } from "./parse/parsePage.js";
-import { computeScore } from "./score/score.js";
+import { computeScore, verdictOf } from "./score/score.js";
 import { SCHEMA_VERSION, type AuditResult, type PageSnapshot, type ParsedPage } from "./types.js";
 
 export type { AuditResult, Finding, LLMReadinessScore, PageSnapshot } from "./types.js";
@@ -40,13 +40,15 @@ export function auditSnapshot(snapshot: PageSnapshot): AuditResult {
     analyzeParity({ parsed, llmsTxtNotes: llmsTxtNotesFor(snapshot) }),
   ];
 
+  const score = computeScore(reports);
   return {
     schemaVersion: SCHEMA_VERSION,
+    verdict: verdictOf(score),
     url: snapshot.requestedUrl,
     finalUrl: snapshot.finalUrl,
     fetchedAt: snapshot.fetchedAt,
     pageType,
-    score: computeScore(reports),
+    score,
     findings: reports.flatMap((r) => r.findings),
     advisories: renderingAdvisories(parsed),
     parity: { layers: summarizeLayers(parsed) },

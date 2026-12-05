@@ -187,9 +187,26 @@ export interface CategoryScore {
   possible: number;
 }
 
+/** Post-summation cap applied by the scorer when manipulation is found. */
+export interface ScoreGate {
+  reason: "injection";
+  cap: number;
+  /** Distinct ids of the findings that triggered the gate. */
+  findingIds: string[];
+}
+
+/**
+ * "FAIL" means the integrity gate fired (manipulation found). "PASS" means it
+ * did not; it is not a statement about overall quality.
+ */
+export type Verdict = "PASS" | "FAIL";
+
 export interface LLMReadinessScore {
-  /** Rounded total, 0..100. */
+  /** Rounded total, 0..100, after the integrity gate. */
   total: number;
+  /** The total before the integrity gate. Equal to `total` when no gate fired. */
+  uncappedTotal: number;
+  gate: ScoreGate | null;
   byCategory: CategoryScore[];
 }
 
@@ -226,7 +243,7 @@ export interface AiAccessReport {
  * Version of the JSON output shape (docs/json-output.md). Bump the major
  * version on breaking changes, the minor version on additions.
  */
-export const SCHEMA_VERSION = "2.0.0";
+export const SCHEMA_VERSION = "2.1.0";
 
 /** One non-visible layer as summarized in the report (text omitted). */
 export interface LayerSummary {
@@ -240,6 +257,8 @@ export interface AuditResult {
   url: string;
   finalUrl: string;
   fetchedAt: string;
+  /** Integrity gate outcome; "FAIL" when manipulation was found (ADR-0004 addendum). */
+  verdict: Verdict;
   /** Heuristic page type; decides which type-specific checks apply (ADR-0006). */
   pageType: PageTypeResult;
   score: LLMReadinessScore;

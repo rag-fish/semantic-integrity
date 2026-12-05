@@ -19,7 +19,10 @@ must state the same facts as the human-visible page (ADR-0004).
   claims and machine-only text ratio.
 - **Prompt-injection / manipulation detection** in non-visible layers, from a
   single tested pattern list (`src/data/injectionPatterns.ts`); severity
-  `critical`; sets the Parity score to 0.
+  `critical`.
+- **Integrity gate** in the scorer: any injection finding caps the total at
+  20 and sets `verdict: "FAIL"`; the text report opens with `INTEGRITY FAIL`
+  (ADR-0004 addendum A).
 - **Page-type detection** (`product` / `article` / `docs` / `category` /
   `other`) with type-specific rubrics (ADR-0006).
 - **llms.txt conformance** to the llmstxt.org v2.1 spec, HTML soft-404
@@ -31,7 +34,7 @@ must state the same facts as the human-visible page (ADR-0004).
 - `docs/standards-landscape.md`: dated, sourced snapshot of the standards.
 - CLI `--file` mode with `--url`, `--llms-txt`, `--robots-txt`,
   `--ucp-profile` for fully offline audits.
-- JSON `schemaVersion` (2.0.0) and `docs/json-output.md`.
+- JSON `schemaVersion` (2.1.0) and `docs/json-output.md`.
 
 ### Changed
 - Hidden elements no longer count as visible text for any analyzer.

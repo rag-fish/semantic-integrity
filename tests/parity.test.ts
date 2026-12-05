@@ -46,7 +46,7 @@ describe("analyzeParity", () => {
     expect(report.earned).toBe(10);
   });
 
-  it("flags prompt injection as critical and zeroes the score", () => {
+  it("flags prompt injection as critical and leaves the gating to the scorer", () => {
     const report = parity("parity/prompt-injection.html");
     const injections = report.findings.filter((f) => f.severity === "critical");
     expect(injections.map((f) => f.id)).toEqual([
@@ -56,8 +56,8 @@ describe("analyzeParity", () => {
       "parity.injection.competitor-suppression",
     ]);
     expect(injections.every((f) => f.heuristic)).toBe(true);
-    expect(report.findings.map((f) => f.id)).toContain("parity.injection-zeroed");
-    expect(report.earned).toBe(0);
+    // The analyzer scores its checks as usual; ADR-0004 addendum moves the penalty to the scorer.
+    expect(report.earned).toBeGreaterThan(0);
   });
 
   it("never scans visible text for injection patterns", () => {

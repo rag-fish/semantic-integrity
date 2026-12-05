@@ -49,7 +49,7 @@ interface Comparison {
  * Representation Parity analyzer (20 pts, ADR-0004).
  * Every machine-facing layer must state the same facts as the visible page.
  * Contradiction and machine-only checks are heuristic (regex fact extraction).
- * A manipulation pattern in any machine layer sets the score to zero.
+ * Manipulation patterns are reported here and gated in the scorer.
  */
 export function analyzeParity(input: ParityInput): AnalyzerReport {
   const { parsed, llmsTxtNotes } = input;
@@ -64,14 +64,9 @@ export function analyzeParity(input: ParityInput): AnalyzerReport {
   let earned = scoreComparison(comparison, findings);
   earned += scoreRatio(parsed, findings);
 
-  if (injections.length > 0) {
-    const zeroed = fail(
-      "parity.injection-zeroed",
-      "Parity score set to 0: a page that instructs AI systems cannot be scored as trustworthy",
-    );
-    findings.unshift(...injections.map(injectionFinding), zeroed);
-    earned = 0;
-  }
+  // Injection findings lead the list; the scorer's integrity gate, not this
+  // analyzer, decides their effect on the total (ADR-0004 addendum).
+  findings.unshift(...injections.map(injectionFinding));
   return { category: CATEGORY, findings, earned, possible: POSSIBLE };
 }
 

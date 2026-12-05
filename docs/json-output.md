@@ -1,6 +1,6 @@
 # JSON output (`--json`)
 
-`schemaVersion`: **2.0.0**. The major version changes on breaking changes
+`schemaVersion`: **2.1.0**. The major version changes on breaking changes
 (removed or renamed fields, changed meaning); the minor version changes on
 additions. Types are defined in `src/types.ts` (`AuditResult`).
 
@@ -10,12 +10,13 @@ additions. Types are defined in `src/types.ts` (`AuditResult`).
 
 | Field | Type | Notes |
 |---|---|---|
-| `schemaVersion` | `"2.0.0"` | |
+| `schemaVersion` | `"2.1.0"` | |
+| `verdict` | `"PASS"` \| `"FAIL"` | `FAIL` when the integrity gate fired (manipulation found). `PASS` only means it did not; it is not a quality rating. |
 | `url` | string | URL as requested |
 | `finalUrl` | string | URL after redirects |
 | `fetchedAt` | string | ISO-8601 |
 | `pageType` | `{ type, signals[], heuristic: true }` | `type`: `product` \| `article` \| `docs` \| `category` \| `other` |
-| `score` | `{ total, byCategory[] }` | `byCategory[]`: `{ category, earned, possible }`; `possible` may vary by page type |
+| `score` | `{ total, uncappedTotal, gate, byCategory[] }` | `total` is after the gate; `gate` is `null` or `{ reason: "injection", cap: 20, findingIds[] }`; `byCategory[]`: `{ category, earned, possible }`, `possible` may vary by page type |
 | `findings` | `Finding[]` | scoring findings: metadata, structured-data, content, integrity, parity |
 | `advisories` | string[] | measurement-limit notices (e.g. client-rendered page) |
 | `parity` | `{ layers: { kind, where, words }[] }` | non-visible layers that were compared |
@@ -49,8 +50,15 @@ additions. Types are defined in `src/types.ts` (`AuditResult`).
 | `parity.machine-only.<price\|quantity\|date\|availability\|brand\|faq>` | warn | a claim appears only in a machine layer |
 | `parity.not-shown.<availability\|date>` | info | a structured value commonly left off the visible page; not penalized |
 | `parity.injection.<pattern-id>` | critical | manipulation pattern in a machine layer (see `src/data/injectionPatterns.ts`) |
-| `parity.injection-zeroed` | fail | explains that the Parity score was set to 0 |
 | `parity.consistency`, `parity.support`, `parity.hidden-ratio` | pass/warn/fail/info | scoring checks |
+
+## Changes in 2.1.0
+
+- Added `verdict`, `score.uncappedTotal`, `score.gate` (integrity gate,
+  ADR-0004 addendum A).
+- Removed the `parity.injection-zeroed` finding: the Parity analyzer no
+  longer zeroes itself; the scorer's gate caps the total instead. (2.0.0
+  appeared only on the unreleased 0.2.0 branch.)
 
 ## Breaking changes from 0.1 (schema 1)
 

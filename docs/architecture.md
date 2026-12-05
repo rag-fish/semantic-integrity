@@ -60,7 +60,11 @@ contributes a fixed `possible` budget:
 | Structured Data  | 30     | valid JSON-LD (10), primary entity for the page type (10), rich entities (10) |
 | Content          | 25     | h1 (5), sections (5), visible FAQ (5), factual density (10) |
 | Integrity        | 5–20   | name/headline consistency (10; product/article/docs), provenance (5), offers or datePublished (5; product/article) |
-| Parity           | 20     | consistency (10), machine-only support (5), machine-only text ratio (5); any injection → 0 |
+| Parity           | 20     | consistency (10), machine-only support (5), machine-only text ratio (5) |
+
+After summation, `computeScore` applies one **integrity gate**: any
+`parity.injection.*` finding caps the total at 20 and sets `verdict: "FAIL"`
+(ADR-0004 addendum A). The sum itself is unchanged.
 
 Non-scoring sections (ADR-0005): AI access policy (robots.txt), standards
 advisories (llms.txt conformance, UCP, WebMCP), measurement advisories (CSR).

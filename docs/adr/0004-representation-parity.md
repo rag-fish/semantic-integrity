@@ -71,3 +71,24 @@ people can reach, not cloaking.
 - Stylesheets are not evaluated. Text hidden by CSS classes is still counted
   as visible. Only inline styles and the `hidden` attribute are seen. This is
   documented as a limitation.
+
+## Addendum A (2026-12-05): integrity gate moves to the scorer
+
+**Supersedes decision point 4** ("A detected injection pattern sets the Parity
+score to 0").
+
+Zeroing only the Parity analyzer was too weak: a page with injected
+instructions could still score 80+ from its other 80 points. Putting the
+penalty inside an analyzer also mixed a page-wide verdict into one budget.
+
+**Decision.** The Parity analyzer only *reports* manipulation (`parity.injection.*`,
+severity `critical`) and scores its own checks as usual. After summation, the
+scorer applies an **integrity gate**: when any `parity.injection.*` finding
+exists, the total is capped at **20** (`INJECTION_SCORE_CAP`) and the result
+carries `verdict: "FAIL"`. The ADR-0003 summation is unchanged.
+`score.uncappedTotal` and `score.gate` keep the outcome explainable. The text
+report opens with an `INTEGRITY FAIL` line.
+
+**Consequences.** One gate rule in one place, visible in the output. A false
+positive in the pattern list now costs more, which is why patterns stay narrow
+and every one has negative tests.

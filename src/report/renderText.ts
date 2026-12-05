@@ -21,7 +21,8 @@ const MAX_DETAIL = 100;
 /** Render an AuditResult as a human-readable CLI report. */
 export function renderText(result: AuditResult): string {
   const lines: string[] = [
-    `LLM Readiness Score: ${result.score.total}/100`,
+    ...verdictBanner(result),
+    scoreLine(result),
     `URL: ${result.finalUrl}`,
     `Page type: ${result.pageType.type} (heuristic: ${result.pageType.signals.join("; ")})`,
     "",
@@ -31,6 +32,23 @@ export function renderText(result: AuditResult): string {
     ...advisorySection(result.advisories),
   ];
   return lines.join("\n").trimEnd();
+}
+
+/** The integrity gate overrides everything else, so it is the first thing a reader sees. */
+function verdictBanner(result: AuditResult): string[] {
+  const gate = result.score.gate;
+  if (result.verdict !== "FAIL" || gate === null) return [];
+  return [
+    `‼ INTEGRITY FAIL — manipulation patterns found in machine-only layers; score capped at ${gate.cap}`,
+    `  Triggered by: ${gate.findingIds.join(", ")}`,
+    "",
+  ];
+}
+
+function scoreLine(result: AuditResult): string {
+  const { total, uncappedTotal } = result.score;
+  const capped = uncappedTotal !== total ? ` (capped from ${uncappedTotal})` : "";
+  return `LLM Readiness Score: ${total}/100${capped}`;
 }
 
 function scoredSections(result: AuditResult): string[] {
