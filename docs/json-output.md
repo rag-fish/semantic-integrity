@@ -51,11 +51,15 @@ additions. Types are defined in `src/types.ts` (`AuditResult`).
 | `parity.not-shown.<availability\|date>` | info | a structured value commonly left off the visible page; not penalized |
 | `parity.injection.<pattern-id>` | critical | manipulation pattern in a machine layer (see `src/data/injectionPatterns.ts`) |
 | `parity.consistency`, `parity.support`, `parity.hidden-ratio` | pass/warn/fail/info | scoring checks |
+| `parity.not-applicable` | info | no comparable machine claim; the parity entry in `score.byCategory` has `possible: 0` (ratio finding then says "not scored") |
 
 ## Changes in 2.1.0
 
 - Added `verdict`, `score.uncappedTotal`, `score.gate` (integrity gate,
   ADR-0004 addendum A).
+- Parity can be not applicable (`possible: 0`, finding `parity.not-applicable`,
+  ADR-0004 addendum B); the former info-level `parity.consistency` "nothing to
+  compare" finding is gone.
 - Removed the `parity.injection-zeroed` finding: the Parity analyzer no
   longer zeroes itself; the scorer's gate caps the total instead. (2.0.0
   appeared only on the unreleased 0.2.0 branch.)

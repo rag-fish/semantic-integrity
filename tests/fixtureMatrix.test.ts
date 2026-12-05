@@ -24,6 +24,7 @@ const EXPECTED: Record<string, string[]> = {
   "parity/prompt-injection.html": ["injection", "hidden-ratio-fail"],
   "agent-tools-page.html": ["webmcp"],
   "parity/injected-rich.html": ["injection"],
+  "parity/no-machine-layer.html": [],
 };
 
 describe("fixture matrix: each finding family appears where expected and nowhere else", () => {

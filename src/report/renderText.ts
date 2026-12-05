@@ -55,7 +55,8 @@ function scoredSections(result: AuditResult): string[] {
   const lines: string[] = [];
   for (const category of result.score.byCategory) {
     const label = CATEGORY_LABEL[category.category] ?? category.category;
-    lines.push(`${label} (${category.earned}/${category.possible})`);
+    const points = category.possible === 0 ? "n/a" : `${category.earned}/${category.possible}`;
+    lines.push(`${label} (${points})`);
     const findings = result.findings.filter((f) => f.category === category.category);
     lines.push(...findings.map((finding) => `  ${formatFinding(finding)}`));
     if (category.category === "parity" && result.parity.layers.length > 0) {

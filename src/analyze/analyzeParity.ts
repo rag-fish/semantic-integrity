@@ -46,7 +46,7 @@ interface Comparison {
 }
 
 /**
- * Representation Parity analyzer (20 pts, ADR-0004).
+ * Representation Parity analyzer (20 pts, or not applicable; ADR-0004).
  * Every machine-facing layer must state the same facts as the visible page.
  * Contradiction and machine-only checks are heuristic (regex fact extraction).
  * Manipulation patterns are reported here and gated in the scorer.
@@ -60,14 +60,33 @@ export function analyzeParity(input: ParityInput): AnalyzerReport {
   comparison.contradictions.push(...metaVsJsonLd(parsed));
   const injections = scanForInjection(parsed, llmsTxtNotes);
 
-  const findings: Finding[] = [];
+  // Injection findings lead the list; the scorer's integrity gate, not this
+  // analyzer, decides their effect on the total (ADR-0004 addendum A).
+  const findings: Finding[] = injections.map(injectionFinding);
+  if (comparison.compared === 0) return notApplicable(parsed, comparison, findings);
+
   let earned = scoreComparison(comparison, findings);
   earned += scoreRatio(parsed, findings);
-
-  // Injection findings lead the list; the scorer's integrity gate, not this
-  // analyzer, decides their effect on the total (ADR-0004 addendum).
-  findings.unshift(...injections.map(injectionFinding));
   return { category: CATEGORY, findings, earned, possible: POSSIBLE };
+}
+
+/**
+ * With no machine claim to compare, parity cannot be measured, so its budget
+ * leaves `possible` instead of being awarded (ADR-0004 addendum B). The
+ * injection scan has already run; the ratio is still reported, unscored.
+ */
+function notApplicable(parsed: ParsedPage, comparison: Comparison, findings: Finding[]): AnalyzerReport {
+  findings.push(...comparison.notShown);
+  findings.push(
+    info(
+      "parity.not-applicable",
+      "Not applicable: no machine-layer claim could be compared with the visible page; budget removed from the total",
+    ),
+  );
+  const ratio: Finding[] = [];
+  scoreRatio(parsed, ratio);
+  findings.push(...ratio.map((f) => ({ ...f, message: `${f.message} (not scored)` })));
+  return { category: CATEGORY, findings, earned: 0, possible: 0 };
 }
 
 function compare(claims: Claim[], names: NameClaim[], visible: VisibleFacts): Comparison {
@@ -129,10 +148,6 @@ function factsAgree(claim: Fact, shown: Fact): boolean {
 function scoreComparison(comparison: Comparison, findings: Finding[]): number {
   const { compared, contradictions, unsupported, notShown } = comparison;
   findings.push(...contradictions, ...unsupported, ...notShown);
-  if (compared === 0) {
-    findings.push(info("parity.consistency", "No machine-readable claims could be compared with the visible page"));
-    return 0;
-  }
   let earned = 0;
   if (contradictions.length === 0) {
     earned += CONSISTENCY_POINTS;

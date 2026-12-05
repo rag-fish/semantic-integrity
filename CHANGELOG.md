@@ -16,7 +16,8 @@ must state the same facts as the human-visible page (ADR-0004).
   values, `aria-hidden`), JSON-LD, meta/OG and llms.txt notes, and compares
   heuristic facts (price+currency, availability, dates, quantities, brand,
   FAQ questions) with the visible page. Reports contradictions, machine-only
-  claims and machine-only text ratio.
+  claims and machine-only text ratio. Not applicable (budget removed) when
+  no machine claim can be compared with the visible page.
 - **Prompt-injection / manipulation detection** in non-visible layers, from a
   single tested pattern list (`src/data/injectionPatterns.ts`); severity
   `critical`.
@@ -50,7 +51,7 @@ must state the same facts as the human-visible page (ADR-0004).
 | Page | 0.1.0 | 0.2.0 | Why |
 |---|---|---|---|
 | `examples/good-page.html` | 98 | 98 | Parity 20/20 |
-| `examples/bad-page.html` | 7 | 12 | classified `other`: Product-only checks leave the budget; Parity +5 for no hidden text |
+| `examples/bad-page.html` | 7 | 9 | classified `other`: Product-only integrity checks leave the budget; Parity not applicable |
 | `tests/fixtures/article-page.html` | 72 | 98 | scored on the article rubric instead of the product one |
 
 ## [0.1.0] — 2026-06-04

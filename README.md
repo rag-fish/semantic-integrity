@@ -115,7 +115,7 @@ semantic-integrity --file page.html --url https://example.com/products/tote \
 | Structured Data | 30 | valid JSON-LD, primary entity **for the page type**, supporting entities |
 | Content | 25 | headings, visible FAQ, factual density (heuristic) |
 | Integrity | 5–20 | name/headline consistency, provenance, offers or `datePublished` (by page type) |
-| **Representation Parity** | 20 | cross-layer consistency, machine-only claims, machine-only text ratio (heuristic) |
+| **Representation Parity** | 20 or n/a | cross-layer consistency, machine-only claims, machine-only text ratio (heuristic); not applicable when no machine claim can be compared |
 | *Integrity gate* | — | any manipulation pattern caps the total at 20, `verdict: FAIL` |
 
 The page type (`product`, `article`, `docs`, `category`, `other`) is detected

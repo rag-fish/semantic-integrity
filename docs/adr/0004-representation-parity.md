@@ -92,3 +92,20 @@ report opens with an `INTEGRITY FAIL` line.
 **Consequences.** One gate rule in one place, visible in the output. A false
 positive in the pattern list now costs more, which is why patterns stay narrow
 and every one has negative tests.
+
+## Addendum B (2026-12-05): parity is not applicable without comparable layers
+
+Parity needs at least two comparable layers: the visible page, plus at least
+one machine layer with a claim that could be compared with it. On a page with
+no such claim (no JSON-LD facts, no product meta, no fact-bearing hidden
+text), the first version still awarded the 5 ratio points. A page with
+nothing machine-readable then gained points for saying nothing.
+
+**Decision.** When no machine claim could be compared, the Parity analyzer
+returns `possible: 0` (reported as `n/a`) instead of awarding points. The
+injection scan still runs, and the integrity gate still applies. The
+machine-only text ratio is still reported, marked "not scored".
+
+**Consequence.** Hidden text with no extractable facts does not affect the
+score when nothing else is comparable. It stays visible in the report through
+the unscored ratio finding and the layers list.
