@@ -1,0 +1,67 @@
+import { SCHEMA_VERSION } from "../types.js";
+import type { BatchItem, BatchRow, BatchSummary } from "./tally.js";
+
+const MAX_SOURCE = 48;
+const MAX_TOP = 72;
+
+/** One JSONL line per page: the AuditResult with `type` and `source` in front, or an error record. */
+export function pageLine(item: BatchItem): string {
+  if ("result" in item) return JSON.stringify({ type: "page", source: item.source, ...item.result });
+  return JSON.stringify({ type: "error", source: item.source, schemaVersion: SCHEMA_VERSION, error: item.error });
+}
+
+export function summaryLine(summary: BatchSummary): string {
+  return JSON.stringify({ type: "summary", schemaVersion: SCHEMA_VERSION, ...summary });
+}
+
+/** Summary table plus aggregate statistics, for the text format. */
+export function renderBatchSummary(rows: BatchRow[], summary: BatchSummary): string {
+  const counts = `${summary.pass} PASS, ${summary.fail} FAIL, ${summary.errors} ERROR`;
+  return [
+    `Batch audit: ${summary.pages} page(s) — ${counts}`,
+    "",
+    ...table(rows),
+    "",
+    ...statistics(summary),
+  ].join("\n");
+}
+
+function table(rows: BatchRow[]): string[] {
+  const sourceWidth = Math.min(MAX_SOURCE, Math.max(4, ...rows.map((row) => row.source.length)));
+  const header = `${"Page".padEnd(sourceWidth)}  ${"Type".padEnd(8)}  Score  Verdict  Top findings`;
+  const lines = rows.map((row) =>
+      [
+        fit(row.source, sourceWidth).padEnd(sourceWidth),
+        (row.pageType ?? "—").padEnd(8),
+        (row.score === null ? "—" : String(row.score)).padStart(5),
+        row.verdict.padEnd(7),
+        fit(row.top.length > 0 ? row.top.join(", ") : "—", MAX_TOP),
+      ].join("  "),
+  );
+  const width = Math.max(header.length, ...lines.map((line) => line.length));
+  return [header, "-".repeat(width), ...lines];
+}
+
+function statistics(summary: BatchSummary): string[] {
+  const lines: string[] = [];
+  const { scores } = summary;
+  lines.push(
+    scores === null
+      ? "Scores: no page was audited"
+      : `Scores (${summary.audited} audited): min ${scores.min} · median ${scores.median} · mean ${scores.mean} · max ${scores.max}`,
+  );
+  lines.push(`Distribution: ${summary.distribution.map((b) => `${b.range}: ${b.pages}`).join(" | ")}`);
+  if (summary.topFindings.length > 0) {
+    lines.push(`Most frequent findings (pages): ${summary.topFindings.map((f) => `${f.id} ×${f.pages}`).join(", ")}`);
+  }
+  const verdicts = [`FAIL (integrity gate): ${summary.fail}`, `could not be audited: ${summary.errors}`];
+  if (summary.failUnder !== null) verdicts.push(`below --fail-under ${summary.failUnder}: ${summary.belowFailUnder}`);
+  lines.push(verdicts.join(" · "));
+  return lines;
+}
+
+/** Keep the end of long paths (the file name matters most) and the start of other text. */
+function fit(value: string, width: number): string {
+  if (value.length <= width) return value;
+  return value.includes("/") && !value.includes(" ") ? `…${value.slice(value.length - width + 1)}` : `${value.slice(0, width - 1)}…`;
+}

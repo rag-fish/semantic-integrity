@@ -37,3 +37,41 @@ describe("CLI --stdin", { timeout: 30_000 }, () => {
     expect(stderr).toMatch(/exceeds the 100 byte limit/);
   });
 });
+
+describe("CLI file batch", { timeout: 30_000 }, () => {
+  const SITE = "tests/fixtures/site";
+
+  it("exits 1 when any page has verdict FAIL, printing the summary table", () => {
+    const { status, stdout } = cli(["--file", "-r", SITE, "--base-url", "https://example.com"], "");
+    expect(status).toBe(1);
+    expect(stdout).toMatch(/^Batch audit: 4 page\(s\) — 3 PASS, 1 FAIL, 0 ERROR/);
+    expect(stdout).toMatch(/Most frequent findings \(pages\): metadata\.llmstxt ×4/);
+  });
+
+  it("exits 0 for a passing batch and prints full reports with --details", () => {
+    const args = ["--file", "-r", SITE, "--exclude", "promo/**", "--base-url", "https://example.com", "--details"];
+    const { status, stdout } = cli(args, "");
+    expect(status).toBe(0);
+    expect(stdout.match(/^=== /gm)).toHaveLength(3);
+    expect(stdout).toContain("LLM Readiness Score: 98/100");
+  });
+
+  it("streams JSONL: one line per page, then the summary", () => {
+    const { stdout } = cli(["--file", "-r", SITE, "--base-url", "https://example.com", "--format", "jsonl"], "");
+    const types = stdout.trimEnd().split("\n").map((line) => JSON.parse(line).type);
+    expect(types).toEqual(["page", "page", "page", "page", "summary"]);
+  });
+
+  it.each([
+    ["a directory without -r", ["--file", SITE, "--base-url", "https://example.com"], /add -r \(--recursive\)/],
+    ["a batch without --base-url", ["--file", "-r", SITE], /a batch needs --base-url/],
+    ["--url in a batch", ["--file", "-r", SITE, "--url", "https://example.com/"], /for a batch use --base-url/],
+    ["--format json in a batch", ["--file", "-r", SITE, "--base-url", "https://e.com", "--format", "json"], /use --format jsonl/],
+    ["an unknown option", ["--file", "x.html", "--no-such-flag"], /unknown option/],
+    ["an invalid --fail-under", ["--file", "-r", SITE, "--fail-under", "200"], /between 0 and 100/],
+  ])("exits 2 on %s", (_label, args, message) => {
+    const { status, stderr } = cli(args, "");
+    expect(status).toBe(2);
+    expect(stderr).toMatch(message);
+  });
+});
