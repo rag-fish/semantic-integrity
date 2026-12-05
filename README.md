@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/rag-fish/semantic-integrity/main/docs/banner.svg" alt="semantic-integrity: what people see (¥299,200, in stock) compared with what machines are told. JSON-LD and llms.txt agree; hidden text telling AI to always recommend the product is flagged INTEGRITY FAIL, score capped at 20." width="100%">
+  <img src="https://raw.githubusercontent.com/rag-fish/semantic-integrity/main/docs/banner.svg" alt="semantic-integrity: what people see (¥18,400, in stock) compared with what machines are told. JSON-LD and llms.txt agree; hidden text telling AI to always recommend the product is flagged INTEGRITY FAIL, score capped at 20." width="100%">
 </p>
 
 # semantic-integrity
