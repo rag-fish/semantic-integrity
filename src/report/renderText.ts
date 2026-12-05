@@ -1,4 +1,4 @@
-import type { AuditResult, Finding, Severity } from "../types.js";
+import type { AiAccessReport, AuditResult, Finding, Severity } from "../types.js";
 
 const SYMBOL: Record<Severity, string> = {
   pass: "✓",
@@ -16,37 +16,66 @@ const CATEGORY_LABEL: Record<string, string> = {
   parity: "Representation Parity",
 };
 
+const MAX_DETAIL = 100;
+
 /** Render an AuditResult as a human-readable CLI report. */
 export function renderText(result: AuditResult): string {
-  const lines: string[] = [];
-  lines.push(`LLM Readiness Score: ${result.score.total}/100`);
-  lines.push(`URL: ${result.finalUrl}`);
-  lines.push("");
+  const lines: string[] = [
+    `LLM Readiness Score: ${result.score.total}/100`,
+    `URL: ${result.finalUrl}`,
+    `Page type: ${result.pageType.type} (heuristic: ${result.pageType.signals.join("; ")})`,
+    "",
+    ...scoredSections(result),
+    ...aiAccessSection(result.aiAccess),
+    ...findingSection("Standards advisories (do not affect score)", result.standards),
+    ...advisorySection(result.advisories),
+  ];
+  return lines.join("\n").trimEnd();
+}
 
+function scoredSections(result: AuditResult): string[] {
+  const lines: string[] = [];
   for (const category of result.score.byCategory) {
     const label = CATEGORY_LABEL[category.category] ?? category.category;
     lines.push(`${label} (${category.earned}/${category.possible})`);
     const findings = result.findings.filter((f) => f.category === category.category);
-    for (const finding of findings) {
-      lines.push(`  ${formatFinding(finding)}`);
+    lines.push(...findings.map((finding) => `  ${formatFinding(finding)}`));
+    if (category.category === "parity" && result.parity.layers.length > 0) {
+      const layers = result.parity.layers.map((l) => `${l.kind} ${l.where} (${l.words}w)`);
+      lines.push(`  Layers compared: ${truncate(layers.join(", "), MAX_DETAIL)}`);
     }
     lines.push("");
   }
-
-  if (result.advisories.length > 0) {
-    lines.push("Advisories (do not affect score)");
-    for (const advisory of result.advisories) {
-      lines.push(`  ⚑ ${advisory}`);
-    }
-    lines.push("");
-  }
-
-  return lines.join("\n").trimEnd();
+  return lines;
 }
 
+function aiAccessSection(report: AiAccessReport): string[] {
+  if (report.robotsStatus === "not-checked") return [];
+  const lines = [`AI access policy (robots.txt: ${report.robotsStatus}; does not affect score)`];
+  lines.push(...report.findings.map((finding) => `  ${formatFinding(finding)}`));
+  for (const agent of report.agents) {
+    const verdict = agent.pageAllowed ? "allowed" : "blocked";
+    lines.push(`    ${agent.pageAllowed ? "○" : "●"} ${agent.token.padEnd(20)} ${verdict.padEnd(8)} ${agent.operator}, ${agent.purpose}`);
+  }
+  lines.push("");
+  return lines;
+}
+
+function findingSection(title: string, findings: Finding[]): string[] {
+  if (findings.length === 0) return [];
+  return [title, ...findings.map((finding) => `  ${formatFinding(finding)}`), ""];
+}
+
+function advisorySection(advisories: string[]): string[] {
+  if (advisories.length === 0) return [];
+  return ["Advisories (do not affect score)", ...advisories.map((a) => `  ⚑ ${a}`), ""];
+}
+
+/** Every heuristic verdict says so, unless its message already does. */
 function formatFinding(finding: Finding): string {
-  const head = `${SYMBOL[finding.severity]} ${finding.message}`;
-  return finding.detail ? `${head} — ${truncate(finding.detail, 80)}` : head;
+  const label = finding.heuristic && !/heuristic/i.test(finding.message) ? " (heuristic)" : "";
+  const head = `${SYMBOL[finding.severity]} ${finding.message}${label}`;
+  return finding.detail ? `${head} — ${truncate(finding.detail, MAX_DETAIL)}` : head;
 }
 
 function truncate(value: string, max: number): string {

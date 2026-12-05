@@ -222,7 +222,21 @@ export interface AiAccessReport {
   findings: Finding[];
 }
 
+/**
+ * Version of the JSON output shape (docs/json-output.md). Bump the major
+ * version on breaking changes, the minor version on additions.
+ */
+export const SCHEMA_VERSION = "2.0.0";
+
+/** One non-visible layer as summarized in the report (text omitted). */
+export interface LayerSummary {
+  kind: HiddenBlockKind;
+  where: string;
+  words: number;
+}
+
 export interface AuditResult {
+  schemaVersion: typeof SCHEMA_VERSION;
   url: string;
   finalUrl: string;
   fetchedAt: string;
@@ -236,6 +250,8 @@ export interface AuditResult {
    * never affect the score; they tell the reader how much to trust it.
    */
   advisories: string[];
+  /** Representation Parity detail: the non-visible layers that were compared. */
+  parity: { layers: LayerSummary[] };
   /** Non-scoring: robots.txt policy toward verified AI agents. */
   aiAccess: AiAccessReport;
   /** Non-scoring: llms.txt conformance and experimental standards (ADR-0005). */

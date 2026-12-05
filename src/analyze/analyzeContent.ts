@@ -56,6 +56,7 @@ export function analyzeContent(parsed: ParsedPage): AnalyzerReport {
     severity: density.points >= 7 ? "pass" : density.points >= 4 ? "warn" : "fail",
     message: `Factual density (heuristic): ${density.points}/10`,
     detail: `facts=${density.factCount}, fluff=${density.fluffCount}, words=${density.wordCount}`,
+    heuristic: true,
   });
 
   return { category: CATEGORY, findings, earned, possible: POSSIBLE };

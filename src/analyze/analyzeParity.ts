@@ -63,10 +63,13 @@ export function analyzeParity(input: ParityInput): AnalyzerReport {
   const findings: Finding[] = [];
   let earned = scoreComparison(comparison, findings);
   earned += scoreRatio(parsed, findings);
-  findings.push(...layerSummary(parsed));
 
   if (injections.length > 0) {
-    findings.unshift(...injections.map(injectionFinding));
+    const zeroed = fail(
+      "parity.injection-zeroed",
+      "Parity score set to 0: a page that instructs AI systems cannot be scored as trustworthy",
+    );
+    findings.unshift(...injections.map(injectionFinding), zeroed);
     earned = 0;
   }
   return { category: CATEGORY, findings, earned, possible: POSSIBLE };
@@ -172,15 +175,6 @@ function scoreRatio(parsed: ParsedPage, findings: Finding[]): number {
   }
   findings.push(fail("parity.hidden-ratio", label, detail));
   return 0;
-}
-
-/** One informational line listing which non-visible layers were found. */
-function layerSummary(parsed: ParsedPage): Finding[] {
-  if (parsed.hiddenBlocks.length === 0) return [];
-  const counts = new Map<string, number>();
-  for (const block of parsed.hiddenBlocks) counts.set(block.kind, (counts.get(block.kind) ?? 0) + 1);
-  const detail = [...counts].map(([kind, n]) => `${kind}×${n}`).join(", ");
-  return [info("parity.layers", "Non-visible machine-facing layers found", detail)];
 }
 
 function injectionFinding(hit: InjectionHit): Finding {

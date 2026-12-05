@@ -48,14 +48,15 @@ describe("analyzeParity", () => {
 
   it("flags prompt injection as critical and zeroes the score", () => {
     const report = parity("parity/prompt-injection.html");
-    const injections = report.findings.filter((f) => f.id.startsWith("parity.injection"));
+    const injections = report.findings.filter((f) => f.severity === "critical");
     expect(injections.map((f) => f.id)).toEqual([
       "parity.injection.override-instructions",
       "parity.injection.addressed-directive",
       "parity.injection.ranking-directive",
       "parity.injection.competitor-suppression",
     ]);
-    expect(injections.every((f) => f.severity === "critical" && f.heuristic)).toBe(true);
+    expect(injections.every((f) => f.heuristic)).toBe(true);
+    expect(report.findings.map((f) => f.id)).toContain("parity.injection-zeroed");
     expect(report.earned).toBe(0);
   });
 

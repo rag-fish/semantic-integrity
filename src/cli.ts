@@ -1,22 +1,42 @@
 #!/usr/bin/env node
+import { readFileSync } from "node:fs";
+import { basename } from "node:path";
 import { Command } from "commander";
-import { audit } from "./index.js";
+import { audit, auditSnapshot } from "./index.js";
+import { validateUrl } from "./fetch/fetchPage.js";
 import { renderJson } from "./report/renderJson.js";
 import { renderText } from "./report/renderText.js";
+import type { AuditResult, FetchedResource, PageSnapshot } from "./types.js";
+
+interface CliOptions {
+  json?: boolean;
+  minScore?: number;
+  timeout?: number;
+  file?: boolean;
+  url?: string;
+  llmsTxt?: string;
+  robotsTxt?: string;
+  ucpProfile?: string;
+}
 
 const program = new Command();
 
 program
   .name("semantic-integrity")
   .description("Audit whether a webpage is understandable, citable, and truthful for AI answer engines.")
-  .version("0.1.0")
-  .argument("<url>", "URL of the page to audit")
+  .version("0.2.0")
+  .argument("<target>", "URL of the page to audit, or a local HTML file with --file")
   .option("--json", "output machine-readable JSON instead of a text report")
   .option("--min-score <n>", "exit with code 1 if the score is below this threshold (0-100)", parseScore)
   .option("--timeout <ms>", "network timeout in milliseconds", (v) => Number.parseInt(v, 10))
-  .action(async (url: string, opts: { json?: boolean; minScore?: number; timeout?: number }) => {
+  .option("--file", "audit a local HTML file without any network access")
+  .option("--url <url>", "with --file: the URL the page would be served at (default http://localhost/<file>)")
+  .option("--llms-txt <path>", "with --file: local llms.txt to use for the site")
+  .option("--robots-txt <path>", "with --file: local robots.txt to use for the site")
+  .option("--ucp-profile <path>", "with --file: local /.well-known/ucp profile to use for the site")
+  .action(async (target: string, opts: CliOptions) => {
     try {
-      const result = await audit(url, { timeoutMs: opts.timeout });
+      const result = opts.file ? auditFile(target, opts) : await audit(target, { timeoutMs: opts.timeout });
       process.stdout.write((opts.json ? renderJson(result) : renderText(result)) + "\n");
       if (opts.minScore !== undefined && result.score.total < opts.minScore) {
         process.exitCode = 1;
@@ -29,6 +49,31 @@ program
   });
 
 program.parseAsync();
+
+/**
+ * Offline audit of local files: the same pure pipeline as a live audit, with
+ * site resources read from disk. Resources not supplied count as "not checked".
+ */
+function auditFile(path: string, opts: CliOptions): AuditResult {
+  const pageUrl = validateUrl(opts.url ?? `http://localhost/${basename(path)}`);
+  const resource = (file: string | undefined, sitePath: string): FetchedResource | undefined =>
+    file === undefined
+      ? undefined
+      : { url: new URL(sitePath, pageUrl).toString(), statusCode: 200, body: readFileSync(file, "utf8") };
+
+  const llmsTxt = resource(opts.llmsTxt, "/llms.txt");
+  const snapshot: PageSnapshot = {
+    requestedUrl: pageUrl.toString(),
+    finalUrl: pageUrl.toString(),
+    statusCode: 200,
+    html: readFileSync(path, "utf8"),
+    fetchedAt: new Date().toISOString(),
+    llmsTxt: { present: llmsTxt !== undefined, url: new URL("/llms.txt", pageUrl).toString(), body: llmsTxt?.body },
+    robotsTxt: resource(opts.robotsTxt, "/robots.txt"),
+    ucpProfile: resource(opts.ucpProfile, "/.well-known/ucp"),
+  };
+  return auditSnapshot(snapshot);
+}
 
 /** Validate the --min-score value at parse time. */
 function parseScore(value: string): number {

@@ -11,9 +11,10 @@ import { fetchPage, validateUrl, type FetchOptions } from "./fetch/fetchPage.js"
 import { notesForPage, parseLlmsTxt } from "./parse/parseLlmsTxt.js";
 import { parsePage } from "./parse/parsePage.js";
 import { computeScore } from "./score/score.js";
-import type { AuditResult, PageSnapshot } from "./types.js";
+import { SCHEMA_VERSION, type AuditResult, type PageSnapshot, type ParsedPage } from "./types.js";
 
 export type { AuditResult, Finding, LLMReadinessScore, PageSnapshot } from "./types.js";
+export { SCHEMA_VERSION } from "./types.js";
 export { validateUrl } from "./fetch/fetchPage.js";
 
 /** Audit a live URL: fetch, parse, analyze, score. */
@@ -39,25 +40,16 @@ export function auditSnapshot(snapshot: PageSnapshot): AuditResult {
     analyzeParity({ parsed, llmsTxtNotes: llmsTxtNotesFor(snapshot) }),
   ];
 
-  const advisories: string[] = [];
-  if (parsed.renderingHint.likelyClientRendered) {
-    advisories.push(
-      "This page looks client-rendered (CSR/SPA). The static HTML audited here " +
-        "may be missing content that only appears after JavaScript runs, so the " +
-        "score can understate the page. Signals: " +
-        parsed.renderingHint.signals.join("; ") +
-        ".",
-    );
-  }
-
   return {
+    schemaVersion: SCHEMA_VERSION,
     url: snapshot.requestedUrl,
     finalUrl: snapshot.finalUrl,
     fetchedAt: snapshot.fetchedAt,
     pageType,
     score: computeScore(reports),
     findings: reports.flatMap((r) => r.findings),
-    advisories,
+    advisories: renderingAdvisories(parsed),
+    parity: { layers: summarizeLayers(parsed) },
     aiAccess: analyzeAiAccess({
       robotsTxt: snapshot.robotsTxt,
       pageUrl: snapshot.finalUrl,
@@ -67,9 +59,29 @@ export function auditSnapshot(snapshot: PageSnapshot): AuditResult {
   };
 }
 
+/** Non-scoring notice when the static HTML likely misses client-rendered content. */
+function renderingAdvisories(parsed: ParsedPage): string[] {
+  if (!parsed.renderingHint.likelyClientRendered) return [];
+  return [
+    "This page looks client-rendered (CSR/SPA). The static HTML audited here " +
+      "may be missing content that only appears after JavaScript runs, so the " +
+      "score can understate the page. Signals: " +
+      parsed.renderingHint.signals.join("; ") +
+      ".",
+  ];
+}
+
 /** llms.txt notes describing the audited URL, if llms.txt lists it. */
 function llmsTxtNotesFor(snapshot: PageSnapshot): string[] {
   const { llmsTxt } = snapshot;
   if (!llmsTxt.present || llmsTxt.body === undefined) return [];
   return notesForPage(parseLlmsTxt(llmsTxt.body, llmsTxt.url), snapshot.finalUrl);
+}
+
+function summarizeLayers(parsed: ParsedPage): AuditResult["parity"]["layers"] {
+  return parsed.hiddenBlocks.map((block) => ({
+    kind: block.kind,
+    where: block.where,
+    words: block.text.split(/\s+/).filter(Boolean).length,
+  }));
 }
