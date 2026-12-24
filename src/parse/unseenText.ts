@@ -77,11 +77,19 @@ class Collector {
   readonly unseen: UnseenText[] = [];
   readonly shown: string[] = [];
   private readonly seen = new Set<string>();
+  private hidesPlaceholders = false;
 
   private add(where: string | (() => string), text: string): void {
     if (text.length < MIN_LENGTH || this.seen.has(text)) return;
     this.seen.add(text);
-    this.unseen.push({ where: typeof where === "string" ? where : where(), text });
+    this.unseen.push({ where: cut(typeof where === "string" ? where : where(), MAX_LABEL), text });
+  }
+
+  /** A string as written, and without the tags in it, which can stand in the middle of a phrase. */
+  private addString(where: string | (() => string), text: string): void {
+    this.add(where, collapse(text));
+    if (!/<[a-z/]/i.test(text)) return;
+    this.add(where, collapse(text.replace(/<\/?([a-z][a-z\d-]*)[^<>]*>/gi, (_, tag: string) => (tag === "br" || BREAKING_TAGS.has(tag.toLowerCase()) ? " " : ""))));
   }
 
   /** Neighbouring texts, of which only what runs over from one to the next is new. */
@@ -92,7 +100,7 @@ class Collector {
       text += part.replace(/\s+/g, (space) => (space.includes(TEXT_BREAK) ? TEXT_BREAK : " "));
       seams.push(text.length);
     }
-    this.unseen.push({ where, text, seams });
+    this.unseen.push({ where: cut(where, MAX_LABEL), text, seams });
   }
 
   /** Sort the text of the page into shown and unseen. Returns the elements that are shown. */
@@ -100,6 +108,7 @@ class Collector {
     // <html> itself is not "inside" it.
     const elements = htmlAnd(elementsInside($, "html"), root);
     const styles = resolveStyles($, elements, sheets);
+    this.hidesPlaceholders = styles.hidesPlaceholders;
     const { hidden, invisible, ...closed } = judgeStyles(elements, styles);
     const hiding = new Map<DomElement, HiddenByStyle>();
     for (const el of elements) {
@@ -109,6 +118,12 @@ class Collector {
       if (kind === "hidden" || kind === "offscreen") hiding.set(el, { kind, selector: null });
       else if (hidden.has(el)) hiding.set(el, hidden.get(el) as HiddenByStyle);
       else if (isClosed) hiding.set(el, { kind: "hidden", selector: null });
+    }
+    // Nobody can open a <details> without its <summary>.
+    for (const el of elements) {
+      if (el.tagName !== "details" || el.attribs["open"] !== undefined || hiding.has(el)) continue;
+      const summary = el.children.find((child) => isElement(child) && child.tagName === "summary") as DomElement | undefined;
+      if (summary !== undefined && (hiding.has(summary) || invisible.has(summary))) hiding.set(el, { kind: "hidden", selector: null });
     }
     const openable = findOpenable({
       elements,
@@ -220,7 +235,7 @@ class Collector {
   readMarkup(root: DomNode, shownElements: ReadonlySet<DomElement>, pageDepth: number): void {
     const stack: DomNode[] = [root];
     for (let node = stack.pop(); node !== undefined; node = stack.pop()) {
-      if (node.type === "comment") this.add("comment <!-- -->", collapse(node.data));
+      if (node.type === "comment") this.addString("comment <!-- -->", node.data);
       else if (node.type === "directive") this.add("doctype", node.data);
       else if (isParent(node)) {
         if (isElement(node)) this.readElement(node, shownElements, pageDepth);
@@ -241,7 +256,7 @@ class Collector {
     }
     for (const [name, value] of Object.entries(el.attribs)) {
       if (value.length < MIN_LENGTH || CODE_ATTRIBUTE.test(name)) continue;
-      if (shownElements.has(el) && isShownValue(el, name)) {
+      if (shownElements.has(el) && isShownValue(el, name) && !(name === "placeholder" && this.hidesPlaceholders)) {
         this.shown.push(TEXT_BREAK, value, TEXT_BREAK);
         continue;
       }
@@ -254,8 +269,7 @@ class Collector {
   /** JSON is read string by string, keys included, so that separate strings do not form a sentence. */
   private addData(where: () => string, value: string): void {
     const strings = jsonStrings(value);
-    if (strings === null) this.add(where, collapse(value));
-    else for (const text of strings) this.add(where, collapse(text));
+    for (const text of strings ?? [value]) this.addString(where, text);
   }
 
   /**
@@ -311,8 +325,16 @@ function isShownValue(el: DomElement, name: string): boolean {
   return name === "value" && (LABELLED_BY_VALUE.test(type) || (NUMBER_FIELD.test(type) && /^[\d.:TWZe+-]+$/i.test(el.attribs["value"] ?? "")));
 }
 
+/** Every finding repeats its label, so a page must not be able to make it long. */
+const MAX_LABEL = 400;
+const MAX_SELECTOR = 150;
+
+function cut(text: string, length: number): string {
+  return text.length <= length ? text : `${text.slice(0, length)}…`;
+}
+
 function labelOfHidden(el: DomElement, { kind, selector }: HiddenByStyle): string {
-  return `${kind} ${describe(el)}${selector === null ? "" : ` [css ${selector}, heuristic]`}`;
+  return `${kind} ${describe(el)}${selector === null ? "" : ` [css ${cut(selector, MAX_SELECTOR)}, heuristic]`}`;
 }
 
 function labelOfUndrawn(el: DomElement): string {

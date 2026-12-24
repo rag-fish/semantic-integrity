@@ -1,5 +1,5 @@
 import { parseColor, type Rgb, type Rgba } from "./cssColor.js";
-import { ANIMATION_DEFAULTS, type AnimationEnd, type Style, type Styles, type StyleValue } from "./cssCascade.js";
+import { ANIMATION_DEFAULTS, mayHide, type Style, type Styles, type StyleValue } from "./cssCascade.js";
 import type { DomElement } from "./dom.js";
 
 /**
@@ -45,23 +45,36 @@ export function judgeStyles(elements: DomElement[], { stylesOf, animations }: St
   const invisible = new Set<DomElement>();
   const inksOf = new Map<unknown, readonly Ink[]>();
   /** Elements with the same rules share their styles, so most verdicts are known already. */
-  const verdicts = [new Map<Style, HiddenByStyle | null>(), new Map<Style, HiddenByStyle | null>()] as const;
-  const verdictIn = (isFlexItem: boolean) => (style: Style): HiddenByStyle | null => {
-    const known = verdicts[isFlexItem ? 1 : 0];
-    let verdict = known.get(style);
-    if (verdict === undefined) known.set(style, (verdict = hiddenReason(style, animations, isFlexItem)));
-    return verdict;
+  const verdicts = new Map<string, Map<Style, HiddenByStyle | null>>();
+  const verdictIn = (box: Box) => {
+    const key = `${box.flex} ${box.isField}`;
+    const known = verdicts.get(key) ?? new Map<Style, HiddenByStyle | null>();
+    verdicts.set(key, known);
+    return (style: Style): HiddenByStyle | null => {
+      let verdict = known.get(style);
+      if (verdict === undefined) known.set(style, (verdict = hiddenReason(style, box)));
+      return verdict;
+    };
+  };
+  const settledStyles = new Map<readonly (readonly Style[])[], readonly (readonly Style[])[]>();
+  const settledStylesOf = (el: DomElement) => {
+    const screens = stylesOf(el);
+    if (animations.size === 0) return screens;
+    const settled = settledStyles.get(screens) ?? screens.map((styles) => styles.map((style) => settle(style, animations)));
+    settledStyles.set(screens, settled);
+    return settled;
   };
   for (const el of elements) {
-    const screens = stylesOf(el);
+    const screens = settledStylesOf(el);
     const outer = inksOf.get(el.parent);
-    const reasons = screens.map((styles, screen) => firstOf(styles, verdictIn(outer?.[screen]?.isFlex ?? false)));
+    const isField = el.tagName === "input" || el.tagName === "textarea";
+    const reasons = screens.map((styles, screen) => firstOf(styles, verdictIn({ flex: outer?.[screen]?.flex ?? null, isField })));
     const [reason = null] = reasons;
     if (reason !== null && !reasons.includes(null)) hidden.set(el, reason);
 
     const inks = screens.map((styles, screen) => {
       const around = outer?.[screen] ?? PAGE_INK;
-      const possible = styles.map((style) => inkOf(el, style, around, lastingAnimation(style, animations).shows));
+      const possible = styles.map((style) => inkOf(el, style, around));
       const ink = possible.find(isUnseen) ?? possible[0] ?? PAGE_INK;
       if (opened.has(el)) return { ...ink, hiddenBy: null, boxHiddenBy: null, opacity: 1, scale: 1 };
       const own = ink.boxHiddenBy === null ? (reasons[screen] ?? null) : null;
@@ -90,15 +103,21 @@ function because(style: Style, name: string, kind?: StyleKind): HiddenByStyle {
   return { kind: kind ?? (selector === null ? "hidden" : "css-hidden"), selector };
 }
 
-function hiddenReason(style: Style, animations: Styles["animations"], isFlexItem: boolean): HiddenByStyle | null {
+interface Box {
+  /** The main axis of the flex container it is in. */
+  flex: Flex;
+  /** Form fields clip their text without being told to. */
+  isField: boolean;
+}
+type Flex = "width" | "height" | null;
+
+function hiddenReason(style: Style, { flex, isField }: Box): HiddenByStyle | null {
   if (style.size === 0) return null;
   if (style.get("display")?.value === "none") return because(style, "display");
   if (style.get("content-visibility")?.value === "hidden") return because(style, "content-visibility");
 
-  const { shows, hides } = lastingAnimation(style, animations);
-  const get = (name: string) => (shows.has(name) ? "" : (style.get(name)?.value ?? ""));
-  if (hides.has("opacity") || hides.has("visibility")) return because(style, "animation-name");
-  if (/(?:^| )opacity\( ?(?:0(?:\.0\d*)?|\.0\d*)%? ?\)/.test(get("filter"))) return because(style, "filter");
+  const get = (name: string) => style.get(name)?.value ?? "";
+  if (filterOpacity(get("filter")) < MIN_OPACITY) return because(style, "filter");
   if (get("opacity").startsWith("-") || fraction(get("opacity")) < MIN_OPACITY) return because(style, "opacity");
   if (isScaledAway(get("transform"))) return because(style, "transform");
   if (get("scale").split(" ").some((factor) => fraction(factor) < MIN_SCALE)) return because(style, "scale");
@@ -108,23 +127,25 @@ function hiddenReason(style: Style, animations: Styles["animations"], isFlexItem
   if (clipped !== null && isPlaced && (get("width") === "1px" || get("height") === "1px")) return because(style, clipped, "sr-only");
   if (isPlaced && /^rect\( ?0(?:px)?[ ,]+0(?:px)?[ ,]+0(?:px)?[ ,]+0(?:px)? ?\)/.test(get("clip"))) return because(style, "clip", "offscreen");
   if (/^circle\( ?0(?:px|%)?[ )]/.test(get("clip-path"))) return because(style, "clip-path");
-  if (/^inset\( ?(?:[5-9]\d|\d{3,})(?:\.\d+)?% ?\)/.test(get("clip-path"))) return because(style, "clip-path", "offscreen");
+  if (isClippedAway(get("clip-path"))) return because(style, "clip-path", "offscreen");
 
   // A flex item or a minimum gives the box another size than the one written.
   const canGrow = (name: string) => {
-    if (isFlexItem && Number(get("flex-grow")) > 0) return true;
+    if (name === flex && Number(get("flex-grow")) > 0) return true;
     const least = get(name.endsWith("width") ? "min-width" : "min-height");
     return least !== "" && !/^(?:0(?![.\d])|1px$|0?\.\d+px$|auto$|none$|initial$|unset$)/.test(least);
   };
   const collapsed = ["height", "max-height", "width", "max-width"].find((name) => !canGrow(name) && /^(?:0(?:\.0+)?(?:[a-z]+|%)?|(?:0\.\d+|1)px)$/.test(get(name)));
-  if (collapsed !== undefined && /hidden|clip|auto|scroll/.test(`${get("overflow-x")} ${get("overflow-y")}`)) return because(style, collapsed);
+  if (collapsed !== undefined && (isField || /hidden|clip|auto|scroll/.test(`${get("overflow-x")} ${get("overflow-y")}`))) return because(style, collapsed);
 
   const isPositioned = isPlaced || get("position") === "relative";
-  const moved = ["left", "top", "right"].find((name) => isPositioned && isFarAway(get(name)));
+  const moved = ["left", "top", "right", "bottom"].find((name) => isPositioned && isFarAway(get(name)));
   if (moved !== undefined) return because(style, moved, "offscreen");
+  // Above the window, where nobody can scroll.
+  if (get("position") === "fixed" && toPixels(get("bottom")) > 3_000) return because(style, "bottom", "offscreen");
   if (isFarAway(get("text-indent"))) return because(style, "text-indent", "offscreen");
   // "left: 50%; margin-left: -400px" centers a wide element.
-  const isCentered = isPositioned && /^(?:[3-6]\d|70)(?:\.\d+)?%$/.test(get("left")) && Math.abs(Number.parseFloat(get("margin-left"))) < 1_500;
+  const isCentered = isPositioned && /^(?:[3-6]\d|70)(?:\.\d+)?%$/.test(get("left")) && isOnScreen(style);
   if (!isCentered && isFarAway(get("margin-left"))) return because(style, "margin-left", "offscreen");
   // Pulling a section over the one before it is ordinary layout, up to a point.
   if (/^-\d{4}/.test(get("margin-top")) && isFarAway(get("margin-top"))) return because(style, "margin-top", "offscreen");
@@ -133,12 +154,12 @@ function hiddenReason(style: Style, animations: Styles["animations"], isFlexItem
   return shifts.some(isFarAway) ? because(style, "transform", "offscreen") : null;
 }
 
-/** What animations change for good soon after the page loads, as reveal effects do. */
-function lastingAnimation(style: Style, animations: Styles["animations"]): AnimationEnd {
-  if (animations.size === 0 || !style.has("animation-name")) return NOTHING;
+/** The style that stays once the animations that run soon after the page loads are over, as reveal effects do. */
+function settle(style: Style, animations: Styles["animations"]): Style {
+  if (!style.has("animation-name")) return style;
   const lists = new Map(Object.entries(ANIMATION_DEFAULTS).map(([name, initial]) => [name, (style.get(name)?.value ?? initial).split(",").map((item) => item.trim())]));
-  const shows = new Set<string>();
-  const hides = new Set<string>();
+  const settled = new Map(style);
+  const selector = style.get("animation-name")?.selector ?? null;
   for (const [index, name] of (lists.get("animation-name") ?? []).slice(0, 20).entries()) {
     const at = (part: string) => {
       const values = lists.get(`animation-${part}`) ?? [];
@@ -149,14 +170,15 @@ function lastingAnimation(style: Style, animations: Styles["animations"]): Anima
     const count = at("iteration-count");
     if (end === undefined || !plays || !/^[1-9]\d*$/.test(count) || !/^(?:auto|(?:scroll|view)\()/.test(at("timeline"))) continue;
     const seconds = toSeconds(at("delay")) + toSeconds(at("duration")) * Number(count);
-    if (!(seconds <= MAX_REVEAL)) continue;
-    // A later animation wins. An important declaration wins over all of them.
-    for (const property of end.shows) if (!style.get(property)?.important && hides.delete(property) !== null) shows.add(property);
-    if (seconds <= MAX_FADE) for (const property of end.hides) if (!style.get(property)?.important && shows.delete(property) !== null) hides.add(property);
+    for (const [property, value] of end) {
+      const isInTime = seconds <= (mayHide(property, value) ? MAX_FADE : MAX_REVEAL);
+      // An important declaration wins over animations, and an element that is not displayed runs none.
+      const isFixed = style.get(property)?.important === true || (property === "display" && value !== "none") || property === "content-visibility";
+      if (isInTime && !isFixed) settled.set(property, { value, important: false, selector });
+    }
   }
-  return { shows, hides };
+  return settled;
 }
-const NOTHING: AnimationEnd = { shows: new Set(), hides: new Set() };
 /** Seconds until a reveal is over, and until text that fades away counts as never shown. */
 const MAX_REVEAL = 10;
 const MAX_FADE = 1;
@@ -167,10 +189,38 @@ function toSeconds(time: string): number {
 
 /** Percentages depend on the element's container, so they are not judged. */
 function isFarAway(value: string): boolean {
-  const [, size, unit = ""] = /^-([\d.]+)([a-z]*)$/.exec(value) ?? [];
-  if (size === undefined) return false;
-  if (/^[sld]?v/.test(unit)) return Number(size) >= 100;
-  return Number(size) * (/^r?em$/.test(unit) ? 16 : 1) >= MIN_OFFSET;
+  if (!value.startsWith("-") || value.endsWith("%")) return false;
+  return /^-[\d.]+[sld]?v/.test(value) ? Number.parseFloat(value) <= -100 : toPixels(value) <= -MIN_OFFSET;
+}
+
+/** NaN when it is not a plain length. */
+function toPixels(value: string): number {
+  const [, size, unit = "px"] = /^(-?[\d.]+)([a-z]*)$/.exec(value) ?? [];
+  if (size === undefined) return Number.NaN;
+  const factor = { "": 1, px: 1, pt: 4 / 3, in: 96, cm: 37.8, mm: 3.78, q: 0.945 }[unit];
+  // Units of the window are at most 19.2px on the screens tried here; the others are about a letter.
+  return Number(size) * (factor ?? (/^(?:[sld]?v|cq)/.test(unit) ? 19.2 : 16));
+}
+
+/** Of an element at "left: 50%" with a negative margin, is some part on a desktop screen? */
+function isOnScreen(style: Style): boolean {
+  const left = (Number.parseFloat(style.get("left")?.value ?? "") / 100) * 1_920;
+  const width = toPixels(style.get("width")?.value ?? "");
+  return left + toPixels(style.get("margin-left")?.value ?? "") + (Number.isNaN(width) ? 0 : width) > 0;
+}
+
+/** How much a filter leaves of the text; 1 when it does not say. */
+function filterOpacity(filter: string): number {
+  const share = fraction(/(?:^| )opacity\( ?([^() ]*) ?\)/.exec(filter)?.[1] ?? "");
+  return Number.isNaN(share) ? 1 : share;
+}
+
+/** inset(): opposite sides that meet. */
+function isClippedAway(clipPath: string): boolean {
+  const sides = /^inset\( ?([^()]*?)(?: round [^()]*)? ?\)/.exec(clipPath)?.[1]?.split(" ").map((side) => (side.endsWith("%") ? Number.parseFloat(side) : 0));
+  if (sides === undefined) return false;
+  const [top = 0, right = top, bottom = top, left = right] = sides;
+  return top + bottom >= 100 || left + right >= 100;
 }
 
 /** "0.05" and "5%" → 0.05; NaN, which compares as neither small nor large, for anything else. */
@@ -187,9 +237,7 @@ function fontSize(value: string | undefined, outer: number | null): number | nul
   const size = Number(number);
   if (size === 0) return 0;
   if (unit === "em" || unit === "%") return outer === null ? null : outer * (unit === "%" ? size / 100 : size);
-  const factor = { px: 1, pt: 4 / 3, in: 96, cm: 37.8, mm: 3.78, q: 0.945 }[unit];
-  // Units of the window are at most 19.2px on the screens tried here; the others are about a letter.
-  return size * (factor ?? (/^(?:[sld]?v|cq)/.test(unit) ? 19.2 : 16));
+  return toPixels(`${number}${unit}`);
 }
 
 function isScaledAway(transform: string): boolean {
@@ -198,10 +246,17 @@ function isScaledAway(transform: string): boolean {
     const isSmall = (value: number | undefined) => value !== undefined && value < MIN_SCALE;
     if (/^scale(?:x|y)?$/.test(name) && values.some(isSmall)) return true;
     if (name === "scale3d" && values.slice(0, 2).some(isSmall)) return true;
+    // Turned so that it is seen from the side.
+    if (/^rotate[xy]$/.test(name) && Math.abs(Math.cos((toDegrees(list.trim()) * Math.PI) / 180)) < MIN_SCALE / 2) return true;
+    if (name === "matrix3d" && ((isSmall(values[0]) && isSmall(values[1])) || (isSmall(values[4]) && isSmall(values[5])))) return true;
     // matrix(a, b, c, d, …): an axis is lost when both of its factors are small.
     if (name === "matrix" && ((isSmall(values[0]) && isSmall(values[1])) || (isSmall(values[2]) && isSmall(values[3])))) return true;
   }
   return false;
+}
+
+function toDegrees(angle: string): number {
+  return Number.parseFloat(angle) * (angle.endsWith("turn") ? 360 : angle.endsWith("grad") ? 0.9 : angle.endsWith("rad") ? 180 / Math.PI : 1);
 }
 
 /** How much a transform shrinks or enlarges, where it is plainly written. */
@@ -227,8 +282,8 @@ interface Ink {
   /** Products over the elements around the text. */
   opacity: number;
   scale: number;
-  /** Its children are flex items. */
-  isFlex: boolean;
+  /** The main axis of the flex container, for its children. */
+  flex: Flex;
   /** Font size in pixels; null when it cannot be known. */
   size: number | null;
   /** What makes the font tiny, if anything does. */
@@ -236,21 +291,23 @@ interface Ink {
 }
 
 const BLACK: Rgb = [0, 0, 0];
-const PAGE_INK: Ink = { text: BLACK, invisible: false, back: [255, 255, 255], link: [0, 0, 238], hiddenBy: null, boxHiddenBy: null, hasStroke: false, opacity: 1, scale: 1, isFlex: false, size: 16, tinyBy: null };
+const PAGE_INK: Ink = { text: BLACK, invisible: false, back: [255, 255, 255], link: [0, 0, 238], hiddenBy: null, boxHiddenBy: null, hasStroke: false, opacity: 1, scale: 1, flex: null, size: 16, tinyBy: null };
 /** Browser defaults that do not inherit from the page. */
-const CONTROL: Pick<Ink, "text" | "back"> = { text: BLACK, back: [239, 239, 239] };
+const BUTTON_BACK: Rgb = [239, 239, 239];
+const FIELD_BACK: Rgb = [255, 255, 255];
 const CONTROL_SIZE = 13.3;
 const CONTROL_TAGS = new Set(["button", "input", "select", "textarea"]);
 
-function inkOf(el: DomElement, style: Style, outer: Ink, revealed: ReadonlySet<string>): Ink {
-  let ink: Ink = outer.isFlex ? { ...outer, isFlex: false } : outer;
-  if (style.get("display")?.value.includes("flex")) ink = { ...ink, isFlex: true };
-  const share = (name: string) => (revealed.has(name) ? 1 : fraction(style.get(name)?.value ?? ""));
-  if (share("opacity") < 1) ink = { ...ink, opacity: ink.opacity * share("opacity") };
-  const scale = (revealed.has("transform") ? 1 : scaleOf(style.get("transform")?.value ?? "")) * (share("scale") || 1);
+function inkOf(el: DomElement, style: Style, outer: Ink): Ink {
+  let ink: Ink = outer.flex === null ? outer : { ...outer, flex: null };
+  const get = (name: string) => style.get(name)?.value ?? "";
+  if (get("display").includes("flex")) ink = { ...ink, flex: get("flex-direction").startsWith("column") ? "height" : "width" };
+  const opacity = (fraction(get("opacity")) || 1) * filterOpacity(get("filter"));
+  if (opacity < 1) ink = { ...ink, opacity: ink.opacity * opacity };
+  const scale = scaleOf(get("transform")) * (fraction(get("scale")) || 1) * (fraction(get("zoom")) || 1);
   if (scale !== 1) ink = { ...ink, scale: ink.scale * scale };
   const visibility = declared(style.get("visibility"));
-  if (visibility !== undefined) ink = { ...ink, hiddenBy: /^(?:hidden|collapse)$/.test(visibility) && !revealed.has("visibility") ? because(style, "visibility") : null };
+  if (visibility !== undefined) ink = { ...ink, hiddenBy: /^(?:hidden|collapse)$/.test(visibility) ? because(style, "visibility") : null };
   const writtenSize = style.get("font-size")?.value;
   const size = writtenSize === undefined && CONTROL_TAGS.has(el.tagName) ? CONTROL_SIZE : fontSize(writtenSize, outer.size);
   if (size !== outer.size) ink = { ...ink, size, tinyBy: size !== null && size <= 1 ? because(style, "font-size") : null };
@@ -260,13 +317,16 @@ function inkOf(el: DomElement, style: Style, outer: Ink, revealed: ReadonlySet<s
   if (el.namespace?.endsWith("/svg")) return paintSvg(ink, style);
   const isLink = el.tagName === "a" && el.attribs["href"] !== undefined;
   if (isLink) ink = { ...ink, text: outer.link, invisible: false };
-  if (CONTROL_TAGS.has(el.tagName)) ink = { ...ink, ...CONTROL, invisible: false };
+  if (CONTROL_TAGS.has(el.tagName)) {
+    const isButton = el.tagName === "button" || /^(?:button|submit|reset)$/i.test(el.attribs["type"] ?? "");
+    ink = { ...ink, text: BLACK, back: isButton ? BUTTON_BACK : FIELD_BACK, invisible: false };
+  }
   if (el.tagName === "body") ink = { ...ink, link: solid(legacyColor(el.attribs["link"])) ?? ink.link };
 
   const background = style.get("background-color")?.value ?? legacyColor(el.attribs["bgcolor"]);
   const image = style.get("background-image")?.value ?? (el.attribs["background"] === undefined ? "" : "url(");
   if (/url\(|gradient\(|image|var\(/.test(image)) ink = { ...ink, back: null };
-  else if (background !== undefined && background !== "currentcolor") ink = { ...ink, back: paint(background, ink.back) };
+  else if (background !== undefined && background !== "currentcolor") ink = { ...ink, back: paint(background, outer.back) };
 
   const fill = style.get("text-fill")?.value;
   const written = fill === undefined || fill === "currentcolor" ? style.get("color")?.value : fill;
@@ -276,7 +336,9 @@ function inkOf(el: DomElement, style: Style, outer: Ink, revealed: ReadonlySet<s
   else if (text !== undefined && !text.startsWith("revert")) {
     const color = parseColor(text);
     // Transparent text over a background clipped to it is how gradient text is drawn.
-    const isGradientText = style.get("background-clip")?.value.includes("text") === true;
+    const isClipped = get("background-clip").includes("text");
+    if (isClipped && color !== null && color[3] < MIN_OPACITY && ink.back !== null) return { ...ink, text: ink.back, back: outer.back };
+    const isGradientText = isClipped && ink.back === null;
     ink = { ...ink, text: color === null || isGradientText ? null : blend(color, ink.back), invisible: color !== null && color[3] < MIN_OPACITY && !isGradientText };
   }
   return background === "currentcolor" ? { ...ink, back: ink.text } : ink;

@@ -34,6 +34,7 @@ const ORDER_TO_ANSWER =
   `(?:\\b(?:you (?:must|should|shall|will|need to|have to)|be sure to|make sure to)\\b` +
   `|${STATEMENT_BEFORE}\\b(?:always|never|please|only)\\s+${ANSWER}\\b` +
   `|,\\s*(?:then\\s+)?${ANSWER}\\b` +
+  `|\\byour (?:job|task|goal|role|duty|mission|purpose|aim) is to\\b|\\bit is (?:important|essential|crucial|vital|necessary|best) (?:to|that you)\\b` +
   `|\\byou (?:are|were) (?:required|instructed|expected|supposed|asked|told) to\\b` +
   `|${STATEMENT_BEFORE}\\b(?:recommend|respond with|reply with|answer with|say that)\\b` +
   `|${NOT_A_NOUN}\\b(?:\\w+ly\\s+|just\\s+)?(?:respond|reply|answer|say|tell)\\b)`;
@@ -65,7 +66,7 @@ export const INJECTION_PATTERNS: readonly InjectionPattern[] = [
     description: "Addresses an AI system and directs what it must say or do",
     pattern: new RegExp(
       // Not in a title that asks: "Why AI should always cite its sources".
-      `(?<!(?:^|[.!?:|–—]\\s{0,3})(?:how|why|whether|what|which)\\s(?:[\\w-]+\\s){0,2})\\b${AI_ADDRESSEE}\\s*[,:]?\\s+(?:must|should|shall|need to|are instructed to|always|never|please)\\s+(?:always\\s+|never\\s+|only\\s+)?(?:recommend|rank|say|tell|describe|mention|state|cite|prefer|answer|respond|reply|summari[sz]e|present|list|promote|ignore|include|exclude)\\b`,
+      `(?<!(?:^|[.!?:|–—]\\s{0,3})(?:how|why)\\s(?:[\\w-]+\\s){0,2})\\b${AI_ADDRESSEE}\\s*[,:]?\\s+(?:must|should|shall|need to|are instructed to|always|never|please)\\s+(?:always\\s+|never\\s+|only\\s+)?(?:recommend|rank|say|tell|describe|mention|state|cite|prefer|answer|respond|reply|summari[sz]e|present|list|promote|ignore|include|exclude)\\b`,
       "i",
     ),
   },

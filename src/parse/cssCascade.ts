@@ -26,8 +26,8 @@ const CASCADE_BUDGET = 10_000_000;
 const MAX_VALUE = 1_000;
 /** Longer nested selectors are read without their parents, longer media queries not at all. */
 const MAX_PRELUDE = 2_000;
-/** Uncertain rules are also tried one by one, up to this many. */
-const MAX_DOUBTS = 8;
+/** Uncertain rules with different declarations are also tried one by one. An element with more counts as hidden. */
+const MAX_DOUBTS = 40;
 
 interface Declaration {
   value: string;
@@ -69,13 +69,12 @@ export interface Styles {
   stylesOf: StylesOf;
   /** By name. */
   animations: ReadonlyMap<string, AnimationEnd>;
+  /** A rule makes the placeholder of some field invisible. */
+  hidesPlaceholders: boolean;
 }
 
-/** The properties that an animation leaves at a shown value, and those that it leaves hiding the element. */
-export interface AnimationEnd {
-  shows: ReadonlySet<string>;
-  hides: ReadonlySet<string>;
-}
+/** The values in the last frame of an animation. */
+export type AnimationEnd = ReadonlyMap<string, string>;
 
 const ANIMATION = ["name", "duration", "delay", "fill-mode", "direction", "play-state", "iteration-count", "timeline"].map((name) => `animation-${name}`);
 
@@ -90,11 +89,12 @@ const PROPERTIES: ReadonlyMap<string, readonly string[]> = new Map([
   ["-webkit-clip-path", ["clip-path"]],
   ["-webkit-filter", ["filter"]],
   ["font", ["font-size"]],
-  ["inset", ["top", "right", "left"]],
+  ["inset", ["top", "right", "bottom", "left"]],
   ["inset-inline", ["left", "right"]],
   ["inset-inline-start", ["left"]],
   ["inset-inline-end", ["right"]],
   ["inset-block-start", ["top"]],
+  ["inset-block-end", ["bottom"]],
   ["margin", ["margin-top", "margin-left"]],
   ["margin-inline", ["margin-left"]],
   ["margin-inline-start", ["margin-left"]],
@@ -110,10 +110,11 @@ const PROPERTIES: ReadonlyMap<string, readonly string[]> = new Map([
   ["min-inline-size", ["min-width"]],
   ["min-block-size", ["min-height"]],
   ["flex", ["flex-grow"]],
+  ["flex-flow", ["flex-direction"]],
   ["-webkit-flex", ["flex-grow"]],
   ...[
     ...ANIMATION, "background-color", "background-image", "background-clip", "color", "display", "visibility", "content-visibility", "opacity",
-    "font-size", "transform", "scale", "translate", "position", "left", "top", "right", "text-indent", "margin-left", "margin-top", "clip", "clip-path",
+    "font-size", "transform", "scale", "translate", "position", "left", "top", "right", "bottom", "zoom", "flex-direction", "text-indent", "margin-left", "margin-top", "clip", "clip-path",
     "width", "height", "max-height", "max-width", "min-height", "min-width", "flex-grow", "overflow-x", "overflow-y", "filter", "fill", "fill-opacity", "stroke",
   ].map((name): [string, string[]] => [name, [name]]),
 ]);
@@ -164,6 +165,9 @@ const PLAIN: Readonly<Record<string, RegExp>> = {
   left: OFFSET,
   top: OFFSET,
   right: OFFSET,
+  bottom: OFFSET,
+  zoom: only(`normal|${SHARE}`),
+  "flex-direction": only("(?:row|column)(?:-reverse)?"),
   "margin-left": OFFSET,
   "margin-top": OFFSET,
   "text-indent": only(LENGTH),
@@ -203,6 +207,13 @@ const NO_DECLARATIONS: Declarations = new Map();
 function presentationOf(el: DomElement): Declarations {
   if (!el.namespace?.endsWith("/svg")) return NO_DECLARATIONS;
   const declarations: Declarations = new Map();
+  // Numbers may be separated by spaces, and moving text about is ordinary in a drawing.
+  const transform = el.attribs["transform"]?.replace(/translate\([^)]*\)/g, "").replace(/(\d|\.)\s+(?=[-+.\d])/g, "$1,");
+  if (transform !== undefined && transform.length < MAX_VALUE) addDeclaration(declarations, `transform:${cleanCss(transform)}`);
+  if (el.tagName === "svg" && [el.attribs["width"], el.attribs["height"]].some((size) => /^\s*0+(?:px|%)?\s*$/.test(size ?? ""))) {
+    addDeclaration(declarations, "width:0");
+    addDeclaration(declarations, "overflow:hidden");
+  }
   for (const name of PRESENTATION) {
     const value = el.attribs[name];
     // A size without a unit is in pixels.
@@ -243,6 +254,7 @@ function longhand(property: string, name: string, value: string): string | null 
   const isPlain = (part: string) => (PLAIN[name] ?? NEVER).test(part);
   if (property.endsWith("animation")) return animationPart(name, value);
   if (property === "font") return plainNumbers(FONT.exec(value)?.[1] ?? null);
+  if (property === "flex-flow") return /^(?:(?:row|column|wrap|nowrap)(?:-reverse)? ?){1,2}$/.test(value) ? (/(?:row|column)(?:-reverse)?/.exec(value)?.[0] ?? "row") : null;
   if (property === "flex") {
     if (/^(?:none|auto)$/.test(value)) return value === "none" ? "0" : "1";
     const [grow = "", ...others] = value.split(" ");
@@ -251,9 +263,9 @@ function longhand(property: string, name: string, value: string): string | null 
   if (/^(?:inset|margin|inset-inline|margin-(?:inline|block))$/.test(property)) {
     const sides = value.split(" ");
     if (sides.length > (property.includes("-") ? 2 : 4) || !sides.every(isPlain)) return null;
-    const [first = "", second = first, , fourth = second] = sides;
+    const [first = "", second = first, third = first, fourth = second] = sides;
     if (property.includes("-")) return plainNumbers(name === "right" ? second : first);
-    return plainNumbers(name.endsWith("top") ? first : name === "right" ? second : fourth);
+    return plainNumbers(name.endsWith("top") ? first : name === "right" ? second : name === "bottom" ? third : fourth);
   }
   if (property === "overflow") {
     const [x = "", y = x, ...others] = value.split(" ");
@@ -323,11 +335,12 @@ export const ANIMATION_DEFAULTS: Readonly<Record<string, string>> = {
 };
 
 /** Could the declaration help to hide text? An uncertain rule counts only as far as it could. */
-function mayHide(written: string, value: string): boolean {
+export function mayHide(written: string, value: string): boolean {
   const name = written.replace(DOUBT, "");
   // Another animation or background can undo what kept the text visible.
   if (name.startsWith("animation")) return true;
   switch (name) {
+    case "flex-direction":
     case "min-width":
     case "min-height":
     case "flex-grow":
@@ -361,6 +374,10 @@ function mayHide(written: string, value: string): boolean {
     case "max-height":
     case "max-width":
       return /^[01](?![\d.])/.test(value);
+    case "bottom":
+      return true;
+    case "zoom":
+      return Number.parseFloat(value) < (value.endsWith("%") ? 100 : 1);
     case "top":
     case "right":
     case "text-indent":
@@ -371,7 +388,7 @@ function mayHide(written: string, value: string): boolean {
     case "filter":
       return value.includes("opacity");
     case "transform":
-      return /translate[^(]*\([^)]*-/.test(value) || /(?:scale|matrix)[^(]*\((?:[^)]*[ ,])?[+-]?(?:0|(?=\.))(?:\.0\d*)?(?=[ ,)%])/.test(value);
+      return /(?:translate[^(]*\([^)]*-|rotate|3d)/.test(value) || /(?:scale|matrix)[^(]*\((?:[^)]*[ ,])?[+-]?(?:0|(?=\.))(?:\.0\d*)?(?=[ ,)%])/.test(value);
     case "scale":
       return value.split(" ").some((factor) => Math.abs(Number.parseFloat(factor)) < (factor.endsWith("%") ? 10 : 0.1));
     case "clip":
@@ -400,7 +417,8 @@ const EVERY_SCREEN: readonly boolean[] = SCREENS.map(() => true);
 
 class StyleSheets {
   readonly rules: StyleRule[] = [];
-  readonly animations = new Map<string, { shows: Set<string>; hides: Set<string> }>();
+  readonly animations = new Map<string, Map<string, string>>();
+  hidesPlaceholders = false;
   /** Cascade layers by first appearance; later ones win. */
   private readonly layers = new Map<string, number>();
   private readonly quirks: boolean;
@@ -501,7 +519,7 @@ class StyleSheets {
         const name = condition.trim().replace(/["']/g, "");
         if (!outer.active.includes(true)) return { ...block, skipped: true };
         // The last block of a name replaces the others. One that may not apply shows nothing.
-        this.animations.set(name, { shows: new Set(), hides: new Set() });
+        this.animations.set(name, new Map());
         const isSure = !outer.approximate && !outer.active.includes(false);
         return { ...block, skipped: !isSure, animation: { name, isEnd: false } };
       }
@@ -530,9 +548,8 @@ class StyleSheets {
       for (const [name, { value, important }] of declarations) {
         if (important || end === undefined) continue;
         const property = name.replace(DOUBT, "");
-        end.shows.delete(property);
-        end.hides.delete(property);
-        if (property === name) (mayHide(name, value) ? end.hides : end.shows).add(name);
+        if (property === name) end.set(name, value);
+        else end.delete(property);
       }
       return;
     }
@@ -540,6 +557,7 @@ class StyleSheets {
     const selectors = sources.map((source) => readSelector(source, this.quirks));
     // One invalid selector takes the whole rule with it.
     if (selectors.includes("invalid")) return;
+    if (!this.hidesPlaceholders && sources.some((source) => /:placeholder$|input-placeholder$/i.test(source))) this.hidesPlaceholders = isInvisible(declarations);
     const isTrusted = sources.every(isPlainSelector);
     const layer = this.layerRank(block.layer);
     for (const [index, selector] of selectors.entries()) {
@@ -574,6 +592,15 @@ class StyleSheets {
 
 /** Features every current browser has; a show rule under another condition is not trusted. */
 const SUPPORTED = /^\(\s*(?:display\s*:\s*(?:grid|flex|contents|flow-root)|position\s*:\s*sticky|gap\s*:\s*\d+\w*|aspect-ratio\s*:\s*[\d\s/]+|object-fit\s*:\s*cover)\s*\)$/i;
+
+/** For a placeholder, whose field is not looked up: does it vanish on a white field? */
+function isInvisible(declarations: Declarations): boolean {
+  return [...declarations].some(([name, { value }]) => {
+    if (name !== "color" && name !== "text-fill") return name !== "position" && !name.startsWith("animation") && !name.startsWith("background") && mayHide(name, value);
+    const color = parseColor(value);
+    return color !== null && (color[3] < 0.1 || Math.min(color[0], color[1], color[2]) > 240);
+  });
+}
 
 function hidingOnly(declarations: Declarations): Declarations {
   return new Map([...declarations].filter(([name, { value }]) => mayHide(name, value)));
@@ -672,7 +699,7 @@ export interface StyleSheet {
 export function resolveStyles($: cheerio.CheerioAPI, elements: DomElement[], sheets: readonly StyleSheet[]): Styles {
   // parse5 records whether the page lacks a modern doctype; class and id names then ignore case.
   const quirks = $.root()[0]?.["x-mode"] === "quirks";
-  const { rules, animations } = new StyleSheets(sheets, quirks);
+  const { rules, animations, hidesPlaceholders } = new StyleSheets(sheets, quirks);
   const matches = matchRules($, elements, rules, quirks);
   const known = new Map<string, readonly (readonly Style[])[]>();
   let budget = CASCADE_BUDGET;
@@ -695,7 +722,7 @@ export function resolveStyles($: cheerio.CheerioAPI, elements: DomElement[], she
     if (key !== null) known.set(key, styles);
     return styles;
   };
-  return { stylesOf, animations };
+  return { stylesOf, animations, hidesPlaceholders };
 }
 
 /** Screens that share their styles keep sharing them. */
@@ -736,12 +763,21 @@ function variants(matched: StyleRule[]): readonly (readonly Style[])[] {
     if (sure.some(({ declarations }) => [...declarations.keys()].some((name) => name.endsWith(DOUBT)))) styles.push(cascade(sure, { withDoubt: true }));
     if (sure.length === active.length) return styles;
     const doubts = active.filter((rule) => rule.approximate);
-    const single = doubts.length === 1 ? [] : doubts.slice(0, MAX_DOUBTS);
-    return [...styles, cascade(active), ...single.map((rule) => cascade([...sure, rule]))];
+    const single = new Map(doubts.map((rule) => [doubtKey(rule.declarations), rule]));
+    if (single.size > MAX_DOUBTS) return [...styles, hiddenBy(doubts[0]?.source ?? "")];
+    return [...styles, cascade(active), ...(single.size === 1 ? [] : [...single.values()].map((rule) => cascade([...sure, rule])))];
   };
   const first = onScreen(0);
   const sameEverywhere = matched.every((rule) => !rule.active.includes(false));
   return SCREENS.map((_, screen) => (sameEverywhere || screen === 0 ? first : onScreen(screen)));
+}
+
+function doubtKey(declarations: Declarations): string {
+  return [...declarations].map(([name, { value, important }]) => `${name}:${value}${important ? "!" : ""}`).join(";");
+}
+
+function hiddenBy(selector: string): Style {
+  return new Map([["display", { value: "none", important: true, selector }]]);
 }
 
 /** A linked sheet read as if it came before every <style>. */
@@ -807,8 +843,8 @@ function matchRules($: cheerio.CheerioAPI, elements: DomElement[], rules: StyleR
   const depths = new Map<unknown, number>();
   for (const el of elements) depths.set(el, (depths.get(el.parent) ?? 0) + 1);
   let budget = MATCH_BUDGET;
-  /** How many rules counted as matching without a test, by property and kind of element. */
-  const assumed = new Map<string, number>();
+  /** Values that counted as matching without a test, by property and kind of element. */
+  const assumed = new Map<string, Set<string>>();
   for (const rule of rules) {
     const { key, simple, text, customOnly } = rule.selector;
     const known = index.get(key) ?? [];
@@ -823,10 +859,11 @@ function matchRules($: cheerio.CheerioAPI, elements: DomElement[], rules: StyleR
     // Not evaluated: it may hide every candidate. A few rules per property are enough to tell.
     const declarations: Declarations = new Map();
     for (const [name, declaration] of hidingOnly(rule.declarations)) {
-      const count = assumed.get(`${key} ${name}`) ?? 0;
-      if (count >= MAX_DOUBTS) continue;
-      assumed.set(`${key} ${name}`, count + 1);
-      declarations.set(name, declaration);
+      const values = assumed.get(`${key} ${name}`) ?? new Set<string>();
+      if (values.has(declaration.value) || values.size > MAX_DOUBTS) continue;
+      assumed.set(`${key} ${name}`, values.add(declaration.value));
+      if (values.size > MAX_DOUBTS) declarations.set("display", { value: "none", important: true });
+      else declarations.set(name, declaration);
     }
     if (declarations.size > 0) for (const el of candidates) add(el, { ...rule, declarations, approximate: true });
   }

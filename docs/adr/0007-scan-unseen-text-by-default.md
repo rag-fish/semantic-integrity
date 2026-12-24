@@ -44,7 +44,7 @@ string in exactly one of three groups: *shown*, *exception* or *scanned*.
 | Other text, and the page `<title>` | shown, unless hidden by section 2 |
 
 - JSON values are read string by string, keys included, so one string is not
-  joined to the next.
+  joined to the next. A string with tags in it is also read without them.
 - Hidden elements with no shown text between them are also read as one text.
 - JSON-LD, `llms.txt` notes, `aria-hidden` text and AI-named tags are scanned as
   before. People may see the last two, but they do not count as shown here.
@@ -61,7 +61,7 @@ needs a list of ways to hide it. It covers the `hidden` attribute and:
 | Property | Hidden when |
 |---|---|
 | `display`, `visibility`, `content-visibility` | `none`; `hidden` or `collapse`; `hidden` |
-| `opacity` (also as a filter, or left by an animation), `font-size`, `transform`/`scale` | under 0.1, multiplied over nested elements; 1px or less; a scale factor under 0.1, multiplied likewise |
+| `opacity` (also as a filter, or left by an animation), `font-size`, `transform`/`scale`/`zoom` | under 0.1, multiplied over nested elements; 1px or less; a scale factor under 0.1, multiplied likewise |
 | Position, translation, indent, clip, zero height or width with `overflow: hidden` | as before in a `style` attribute; in sheets, when moved 300px or more |
 | `color` | transparent, or a contrast under 1.1:1 with the nearest declared background; white if none is declared |
 
@@ -151,6 +151,8 @@ read without their linked stylesheets.
 
 ## Not covered
 
+- Ways to hide text that the table in section 2 does not name, for example animations
+  that repeat, 3D scenes and blend modes
 - Styles set by scripts, sheets from other origins, sheets beyond the first
   five, and all linked sheets with `--file`
 - Text covered by another element, or on an image of the same color
