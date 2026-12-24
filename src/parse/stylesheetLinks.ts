@@ -1,4 +1,4 @@
-import * as cheerio from "cheerio";
+import { loadHtml } from "./loadHtml.js";
 
 /** Upper bound on linked stylesheets fetched per audit. */
 export const MAX_STYLESHEETS = 5;
@@ -10,7 +10,7 @@ export const MAX_STYLESHEETS = 5;
  * the work and to avoid fetching from hosts the operator did not target.
  */
 export function stylesheetUrls(html: string, pageUrl: string): string[] {
-  const $ = cheerio.load(html);
+  const $ = loadHtml(html);
   const origin = new URL(pageUrl).origin;
   const urls: string[] = [];
   $('link[rel~="stylesheet"][href]').each((_, el) => {

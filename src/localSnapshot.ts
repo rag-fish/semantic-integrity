@@ -1,5 +1,5 @@
-import * as cheerio from "cheerio";
 import { validateUrl } from "./fetch/fetchPage.js";
+import { loadHtml } from "./parse/loadHtml.js";
 import type { FetchedResource, PageSnapshot } from "./types.js";
 
 /** Site-level files supplied on the command line (bodies), shared by every page of a batch. */
@@ -49,7 +49,7 @@ export interface LocalPageUrl {
  * null. A relative canonical names a path but no origin, so it is ignored.
  */
 export function canonicalUrl(html: string): string | null {
-  const canonical = cheerio.load(html)('link[rel~="canonical"]').attr("href")?.trim();
+  const canonical = loadHtml(html)('link[rel~="canonical"]').attr("href")?.trim();
   if (!canonical || !/^https?:\/\//i.test(canonical)) return null;
   try {
     return validateUrl(canonical).toString();

@@ -318,7 +318,7 @@ export interface AiAccessReport {
  * Version of the JSON output shape (docs/json-output.md). Bump the major
  * version on breaking changes, the minor version on additions.
  */
-export const SCHEMA_VERSION = "2.3.0";
+export const SCHEMA_VERSION = "2.4.0";
 
 /** One non-visible layer as summarized in the report (text omitted). */
 export interface LayerSummary {

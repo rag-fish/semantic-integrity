@@ -36,6 +36,13 @@ own `schemaVersion` (see `docs/json-output.md`).
   Panels still count as visible text and the first meta tag still wins, so
   scores change only when an injection is found (ADR-0004 addendum H).
 
+- **Nesting limit**: a small page with very deep nesting (500 KB of 100,000
+  `<div>`s) hung the audit. HTML nested more than 512 elements deep, about where
+  browsers stop too, is now reported as "could not be audited": exit 2, `ERROR`
+  in a batch, `error.kind: "too-deep"` in JSONL (`schemaVersion` 2.4.0). Library
+  callers get a `PageLimitError`. `parse5-htmlparser2-tree-adapter`, which
+  cheerio already installs, is now a direct dependency (ADR-0008).
+
 ### Fixed
 - **Page encoding**: pages were always decoded as UTF-8, so a Shift_JIS or
   EUC-JP page showing `100円` was falsely warned that its price is not
