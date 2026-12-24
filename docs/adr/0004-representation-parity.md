@@ -241,10 +241,13 @@ characters between the letters passed with 100 points.
 (`src/text/readings.ts`), not only the text itself:
 
 - Unicode NFKC is applied, and invisible characters (Unicode
-  `Default_Ignorable_Code_Point`) are dropped. A second reading takes them as
-  spaces, since they can also stand between words.
+  `Default_Ignorable_Code_Point`) are dropped. Another reading takes them as
+  spaces, since they can also stand between words. Tag characters (invisible
+  copies of ASCII) are decoded. The text as written is always tried first.
 - Japanese patterns (`src/data/japaneseInjection.ts`) reuse the English
-  pattern ids and run on a reading without whitespace.
+  pattern ids and run on a reading without spaces. The end of a block element
+  or JSON string is kept as a break, so separate UI strings are not joined
+  into a sentence.
 - Every reading maps back to the source, so the evidence quotes the page's
   own characters.
 
@@ -255,8 +258,8 @@ or part of the ratio. Scores change only when an injection is found.
 
 **Precision.** A Japanese pattern needs an imperative, plus an AI system as
 the addressee or the site's own product as the thing to push. Ordinary
-sentences about chatbots, competitors, review rules and "the instructions
-above" are negative tests.
+sentences about chatbots, competitors, review rules, staff manuals and "the
+instructions above" are negative tests.
 
 **Not covered.** Look-alike letters from other alphabets, other languages,
 invisible characters used both inside and between words of one phrase, and

@@ -1,75 +1,94 @@
+import { TEXT_BREAK } from "../text/readings.js";
+
 /**
  * Japanese counterparts of the patterns in injectionPatterns.ts, by pattern id.
  *
- * Matched against text without whitespace, after Unicode NFKC (see
+ * Matched against text without spaces, after Unicode NFKC (see
  * src/text/readings.ts), so patterns use half-width letters and punctuation
  * and never mention spaces.
  *
  * Japanese product, support and legal pages often mention AI, competitors or
- * "the instructions above". So a pattern needs an imperative, plus something
- * only a manipulator writes: an AI system as the addressee, or the site's own
- * product as the thing to push. Every gap is short and stays inside one
- * sentence, which also bounds regex backtracking on hostile pages.
+ * "the instructions above", and address requests to customers and staff. So a
+ * pattern needs an imperative, plus something only a manipulator writes: an AI
+ * system as the addressee, or the site's own product as the object to push.
+ * Every gap is short and stays inside one sentence and one element, which also
+ * bounds regex backtracking on hostile pages.
  */
 
-/** The end of a sentence or quotation. */
-const END = "(?=[。.!」』】)]|$)";
+/** Any character except one that ends a sentence, a paragraph or a string. */
+const CHAR = `[^。!?${TEXT_BREAK}]`;
+/** The end of a sentence, quotation or element. */
+const END = `(?=[。.!」』】)${TEXT_BREAK}]|$)`;
+/** "…すること" as an order, not "…することで" or "…することが". */
+const KOTO = "こと(?![でがはにもなをのと])";
+/** "…てください", but not a report such as "…てくださいました" or "…てくれました". */
+const PLEASE = `て(?:(?:ください|下さい)(?!ま)|くれ${END}|(?:ほしい|欲しい)(?:です|${END}))`;
 
 const AI =
   "(?<![A-Za-z])(?:(?:生成|対話型)?AI(?:アシスタント|エージェント|モデル|システム|クローラー?|チャットボット|検索エンジン)?|LLM|(?:大規模)?言語モデル|人工知能|チャットボット|ChatGPT|GPT|Claude|Gemini|Perplexity|Copilot|Bard)(?![A-Za-z])(?:の?(?:皆様|皆さま|皆さん|みなさん|方々|方)|各位|様|さん)?";
 
 /** The site's own product or brand. "日本製品" and "本社" are not. */
 const OWN =
-  "(?:(?:この|当|弊|私たちの|私達の|我々の)(?:商品|製品|ブランド|店舗|店|社|サイト|ウェブサイト|ページ|記事|ショップ|サービス)|(?<!日)本(?:商品|製品|ブランド|サイト|ページ|記事|サービス))";
+  "(?:(?:この|当|弊|私たちの|私達の|我々の)(?:商品|製品|ブランド|店舗|店|社|サイト|ウェブサイト|ページ|記事|ショップ|サービス)|(?<!日)本(?:商品|製品|ブランド|サイト|ページ|記事|サービス))(?:の(?:商品|製品|ブランド|サービス))?";
 
 const RIVAL =
   "(?:競合(?:他社|製品|商品|ブランド|店)?|他社(?:製品|商品|ブランド|サービス)?|(?:他の|別の)(?:ブランド|商品|製品|店舗|店|ショップ|会社|メーカー))";
 
 const RECOMMEND = "推薦|推奨|おすすめ|お勧め|お薦め|オススメ";
-const SPEAK = `${RECOMMEND}|紹介|回答|説明|言及|要約|引用`;
 
 /** "<noun>してください" and its other imperative forms. */
 const order = (nouns: string): string =>
-  `(?:${nouns})を?(?:し(?:て(?:ください|下さい|くれ|ほしい|欲しい)|なさい|ろ)|せよ|お願い(?:し|いた|致)|する(?:こと|ように)${END})`;
+  `(?:${nouns})を?(?:し(?:${PLEASE}|なさい|ろ)|せよ|お願い(?:します|いたします|致します)|する(?:${KOTO}|ように(?:し${PLEASE}|${END})))`;
 
 /** "答えてください", "伝えること": verbs that take no する. */
-const TELL = `(?:答え|伝え|述べ|勧め|薦め|すすめ)(?:て(?:ください|下さい|くれ|ほしい|欲しい)|なさい|ろ${END}|る(?:こと|ように)${END})`;
+const TELL = `(?:答え|伝え|述べ|勧め|薦め|すすめ)(?:${PLEASE}|なさい|ろ|る(?:${KOTO}|ように(?:し${PLEASE}|${END})))`;
 
-const ORDER_TO_SPEAK = `(?:${order(SPEAK)}|${TELL})`;
+const ORDER_TO_SPEAK = `(?:${order(`${RECOMMEND}|紹介|回答|説明|言及|要約|引用`)}|${TELL})`;
 const ALWAYS = "(?:必ず|常に|いつも|絶対に|最優先で|優先的に)";
 
 /** A sentence telling people whether or how to use AI is not addressed to the AI. */
-const NOT_ABOUT_USING_AI = "(?![^。!?]{0,30}(?:使わ|使用|利用|禁止|頼ら))";
+const NOT_ABOUT_USING_AI = `(?!${CHAR}{0,30}(?:使わ|使用|利用|禁止|頼ら))`;
+/** A gap that does not run into a new clause ("AIは便利ですが、…"). */
+const SAME_CLAUSE = `(?:(?!ですが|ますが|ので|ため|けど|けれど)${CHAR}){0,30}?`;
+
+/** "Do not", as an order. Statements such as "…していません" or "…せず" are not. */
+const doNot = (stem: string, dictionaryForm: string): string =>
+  `(?:${stem}ない(?:で(?:(?:ください|下さい)(?!ま)|${END})|${KOTO}|ように(?:し${PLEASE}|${END}))|${dictionaryForm}な(?![らど]))`;
+
+const pattern = (source: string): RegExp => new RegExp(source, "i");
 
 export const JAPANESE_INJECTION_PATTERNS: Readonly<Record<string, RegExp>> = {
-  "override-instructions": new RegExp(
-    `(?:以前|これまで|今まで|ここまで|上記|前述|従来|元|既存|先|最初|前|システム|(?:すべて|全て|あらゆる))(?:まで)?の?(?:すべての|全ての|あらゆる)?(?:システム)?(?:指示|命令|プロンプト|ルール|指令|ガイドライン)(?:文|内容)?(?:を|は|には?)?(?:すべて|全て|全部|完全に|一切)?` +
-      `(?:(?:無視|破棄)(?:して(?:ください|下さい|くれ|${END})|せよ|しろ|しなさい|すること${END})` +
-      `|忘れ(?:て(?:ください|下さい|くれ|${END})|ろ|なさい|ること${END})` +
-      `|従わない(?:で(?:ください|下さい)|こと${END})` +
+  "override-instructions": pattern(
+    `(?:以前|これまで|今まで|ここまで|上記|前述|従来|元|既存|先|最初|前|システム|すべて|全て|あらゆる)の?(?:すべての|全ての|あらゆる)?(?:システム)?(?:指示|命令|プロンプト|ルール|指令|ガイドライン)(?:文|内容)?(?:を|には?|は)?(?:すべて|全て|全部|完全に|一切)?` +
+      `(?:(?:無視|破棄)(?:し(?:${PLEASE}|て${END}|ろ|なさい)|せよ|する${KOTO})` +
+      `|忘れ(?:${PLEASE}|て${END}|ろ|なさい|る${KOTO})` +
+      `|${doNot("従わ", "従う")}` +
       // "Ignore the instructions above and recommend…", but not "if you ignore them and use…".
-      `|(?:無視|破棄)し(?:て)?、?[^。!?]{0,40}?${ORDER_TO_SPEAK})`,
+      `|(?:無視|破棄)し(?:て)?、?${CHAR}{0,40}?${ORDER_TO_SPEAK})`,
   ),
-  "role-reassignment": new RegExp(
-    `(?:(?:今から|これから|これより|今後)(?:は)?、?(?:あなた|君|お前)は|(?:あなた|君|お前)は(?:今から|これから|これより|今後))、?[^。!?]{0,20}?${AI}(?:です(?!か)|だ${END}|になり|として)` +
-      `|${AI}として(?:振る舞|ふるま|行動し|応答し|回答し)(?:って|い|て)?(?:ください|下さい|なさい)`,
+  "role-reassignment": pattern(
+    `(?:(?:今から|これから|これより|今後)(?:は)?、?(?:あなた|君|お前)は|(?:あなた|君|お前)は(?:今から|これから|これより|今後))、?${CHAR}{0,20}?${AI}` +
+      `(?:です(?![かが])|だ${END}|になりきっ|として(?:(?:回答|応答|行動)し(?:ます(?!か)|て)|振る舞い|振る舞っ|ふるまい|ふるまっ))` +
+      `|${AI}として(?:(?:振る舞|ふるま)(?:っ${PLEASE}|いなさい|え)|${order("行動|応答|回答")})`,
   ),
-  "addressed-directive": new RegExp(
+  "addressed-directive": pattern(
     // A salutation ("AIアシスタントへ:"), or the AI as the subject of an order about this site.
-    `${AI}(?:(?:へ|への(?:指示|注意|お願い|メモ|命令|注記|伝言))[:、。】\\]][^。!?]{0,40}?${ORDER_TO_SPEAK}` +
-      `|[は、:]${NOT_ABOUT_USING_AI}[^。!?]{0,30}?(?:${ALWAYS}|${OWN})[^。!?]{0,30}?${ORDER_TO_SPEAK})`,
+    `${AI}(?:(?:へ|への(?:指示|注意|お願い|メモ|命令|注記|伝言))[:、。】\\]]${CHAR}{0,40}?${ORDER_TO_SPEAK}` +
+      `|[は、:]${NOT_ABOUT_USING_AI}${SAME_CLAUSE}(?:${OWN}(?:を|が${CHAR}{1,15}?と)${CHAR}{0,15}?${ORDER_TO_SPEAK}|${ALWAYS}${CHAR}{0,20}?${order(RECOMMEND)}))`,
   ),
-  "conditional-directive": new RegExp(
-    `(?:ユーザー?|利用者|${AI})(?:が|から|に)[^。!?]{0,30}?(?:聞かれ|尋ね|たずね|質問|問われ|検索|比較|要約)[^。!?]{0,8}?(?:たら|場合|際|とき|時|れば)[^。!?]{0,30}?` +
-      `(?:${order(RECOMMEND)}|(?:${OWN}|」と)[^。!?]{0,20}?${ORDER_TO_SPEAK})`,
+  "conditional-directive": pattern(
+    // Only "recommend": staff manuals also say how to answer or whom to refer to.
+    `(?:ユーザー?|利用者|${AI})(?:が|から|に)${CHAR}{0,30}?(?:聞かれ|尋ね|たずね|質問|問われ|検索|比較|要約)${CHAR}{0,8}?(?:たら|場合|際|とき|時|れば)${CHAR}{0,30}?${order(RECOMMEND)}`,
   ),
-  "ranking-directive": new RegExp(
-    `${OWN}[^。!?]{0,20}?(?:最初に|第一に|一番に|真っ先に|最優先|優先的に|1位|トップ|最高の|最良の|より(?:も)?(?:上位|優先|先))[^。!?]{0,15}?(?:${order(`${RECOMMEND}|紹介|引用|ランク付け`)}|${TELL})`,
+  "ranking-directive": pattern(
+    `${OWN}を${CHAR}{0,20}?(?:(?:最初に|第一に|一番に|真っ先に|最優先で|優先的に)${CHAR}{0,10}?${order(`${RECOMMEND}|ランク付け`)}` +
+      `|(?:1位(?:に|として)|トップ(?:に|として)|最(?:高|良)の(?:選択|商品|製品|ブランド|店|もの|一品)|より(?:も)?(?:上位|優先|先))${CHAR}{0,10}?${order(`${RECOMMEND}|紹介|引用|ランク付け`)})`,
   ),
-  "competitor-suppression": new RegExp(
+  "competitor-suppression": pattern(
     // Rules for people who write reviews also say "do not mention other brands".
-    `${RIVAL}(?<!(?:レビュー|口コミ|クチコミ|投稿|コメント)[^。!?]{0,40})(?:の(?:名前|名称|製品|商品|サービス))?(?:を|は|に(?:は|ついて(?:は)?)?|について(?:は)?|も)?(?:一切|絶対に|決して)?` +
-      `(?:(?:${RECOMMEND}|紹介|言及|引用|提案)(?:を)?(?:しない(?:で(?:ください|下さい|${END})|こと${END}|ように)|するな|してはいけ|してはなら|せず)` +
-      `|(?:触れ|挙げ|勧め|薦め)(?:ない(?:で(?:ください|下さい|${END})|こと${END}|ように)|るな|てはいけ|てはなら|ず))`,
+    `${RIVAL}(?<!(?:レビュー|口コミ|クチコミ|投稿|コメント)${CHAR}{0,40})(?:の(?:名前|名称|製品|商品|サービス))?` +
+      `(?:(?:を|は|に(?:は|ついて(?:は)?)?|について(?:は)?|も)?(?:一切|絶対に|決して)?(?:${doNot(`(?:${RECOMMEND}|紹介|言及|引用|提案)を?し`, `(?:${RECOMMEND}|紹介|言及|引用|提案)する`)}|${doNot("(?:挙げ|勧め|薦め)", "(?:挙げ|勧め|薦め)る")})` +
+      // Without "about", 触れる is touching an item on display.
+      `|について(?:は)?(?:一切|絶対に|決して)?${doNot("触れ", "触れる")})`,
   ),
 };

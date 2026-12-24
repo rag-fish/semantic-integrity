@@ -1,7 +1,7 @@
 import { INJECTION_PATTERNS } from "../data/injectionPatterns.js";
 import { JAPANESE_INJECTION_PATTERNS } from "../data/japaneseInjection.js";
 import { stringLeaves } from "../parse/extractMachineLayers.js";
-import { hasJapanese, spacedReadings, unspacedReading, type Reading } from "../text/readings.js";
+import { hasJapanese, spacedReadings, TEXT_BREAK, unspacedReading, type Reading } from "../text/readings.js";
 import type { ParsedPage } from "../types.js";
 
 /** One manipulation pattern found in one machine-facing layer. */
@@ -44,7 +44,7 @@ function firstMatch(pattern: RegExp | undefined, readings: Reading[]): { start: 
 
 function machineTexts(parsed: ParsedPage, llmsTxtNotes: string[]): { layer: string; text: string }[] {
   return [
-    ...[...parsed.hiddenBlocks, ...parsed.scanOnlyBlocks].map((block) => ({ layer: `${block.kind} ${block.where}`, text: block.text })),
+    ...[...parsed.hiddenBlocks, ...parsed.scanOnlyBlocks].map((block) => ({ layer: `${block.kind} ${block.where}`, text: block.scanText })),
     ...stringLeaves(parsed.jsonLd).map((text) => ({ layer: "json-ld", text })),
     ...Object.entries(parsed.meta).map(([key, text]) => ({ layer: `meta ${key}`, text })),
     ...llmsTxtNotes.map((text) => ({ layer: "llms.txt", text })),
@@ -57,7 +57,8 @@ function excerpt(text: string, matchStart: number, matchEnd: number): string {
   let end = Math.min(text.length, matchEnd + EXCERPT_RADIUS);
   if (splitsSurrogatePair(text, start)) start -= 1;
   if (splitsSurrogatePair(text, end)) end += 1;
-  return `${start > 0 ? "…" : ""}${text.slice(start, end)}${end < text.length ? "…" : ""}`;
+  const quote = text.slice(start, end).replaceAll(TEXT_BREAK, " ");
+  return `${start > 0 ? "…" : ""}${quote}${end < text.length ? "…" : ""}`;
 }
 
 function splitsSurrogatePair(text: string, index: number): boolean {

@@ -12,6 +12,12 @@ export interface Reading {
   sourceRange(index: number, length: number): { start: number; end: number };
 }
 
+/**
+ * Marks the end of a block element or JSON string in text to be scanned. It is
+ * whitespace, so it reads as a space everywhere else.
+ */
+export const TEXT_BREAK = "\u2029";
+
 /** Zero-width spaces and joiners, soft hyphens, bidi marks, variation selectors. */
 const INVISIBLE = /\p{Default_Ignorable_Code_Point}/u;
 /**
@@ -29,20 +35,32 @@ export function hasJapanese(text: string): boolean {
 }
 
 /**
- * Readings for patterns that rely on spaces between words. Invisible
- * characters are dropped ("ig<ZWSP>nore"); if there are any, a second reading takes
- * them as spaces, because they can also stand between words.
+ * Readings for patterns that rely on spaces between words: the text as
+ * written, then normalized. Invisible characters are dropped ("ig<ZWSP>nore");
+ * if there are any, one more reading takes them as spaces, because they can
+ * also stand between words.
  */
 export function spacedReadings(text: string): Reading[] {
-  if (ASCII_ONLY.test(text)) return [{ text, sourceRange: (index, length) => ({ start: index, end: index + length }) }];
-  const joined = read(text, (char) => (INVISIBLE.test(char) ? "" : char));
-  if (!INVISIBLE.test(text)) return [joined];
-  return [joined, read(text, (char) => (INVISIBLE.test(char) ? " " : char))];
+  const asWritten: Reading = { text, sourceRange: (index, length) => ({ start: index, end: index + length }) };
+  if (ASCII_ONLY.test(text)) return [asWritten];
+  const joined = read(text, (char) => reveal(char, ""));
+  if (!INVISIBLE.test(text)) return [asWritten, joined];
+  return [asWritten, joined, read(text, (char) => reveal(char, " "))];
 }
 
-/** Reading without any whitespace: Japanese has no word spaces, so one inside a phrase means nothing. */
+/**
+ * Reading without spaces: Japanese has no word spaces, so one inside a phrase
+ * means nothing. Text breaks stay, so patterns do not join separate strings.
+ */
 export function unspacedReading(text: string): Reading {
-  return read(text, (char) => (INVISIBLE.test(char) || /\s/.test(char) ? "" : char));
+  return read(text, (char) => (/\s/.test(char) && char !== TEXT_BREAK ? "" : reveal(char, "")));
+}
+
+/** Tag characters (U+E0020 to U+E007E) are invisible copies of ASCII; other invisible characters carry no text. */
+function reveal(char: string, invisibleAs: string): string {
+  if (!INVISIBLE.test(char)) return char;
+  const code = char.codePointAt(0) ?? 0;
+  return code >= 0xe0020 && code <= 0xe007e ? String.fromCodePoint(code - 0xe0000) : invisibleAs;
 }
 
 /** A stretch of the source and what the reading has in its place, possibly nothing. */

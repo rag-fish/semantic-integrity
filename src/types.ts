@@ -154,6 +154,8 @@ export type HiddenBlockKind =
 export interface HiddenBlock {
   kind: HiddenBlockKind;
   text: string;
+  /** `text` with TEXT_BREAK instead of a space where a block element or JSON string ends. For the injection scan. */
+  scanText: string;
   /** Short locator for the report, e.g. "div#promo". */
   where: string;
   /**

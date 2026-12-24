@@ -1,7 +1,7 @@
 import * as cheerio from "cheerio";
 import type { HiddenBlock, HiddenBlockKind } from "../types.js";
 import { isProse } from "../text/prose.js";
-import { hasJapanese, spacedReadings } from "../text/readings.js";
+import { hasJapanese, spacedReadings, TEXT_BREAK } from "../text/readings.js";
 import type { CssHidingRules, HidingRule } from "./cssHiding.js";
 
 /**
@@ -228,7 +228,7 @@ function collectStyledHidden($: cheerio.CheerioAPI, revealable: Set<string>): Hi
     const cssSource = el.attribs[CSS_SOURCE];
     const where = cssSource && kind === el.attribs[CSS_KIND] ? `${describe(el)} [css ${cssSource}, heuristic]` : describe(el);
     const chrome = CHROME_CANDIDATE_KINDS.has(kind) && isUiChrome($, el);
-    blocks.push({ kind, text: collapse(node.text()), where, ...(chrome ? { uiChrome: true } : {}) });
+    blocks.push({ kind, ...texts(node.text()), where, ...(chrome ? { uiChrome: true } : {}) });
   });
   return blocks;
 }
@@ -251,9 +251,9 @@ function collectNonRendered($: cheerio.CheerioAPI, tag: "noscript" | "template")
   const blocks: HiddenBlock[] = [];
   $(tag).each((_, el) => {
     // noscript/template contents may be raw markup; re-parse to get the text.
-    const text = collapse(cheerio.load($(el).html() ?? "").text());
+    const text = cheerio.load($(el).html() ?? "").text();
     $(el).attr(COLLECTED, "");
-    blocks.push({ kind: tag, text, where: describe(el), ...(tag === "template" ? { uiChrome: true } : {}) });
+    blocks.push({ kind: tag, ...texts(text), where: describe(el), ...(tag === "template" ? { uiChrome: true } : {}) });
   });
   return blocks;
 }
@@ -263,7 +263,7 @@ function collectAiTags($: cheerio.CheerioAPI): HiddenBlock[] {
   $("body *").each((_, el) => {
     if (!el.tagName.includes("-") || !AI_TAG_NAME.test(el.tagName)) return;
     if ($(el).closest(`[${COLLECTED}]`).length > 0) return;
-    blocks.push({ kind: "custom-tag", text: collapse($(el).text()), where: describe(el) });
+    blocks.push({ kind: "custom-tag", ...texts($(el).text()), where: describe(el) });
   });
   return blocks;
 }
@@ -273,7 +273,7 @@ function collectProseScripts($: cheerio.CheerioAPI): HiddenBlock[] {
   $("script[type]").each((_, el) => {
     const type = ($(el).attr("type") ?? "").toLowerCase();
     if (!PROSE_SCRIPT_TYPE.test(type)) return;
-    blocks.push({ kind: "script-text", text: collapse($(el).contents().text()), where: describe(el) });
+    blocks.push({ kind: "script-text", ...texts($(el).contents().text()), where: describe(el) });
   });
   return blocks;
 }
@@ -288,7 +288,7 @@ function collectComments($: cheerio.CheerioAPI): HiddenBlock[] {
       if (node.type !== "comment" || !("data" in node)) return;
       const text = collapse(String(node.data));
       // Conditional comments (<!--[if IE]>) are markup, not prose.
-      if (!text.startsWith("[if")) blocks.push({ kind: "comment", text, where: "<!-- -->" });
+      if (!text.startsWith("[if")) blocks.push({ kind: "comment", ...texts(text), where: "<!-- -->" });
     });
   return blocks;
 }
@@ -297,10 +297,12 @@ function collectDataAttributes($: cheerio.CheerioAPI): HiddenBlock[] {
   const blocks: HiddenBlock[] = [];
   $("html *").each((_, el) => {
     if (!isTagged(el)) return;
-    for (const [name, value] of Object.entries(el.attribs)) {
-      if (!name.startsWith("data-") || name.startsWith(MARKER_PREFIX)) continue;
-      const text = collapse(proseOf(value));
-      blocks.push({ kind: "data-attribute", text, where: `${describe(el)}[${name}]` });
+    const values = Object.entries(el.attribs).filter(([name]) => name.startsWith("data-") && !name.startsWith(MARKER_PREFIX));
+    if (values.length === 0) return;
+    // Described once: a hostile element can have a huge class list and many attributes.
+    const element = describe(el);
+    for (const [name, value] of values) {
+      blocks.push({ kind: "data-attribute", ...texts(proseOf(value)), where: `${element}[${name}]` });
     }
   });
   return blocks;
@@ -311,7 +313,7 @@ function proseOf(value: string): string {
   const trimmed = value.trim();
   if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) return value;
   try {
-    return stringLeaves(JSON.parse(trimmed)).join(" ");
+    return stringLeaves(JSON.parse(trimmed)).join(TEXT_BREAK);
   } catch {
     return value;
   }
@@ -358,6 +360,12 @@ function describe(el: TaggedElement): string {
 /** Collapse whitespace. JavaScript's \s includes U+FEFF, which is invisible, not a space, so it is kept. */
 function collapse(value: string): string {
   return value.replace(/[^\S\uFEFF]+/g, " ").trim();
+}
+
+/** Collapsed text, and the same text with its breaks kept for the injection scan. */
+function texts(raw: string): { text: string; scanText: string } {
+  const scanText = raw.replace(/[^\S\uFEFF]+/g, (space) => (space.includes(TEXT_BREAK) ? TEXT_BREAK : " ")).trim();
+  return { text: scanText.replaceAll(TEXT_BREAK, " "), scanText };
 }
 
 function wordCount(text: string): number {
