@@ -1,5 +1,6 @@
 import { parseColor, type Rgb, type Rgba } from "./cssColor.js";
 import { ANIMATION_DEFAULTS, mayHide, readShadow, splitWords, type Style, type Styles, type StyleValue } from "./cssCascade.js";
+import { splitCss } from "./cssSyntax.js";
 import type { DomElement } from "./dom.js";
 
 /**
@@ -203,11 +204,13 @@ function isFarAway(value: string): boolean {
   return /^-[\d.]+[sld]?v/.test(value) ? Number.parseFloat(value) <= -100 : toPixels(value) <= -MIN_OFFSET;
 }
 
+const PIXELS: ReadonlyMap<string, number> = new Map([["", 1], ["px", 1], ["pt", 4 / 3], ["in", 96], ["cm", 37.8], ["mm", 3.78], ["q", 0.945]]);
+
 /** NaN when it is not a plain length. */
 function toPixels(value: string): number {
   const [, size, unit = "px"] = /^(-?[\d.]+)([a-z]*)$/.exec(value) ?? [];
   if (size === undefined) return Number.NaN;
-  const factor = { "": 1, px: 1, pt: 4 / 3, in: 96, cm: 37.8, mm: 3.78, q: 0.945 }[unit];
+  const factor = PIXELS.get(unit);
   // Units of the window are at most 19.2px on the screens tried here; the others are about a letter.
   return Number(size) * (factor ?? (/^(?:[sld]?v|cq)/.test(unit) ? 19.2 : 16));
 }
@@ -311,6 +314,7 @@ const DARK_PAGE_INK: Ink = { ...PAGE_INK, text: [255, 255, 255], back: [18, 18, 
 const DARK_BUTTON_BACK: Rgb = [107, 107, 107];
 const DARK_FIELD_BACK: Rgb = [59, 59, 59];
 /** Browser defaults that do not inherit from the page. */
+const MARK_BACK: Rgb = [255, 255, 0];
 const BUTTON_BACK: Rgb = [239, 239, 239];
 const FIELD_BACK: Rgb = [255, 255, 255];
 const CONTROL_SIZE = 13.3;
@@ -336,6 +340,14 @@ function inkOf(el: DomElement, style: Style, outer: Ink): Ink {
   if (el.namespace?.endsWith("/svg")) return paintSvg(ink, style);
   const isLink = el.tagName === "a" && el.attribs["href"] !== undefined;
   if (isLink) ink = { ...ink, text: outer.link, invisible: false };
+  const scheme = declared(style.get("color-scheme"));
+  if (scheme !== undefined) ink = { ...ink, isDark: isOnlyDark(scheme) };
+  // Elements that browsers give a background.
+  if (el.tagName === "mark") ink = { ...ink, text: BLACK, back: MARK_BACK, invisible: false };
+  if (el.tagName === "dialog" || el.attribs["popover"] !== undefined) {
+    const { text, back } = ink.isDark ? DARK_PAGE_INK : PAGE_INK;
+    ink = { ...ink, text, back, invisible: false };
+  }
   if (CONTROL_TAGS.has(el.tagName)) {
     const isButton = el.tagName === "button" || /^(?:button|submit|reset)$/i.test(el.attribs["type"] ?? "");
     ink = {
@@ -381,13 +393,14 @@ function paintSvg(ink: Ink, style: Style): Ink {
 
 /** Thinner outlines, and shadows farther away, do not make a text readable. */
 const MIN_STROKE = 0.5;
+const MAX_SHADOWS = 10;
 
 function outlinesOf(style: Style, outer: Ink): readonly Rgb[] {
   const [width, shadow] = [declared(style.get("text-stroke-width")), declared(style.get("text-shadow"))];
   if (width === undefined && shadow === undefined) return outer.outlines;
   const colors: (string | undefined)[] = [];
   if (width !== undefined && (/^[a-z]+$/.test(width) || toPixels(width) >= MIN_STROKE)) colors.push(style.get("text-stroke-color")?.value);
-  for (const source of shadow?.split(/,(?![^()]*\))/) ?? []) {
+  for (const source of splitCss(shadow ?? "", ",").slice(0, MAX_SHADOWS)) {
     const { offsets = [], color } = readShadow(source.trim()) ?? {};
     if (offsets.every((offset) => Math.abs(toPixels(offset)) < MIN_OFFSET)) colors.push(color);
   }

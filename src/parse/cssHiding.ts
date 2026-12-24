@@ -72,10 +72,14 @@ export function parseSimpleSelector(source: string): SimpleSelector | null {
   };
 }
 
-function collectResponsiveShows(css: string, into: Set<string>): void {
+/** Real sheets nest a few conditions; a hostile one must not exhaust the stack. */
+const MAX_NESTING = 50;
+
+function collectResponsiveShows(css: string, into: Set<string>, depth = 0): void {
+  if (depth > MAX_NESTING) return;
   for (const block of splitBlocks(css)) {
     if (block.prelude.startsWith("@")) {
-      collectResponsiveShows(block.body, into);
+      collectResponsiveShows(block.body, into, depth + 1);
       continue;
     }
     const display = parseDeclarations(block.body).get("display");

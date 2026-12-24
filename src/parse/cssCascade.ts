@@ -22,6 +22,10 @@ const SCREENS = [[390, 844], [820, 1180], [1440, 900], [1920, 1080]] as const;
 const MATCH_BUDGET = 10_000_000;
 /** Declarations compared, over all elements, before only those that hide are read. */
 const CASCADE_BUDGET = 10_000_000;
+/** Characters that nested rules may repeat of their parents' selectors. */
+const NESTING_BUDGET = 1_000_000;
+/** Longer layer names, nested ones included, are not told apart. */
+const MAX_LAYER = 500;
 /** Longer values are left out, because reading them can take quadratic time. */
 const MAX_VALUE = 1_000;
 /** Longer nested selectors are read without their parents, longer media queries not at all. */
@@ -457,6 +461,7 @@ class StyleSheets {
   private readonly layers = new Map<string, number>();
   private readonly quirks: boolean;
   private isLinked = false;
+  private nestingBudget = NESTING_BUDGET;
   /** False when it depends on the screen or on an unread condition. */
   private isLayerOrderKnown = true;
 
@@ -542,6 +547,10 @@ class StyleSheets {
         return { ...block, approximate: outer.approximate || !SUPPORTED.test(condition.trim()) };
       case "layer": {
         const layer = [outer.layer, condition.trim() || `(${this.layers.size})`].filter(Boolean).join(".");
+        if (layer.length > MAX_LAYER) {
+          this.isLayerOrderKnown = false;
+          return { ...block, approximate: true };
+        }
         // It takes its place now, even if nothing in it matters here.
         this.registerLayer(layer, outer);
         return { ...block, layer };
@@ -566,7 +575,12 @@ class StyleSheets {
     const selector = prelude.replaceAll(COMMENT, "");
     if (parent === null) return { selector, approximate: false };
     if (parent.length + selector.length > MAX_PRELUDE) return { selector, approximate: true };
-    const parts = splitCss(selector, ",").map((part) => (part.includes("&") ? part.replaceAll("&", () => `:is(${parent})`) : `:is(${parent}) ${part}`));
+    const sources = splitCss(selector, ",");
+    // Every "&" and every selector in the list repeats the parent.
+    const added = (sources.length + selector.split("&").length) * parent.length;
+    if (added > 2 * MAX_PRELUDE || added > this.nestingBudget) return { selector, approximate: true };
+    this.nestingBudget -= added;
+    const parts = sources.map((part) => (part.includes("&") ? part.replaceAll("&", () => `:is(${parent})`) : `:is(${parent}) ${part}`));
     return { selector: parts.join(","), approximate: false };
   }
 
@@ -605,7 +619,7 @@ class StyleSheets {
 
   private registerLayer(name: string, { active, approximate }: Block): void {
     // Browsers do not see a layer in a block that does not apply.
-    if (!active.includes(true)) return;
+    if (!active.includes(true) || name.length > MAX_LAYER) return;
     if (!this.layers.has(name) && (approximate || active.includes(false))) this.isLayerOrderKnown = false;
     this.layerRank(name);
   }
@@ -706,7 +720,8 @@ function mediaFeature(part: string, isFirst: boolean, width: number, height: num
   }
   if (/^orientation ?: ?(?:portrait|landscape)$/.test(feature)) return feature.endsWith("portrait") === height >= width;
   const [name = "", value = ""] = feature.split(/ ?: ?/);
-  const [holds, others] = FEATURES[name] ?? [];
+  // The name is the page's: it can be "constructor".
+  const [holds, others] = Object.hasOwn(FEATURES, name) ? (FEATURES[name] ?? []) : [];
   return holds?.test(value) ? true : others?.test(value) ? false : null;
 }
 

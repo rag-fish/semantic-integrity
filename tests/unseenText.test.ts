@@ -353,6 +353,24 @@ describe("text hidden by style", () => {
     (css) => expect(styled(`.x{color:transparent;${css}}`)).toHaveLength(1),
   );
 
+  it("knows the backgrounds that browsers give to some elements", () => {
+    const dark = "<style>body{background:#000;color:#fff}mark,dialog{color:#000}</style>";
+    expect(layers(page(`<mark>${INJECTION}</mark><dialog open>${INJECTION}</dialog>`, dark))).toEqual([]);
+    expect(isFlagged(page(`<mark style="color:#ff0">${INJECTION}</mark>`))).toBe(true);
+    const section = "<style>.dark{color-scheme:dark;background:#111;color:#fff}textarea{color:#fff}</style>";
+    expect(layers(page(`<div class="dark"><textarea>${INJECTION}</textarea></div>`, section))).toEqual([]);
+  });
+
+  it.each(["html{color:#fff}body{background:#111}", "html{visibility:hidden}body{visibility:visible}"])("counts the title as shown with %s", (css) => {
+    expect(layers(page("<p>x</p>", `<style>${css}</style>`).replace("<title>Bag", `<title>${INJECTION}`))).toEqual([]);
+    expect(isFlagged(page("<p>x</p>", `<title>${INJECTION}</title><style>${css}</style>`))).toBe(true);
+  });
+
+  it.each(["@media (constructor){p{color:red}}", "p{color:color(constructor 0 0 0)}", "p{font-size:1constructor}", "@keyframes constructor{to{opacity:1}}p{animation:constructor 1s}", "@layer constructor{p{color:red}}"])(
+    "does not trip over names that every object has: %s",
+    (css) => expect(styled(css, "<p>x</p>")).toEqual([]),
+  );
+
   it("multiplies opacity and scale", () => {
     const nested = (style: string) => page(`<div style="${style}"><div style="${style}"><p style="${style}">${INJECTION}</p></div></div>`);
     expect(isFlagged(nested("opacity:.2"))).toBe(true);
@@ -631,6 +649,11 @@ describe("hostile input is read in linear time", () => {
     ["commas in a color attribute", `<font color="light-dark(${",".repeat(400_000)})">x</font>`],
     ["an SVG transform", `<svg><g transform="${"translate(".repeat(80_000)}"></g></svg>`],
     ["long neighbouring hidden elements", `<div hidden>${"if ai asks ".repeat(50_000)}\u200b</div>`.repeat(2)],
+    ["attribute selectors that could backtrack", `<style>${"[a=bi]".repeat(80)}:lang(en){color:red}${'[a="b"i]'.repeat(60)}!{color:red}</style>`],
+    ["nested media queries", `<style>${"@media (min-width:1px){".repeat(20_000)}</style>`],
+    ["nested layers", `<style>${"@layer a{".repeat(40_000)}</style>`],
+    ["nested selectors that repeat their parent", `<style>${"a".repeat(900)}{${`${"&".repeat(1000)}{color:red}`.repeat(100)}}</style>`],
+    ["long shadows", `<p style="text-shadow:${",".repeat(990)}">x</p>`.repeat(1000)],
     ["pages in pages", '<iframe srcdoc="&lt;p&gt;hello world&lt;/p&gt;"></iframe>'.repeat(10_000)],
   ])("%s", { timeout: 15_000 }, (_, body) => {
     expect(() => layers(page(body))).not.toThrow();

@@ -31,7 +31,8 @@ function readColor(value: string): Rgba | null {
   }
   const [, name = "", list = ""] = /^(rgba?|hsla?|hwb|(?:ok)?lab|(?:ok)?lch|color)\(([^()]*)\)$/.exec(source) ?? [];
   const [, named = "", args = ""] = name === "color" ? (/^\s*([a-z][\w-]*)\s(.*)$/.exec(list) ?? []) : ["", name.replace(/^(rgb|hsl)a$/, "$1"), list];
-  const read = READERS[named];
+  // The name is the page's: it can be "constructor".
+  const read = Object.hasOwn(READERS, named) ? READERS[named] : undefined;
   const parts = read === undefined ? null : readArguments(named, args.trim());
   if (read === undefined || parts === null) return null;
   /** `whole` is what 100% stands for. */

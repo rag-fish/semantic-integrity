@@ -26,7 +26,8 @@ export type ReadSelector = Selector | "invalid";
 
 const NAME = "-{0,2}(?:[a-z_\\u0080-\\uffff]|\\\\[^])(?:[\\w\\u0080-\\uffff-]|\\\\[^])*";
 const PLAIN_PART =
-  `[.#]${NAME}|\\[ ?${NAME} ?(?:[~|^$*]?= ?(?:"[^"\\\\]*"|'[^'\\\\]*'|${NAME}) ?(?:[is] ?)?)?\\]|` +
+  // The flag after an unquoted value needs a space, or it could also be read as part of the value.
+  `[.#]${NAME}|\\[ ?${NAME} ?(?:[~|^$*]?= ?(?:(?:"[^"\\\\]*"|'[^'\\\\]*') ?(?:[is] ?)?|${NAME}(?: (?:[is] ?)?)?))?\\]|` +
   ":(?:hover|focus|focus-within|focus-visible|active|visited|target|checked|disabled|required|link|any-link|root|empty|(?:first|last|only)-(?:child|of-type))(?![\\w(-])|" +
   ":nth-(?:last-)?(?:child|of-type)\\( ?(?:odd|even|\\d+|[+-]?\\d*n(?: ?[+-] ?\\d+)?) ?\\)";
 const COMBINATOR = "(?: ?[>+~] ?| )";

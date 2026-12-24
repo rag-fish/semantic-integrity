@@ -216,6 +216,8 @@ class Collector {
       if (type === "panel") return isTabPanel(inner) && openable.has(inner);
       // What is drawn, and what is hidden for a reason of its own, is read on its own.
       if (type === "svg") return /^(?:text|foreignObject)$/.test(inner.tagName) || NEVER_DRAWN.has(inner.tagName) || hiding.has(inner);
+      // The page title is shown in the tab, whatever the style of <html>.
+      if (type === "text" && inner.tagName === "head") return true;
       return type === "text" && !closed.has(inner) && !textHidden.has(inner);
     };
     const whole = textOf(el, (inner) => {
