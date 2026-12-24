@@ -114,7 +114,7 @@ Some readings go wrong the other way and scan text that people do see:
   or content under `[v-cloak]`: the audit runs no scripts
 - a shown passage repeated as Markdown with a link in it, or as Markdown outside JSON (`text/markdown`, `data-*`)
 - a shown Markdown heading `## System: …` in JSON with text on the next line, without a blank line between
-- a placeholder that a rule hides for one breakpoint only, or that another rule shows again
+- a placeholder that a rule hides for one breakpoint or while there is text only, or that another rule shows again
 - text that an `animation` shorthand with a calculated time (`calc(.1s * 3)`) fades in
 - a white placeholder in a dark field, and white text that a `filter` makes visible (`drop-shadow()`, `invert()`)
 - text of less than 0.07rem on a page with a much larger root font size: `rem` is read as 16px
@@ -205,6 +205,7 @@ read without their linked stylesheets.
 
 ## Not covered
 
+- A word of which a part is inside a `<noscript>` or `<iframe>` (`pre<noscript>vious</noscript>`)
 - Ways to hide text that the table in section 2 does not name, for example animations
   that repeat, 3D scenes and blend modes
 - Styles set by scripts, sheets that an `onload` other than `this.media='all'` loads or switches off, sheets from other origins, sheets beyond the first

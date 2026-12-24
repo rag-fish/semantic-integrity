@@ -99,6 +99,7 @@ class Collector {
   readonly unseen: UnseenText[] = [];
   readonly shown: string[] = [];
   private readonly seen = new Set<string>();
+  private readonly parsed = new Map<string, DomNode>();
   private placeholderHidden: ReadonlySet<DomElement> = new Set();
 
   /** For all pages inside this one together. The layers parse <noscript> again, with the budget of the page. */
@@ -267,7 +268,7 @@ class Collector {
         } else if (!isMarkupRead(unit.el)) {
           const shownInside = this.readUnit(unit, hiding, openable, textHidden);
           // What an <svg> does not draw is hidden element by element.
-          const pieces = unit.type === "svg" ? shownInside : piecesOf(unit, new Set(shownInside));
+          const pieces = unit.type === "svg" ? shownInside : piecesOf(unit, new Set(shownInside), (html) => this.textInMarkup(html, isOutOfText));
           for (const piece of pieces.reverse()) stack.push(piece);
         }
       }
@@ -317,9 +318,8 @@ class Collector {
       this.add(label, textOf(root, (inner) => inner !== root && (unseenInside.has(inner) || shown.has(inner) || isCode(inner))), undefined, undefined, true);
     }
     // As the layers read it: with the text of <noscript> and the like in its place, and without less of what is hidden.
-    this.add(label, textWithMarkup(el, (inner) => shown.has(inner)), undefined, undefined, true);
-    const isHiddenByItself = (inner: DomElement) => inner !== el && !["aria-hidden", null].includes(hiddenKind(inner.attribs, undefined));
-    this.add(label, textWithMarkup(el, (inner) => shown.has(inner) || isHiddenByItself(inner)), undefined, undefined, true);
+    this.add(label, this.textWithMarkup(el, (inner) => shown.has(inner)), undefined, undefined, true);
+    this.add(label, this.textWithMarkup(el, (inner) => shown.has(inner) || (inner !== el && isOutOfText(inner))), undefined, undefined, true);
     return shownInside;
   }
 
@@ -343,7 +343,7 @@ class Collector {
     if (el.tagName === "script" && isDataScript(el)) {
       const isJsonLd = (el.attribs["type"] ?? "").trim().toLowerCase() === "application/ld+json";
       this.addData(() => (isJsonLd ? "json-ld" : `script-text ${element()}`), rawText(el));
-    } else if (RAW_MARKUP.has(el.tagName)) {
+    } else if (isRawMarkup(el)) {
       this.readPage(() => `${labelOfUndrawn(el)} ${element()}`, rawText(el), pageDepth);
     }
     for (const [name, value] of Object.entries(el.attribs)) {
@@ -365,6 +365,26 @@ class Collector {
     else for (const text of strings) this.addData(where, text, depth + 1);
   }
 
+  /** Parsed once: hidden elements are read with what is in it, too. */
+  private parseMarkup(html: string): DomNode | undefined {
+    const root = this.parsed.get(html) ?? loadHtml(html, this.copyBudget).root()[0];
+    if (root !== undefined) this.parsed.set(html, root);
+    return root;
+  }
+
+  /** The text of raw markup. The breaks around it make it a passage of its own, which people may be shown elsewhere. */
+  private textInMarkup(written: string, isLeftOut: (el: DomElement) => boolean, depth = 0): string {
+    const html = withoutBreaks(written);
+    const root = depth < MAX_PAGE_DEPTH && /[<&]/.test(html) ? this.parseMarkup(html) : undefined;
+    return `${TEXT_BREAK}${root === undefined ? html : this.textWithMarkup(root, isLeftOut, depth + 1)}${TEXT_BREAK}`;
+  }
+
+  /** Like textOf, with the text of <noscript> and the like in its place. */
+  private textWithMarkup(root: DomNode, isLeftOut: (el: DomElement) => boolean, depth = 0): string {
+    const read = (data: string, parent: unknown) => (isRawMarkup(parent) ? this.textInMarkup(data, isLeftOut, depth) : data);
+    return collapse(indexTextWithBreaks(root, (el) => isLeftOut(el) || (isCode(el) && !isRawMarkup(el)), read)(root), true);
+  }
+
   /**
    * A page in an attribute or raw element: nothing in it counts as shown.
    * All parsing of page HTML outside parsePage happens here.
@@ -372,7 +392,7 @@ class Collector {
   private readPage(where: () => string, html: string, pageDepth: number): void {
     const text = withoutBreaks(html);
     if (text.trim().length < MIN_LENGTH) return;
-    const root = pageDepth < MAX_PAGE_DEPTH && /[<&]/.test(text) ? loadHtml(text, this.copyBudget).root()[0] : undefined;
+    const root = pageDepth < MAX_PAGE_DEPTH && /[<&]/.test(text) ? this.parseMarkup(text) : undefined;
     if (root === undefined) {
       this.add(where, collapse(text), undefined, "string");
       return;
@@ -383,7 +403,7 @@ class Collector {
     for (const node of unseenInside.size === 0 ? [] : [root, ...unseenInside]) {
       this.add(where, textOf(node, (inner) => inner !== node && (unseenInside.has(inner) || isCode(inner))), undefined, undefined, true);
     }
-    this.add(where, textWithMarkup(root, () => false), undefined, undefined, true);
+    this.add(where, this.textWithMarkup(root, () => false), undefined, undefined, true);
     this.readMarkup(root, new Set(), pageDepth + 1);
   }
 }
@@ -394,7 +414,7 @@ function htmlAnd(elements: DomElement[], root: DomNode): DomElement[] {
 }
 
 /** The text of an unseen element, and in their places the elements inside it that are shown after all. */
-function piecesOf({ el, label }: Unit, shownInside: ReadonlySet<DomElement>): (DomElement | Piece)[] {
+function piecesOf({ el, label }: Unit, shownInside: ReadonlySet<DomElement>, textInMarkup: (html: string) => string): (DomElement | Piece)[] {
   const pieces: (DomElement | Piece)[] = [];
   let texts: string[] = [];
   const endPiece = () => {
@@ -412,7 +432,8 @@ function piecesOf({ el, label }: Unit, shownInside: ReadonlySet<DomElement>): (D
       const edge = edgeOf(node);
       if (edge !== "") texts.push(edge);
       if (edge !== "") stack.push(edge);
-      if (!isCode(node)) pushChildren(stack, node);
+      if (isRawMarkup(node)) texts.push(textInMarkup(rawText(node)));
+      else if (!isCode(node)) pushChildren(stack, node);
     } else {
       // The contents of a <template>.
       pushChildren(stack, node);
@@ -422,32 +443,14 @@ function piecesOf({ el, label }: Unit, shownInside: ReadonlySet<DomElement>): (D
   return pieces;
 }
 
-/** Markup without comments, scripts and styles. One without an end keeps the rest, which costs one search at most. */
-function withoutCode(html: string): string {
-  // Only ASCII: other letters can change their length.
-  const lower = html.replace(/[A-Z]+/g, (letters) => letters.toLowerCase());
-  const parts: string[] = [];
-  let kept = 0;
-  const starts = /<!--|<(script|style)(?![\w-])/g;
-  for (let start = starts.exec(lower); start !== null; start = starts.exec(lower)) {
-    const end = start[1] === undefined ? "-->" : `</${start[1]}>`;
-    const at = lower.indexOf(end, starts.lastIndex);
-    if (at === -1) break;
-    parts.push(html.slice(kept, start.index));
-    kept = starts.lastIndex = at + end.length;
-  }
-  return parts.join("") + html.slice(kept);
+/** <noscript> and the like, whose content the parser kept as one string. In an <svg> it is read as elements. */
+function isRawMarkup(node: unknown): boolean {
+  return node !== null && isElement(node as DomNode) && RAW_MARKUP.has((node as DomElement).tagName) && !(node as DomElement).namespace?.endsWith("/svg") && !(node as DomElement).namespace?.endsWith("/MathML");
 }
 
-/** Markup that the parser kept as a string, as text. */
-function textInMarkup(html: string): string {
-  return decodeEntities(withoutCode(html).replace(TAG, (_, name: string) => (/^br$/i.test(name) ? " " : BREAKING_TAGS.has(name.toLowerCase()) ? TEXT_BREAK : "")));
-}
-
-/** Like textOf, with the text of <noscript> and the like in its place. */
-function textWithMarkup(root: DomNode, isLeftOut: (el: DomElement) => boolean): string {
-  const read = (data: string, parent: unknown) => (isElement(parent as DomNode) && RAW_MARKUP.has((parent as DomElement).tagName) ? textInMarkup(data) : data);
-  return collapse(indexTextWithBreaks(root, (el) => isLeftOut(el) || (isCode(el) && !RAW_MARKUP.has(el.tagName)), read)(root), true);
+/** Hidden for a reason of its own, or never drawn: it can stand in the middle of a phrase. */
+function isOutOfText(el: DomElement): boolean {
+  return el.tagName === "template" || !["aria-hidden", null].includes(hiddenKind(el.attribs, undefined));
 }
 
 /** Unseen for its name or attributes, whatever is around it. */
@@ -478,7 +481,7 @@ function edgeOf(el: DomElement): string {
 
 function isCode(el: DomElement): boolean {
   // Data scripts are read on their own, and so is markup kept as a string.
-  return el.tagName === "script" || el.tagName === "style" || RAW_MARKUP.has(el.tagName);
+  return el.tagName === "script" || el.tagName === "style" || isRawMarkup(el);
 }
 
 function isMarkupRead(el: DomElement): boolean {

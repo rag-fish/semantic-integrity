@@ -789,7 +789,6 @@ const HIDDEN: Declarations = new Map([["display", { value: "none", important: tr
 /** The states a field can have when the page has loaded, in terms of attributes. */
 function atLoad(selector: string): string {
   return selector
-    .replace(/:not\(\s*:placeholder-shown\s*\)/gi, '[value]:not([value=""])')
     .replace(/:focus-within(?![\w-])/gi, ":has([autofocus])")
     .replace(/:focus(?:-visible)?(?![\w-])/gi, "[autofocus]")
     .replace(/:disabled(?![\w-])/gi, ":is([disabled], fieldset[disabled] *)");
