@@ -40,6 +40,7 @@ check "build" 0 "" npm run --silent build
 CLI=(node dist/cli.js)
 DEMO=examples/demo
 
+check "--version matches package.json" 0 "$(node -p 'require("./package.json").version')" "${CLI[@]}" --version
 check "clean page passes" 0 "LLM Readiness Score: 100/100" "${CLI[@]}" --file $DEMO/clean.html
 check "injected page trips the gate" 0 "INTEGRITY FAIL" "${CLI[@]}" --file $DEMO/injected.html
 check "--min-score fails the build" 1 "" "${CLI[@]}" --file $DEMO/injected.html --min-score 70
