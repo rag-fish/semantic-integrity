@@ -1,6 +1,6 @@
 # ADR-0009: Pages that make the parser copy too much markup are not audited
 
-- **Status:** Proposed. No code until the owner approves it.
+- **Status:** Accepted
 - **Date:** 2026-12-24
 
 ## Context
@@ -74,10 +74,10 @@ The new `kind` is an addition. `schemaVersion` stays 2.4.0 if this ships in
 
 ## Why 1,000,000
 
-**It stops the attacks early.** With a prototype, every page in the table was
-refused in under 1 s, using at most 333 MB.
+**It stops the attacks early.** With the built CLI, every page in the first table
+is refused in under 1 s, using at most 341 MB.
 
-**Pages just under it stay affordable:**
+**Pages just under it stay affordable** (measured with the prototype):
 
 | Page | Size | Time | Memory |
 |---|---|---|---|
@@ -94,18 +94,26 @@ finished with a 2 GB heap.
 - 8 full public pages had **no copies**: two Japanese Wikipedia articles (up to
   4.3 MB), digital.go.jp, caa.go.jp, a SourceForge and a RubyGems listing, and
   two Node.js API pages (up to 416,446 elements).
+- 1,797 pages from three Common Crawl archives (2024 to 2026) had at most 90
+  copies and **2,620 characters**. 77 of them had any. 163 looked like shop pages
+  (cart or product markup); their most was 954 characters. 29 of those looked
+  like product listings, with at most 653.
+- Two Rakuten Ichiba pages (up to 1,782 elements) and two listing pages of a
+  practice bookshop had none.
 - 299 test files from two open-source scraping packages had at most 8 copies,
   208 characters. 291 of them are short breadcrumb fragments, not whole pages.
 - A sloppy but honest page has room: 5 `<font>` tags with 3 attributes each,
   never closed, before 5,000 paragraphs, comes to 675,000.
 
-**Not measured: e-commerce listing pages.** The shops we tried were not
-reachable from the test environment. A listing with many products is not at risk
-for its size, because written tags do not count. It would need formatting tags
-that stay open across thousands of blocks.
+**Not measured:** Amazon Japan and Uniqlo refused the request, and we did not work
+around that. The largest crawled shop page was 1.4 MB. A bigger listing is not at
+risk for its size, because written tags do not count. It would need formatting
+tags that stay open across thousands of blocks.
 
-**Cost on normal pages:** none measurable on the 4.3 MB article (158 ms either
-way). The worst case, 5 MB of `<b>x</b>`, parses in 0.83 s instead of 0.66 s.
+**Effect on normal pages:** the JSON output for 1,804 of the pages above (the
+Common Crawl and shop pages) is identical before and after. The added time is
+not measurable on the 4.3 MB article (158 ms either way). The worst case, 5 MB
+of `<b>x</b>`, parses in 0.83 s instead of 0.66 s.
 
 ## What it covers
 
@@ -135,7 +143,7 @@ way). The worst case, 5 MB of `<b>x</b>`, parses in 0.83 s instead of 0.66 s.
 - **Ignore the copies and audit the rest.** The audited tree would no longer be
   what the HTML standard describes, and text could land in the wrong place.
 
-## Needs the owner's decision
+## Approved by the owner
 
 1. Counting copied markup instead of elements.
 2. The limit of 1,000,000 characters.

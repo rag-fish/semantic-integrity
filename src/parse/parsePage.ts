@@ -3,7 +3,7 @@ import type { Heading, ParsedPage, RenderingHint, WebMcpSignals } from "../types
 import { parseCssHidingRules } from "./cssHiding.js";
 import { addSpaceAfter, allElements, BLOCK_ELEMENTS, indexText, rawText, removeElements, type DomElement } from "./dom.js";
 import { extractHiddenBlocks, extractMeta } from "./extractMachineLayers.js";
-import { loadHtml } from "./loadHtml.js";
+import { loadHtml, newCopyBudget } from "./loadHtml.js";
 import { extractReferencePriceTexts } from "./referencePrices.js";
 
 /** Below this visible word count, body text is considered "thin". */
@@ -21,7 +21,8 @@ export interface ParseOptions {
 
 export function parsePage(html: string, options: ParseOptions = {}): ParsedPage {
   // TEXT_BREAK is this parser's own marker, so a page must not be able to write it.
-  const $ = loadHtml(html.replace(/\u2029|&#(?:0*8233(?!\d)|x0*2029(?![\da-f]));?/gi, " "));
+  const copyBudget = newCopyBudget();
+  const $ = loadHtml(html.replace(/\u2029|&#(?:0*8233(?!\d)|x0*2029(?![\da-f]));?/gi, " "), copyBudget);
   const elements = allElements($);
 
   const title = textOrNull(elements.filter("head > title").first().text());
@@ -44,7 +45,7 @@ export function parsePage(html: string, options: ParseOptions = {}): ParsedPage 
   // so the visible text below is what a person actually sees.
   const inlineCss = elements.filter("style").toArray().map(rawText);
   const cssRules = parseCssHidingRules([...inlineCss, ...(options.stylesheets ?? [])]);
-  const { hiddenBlocks, scanOnlyBlocks } = extractHiddenBlocks($, cssRules);
+  const { hiddenBlocks, scanOnlyBlocks } = extractHiddenBlocks($, cssRules, copyBudget);
 
   removeElements(allElements($).filter("script, style, noscript, template"));
   const visibleElements = allElements($);

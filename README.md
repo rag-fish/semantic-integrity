@@ -300,8 +300,9 @@ is in [`docs/json-output.md`](docs/json-output.md).
 Exit codes (one page): `0` audited, `1` below `--min-score` (or
 `--fail-under`), `2` a usage error or the page could not be audited. Code 2 comes with a message naming the cause: DNS failure, refused
 or reset connection, TLS/certificate error, timeout, an HTTP status of 400 or
-above, a page over the size limit (default 5 MB), or HTML nested more than 512
-elements deep.
+above, a page over the size limit (default 5 MB), HTML nested more than 512
+elements deep, or unclosed tags that make the parser copy more than 1,000,000
+characters of markup.
 
 ## Authorized audits
 
