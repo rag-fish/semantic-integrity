@@ -138,6 +138,10 @@ describe("hostile input is read in linear time", () => {
     expect(layers(page(`${quote}<img title="— ${quote.repeat(40_000)}">`))).toEqual([]);
   });
 
+  it("reads raw markup with many unclosed comments once", { timeout: 15_000 }, () => {
+    expect(layers(page(`<div hidden><noscript>${"<!--<script <style>".repeat(200_000)}</noscript></div>`))).toEqual([]);
+  });
+
   it("does not build a long run of line breaks from tags and entities", { timeout: 15_000 }, () => {
     expect(layers(page(`<!-- x${"<b>&#10;".repeat(300_000)}x -->`))).toEqual([]);
   });

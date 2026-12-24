@@ -317,10 +317,9 @@ class Collector {
       this.add(label, textOf(root, (inner) => inner !== root && (unseenInside.has(inner) || shown.has(inner) || isCode(inner))), undefined, undefined, true);
     }
     // As the layers read it: with the text of <noscript> and the like in its place, and without less of what is hidden.
-    const isLeftOutOfLayers = (inner: DomElement) => shown.has(inner) || (isCode(inner) && !RAW_MARKUP.has(inner.tagName));
-    this.add(label, withoutTags(textOf(el, isLeftOutOfLayers)), undefined, undefined, true);
+    this.add(label, textWithMarkup(el, (inner) => shown.has(inner)), undefined, undefined, true);
     const isHiddenByItself = (inner: DomElement) => inner !== el && !["aria-hidden", null].includes(hiddenKind(inner.attribs, undefined));
-    this.add(label, withoutTags(textOf(el, (inner) => isLeftOutOfLayers(inner) || isHiddenByItself(inner))), undefined, undefined, true);
+    this.add(label, textWithMarkup(el, (inner) => shown.has(inner) || isHiddenByItself(inner)), undefined, undefined, true);
     return shownInside;
   }
 
@@ -384,6 +383,7 @@ class Collector {
     for (const node of unseenInside.size === 0 ? [] : [root, ...unseenInside]) {
       this.add(where, textOf(node, (inner) => inner !== node && (unseenInside.has(inner) || isCode(inner))), undefined, undefined, true);
     }
+    this.add(where, textWithMarkup(root, () => false), undefined, undefined, true);
     this.readMarkup(root, new Set(), pageDepth + 1);
   }
 }
@@ -422,8 +422,32 @@ function piecesOf({ el, label }: Unit, shownInside: ReadonlySet<DomElement>): (D
   return pieces;
 }
 
-function withoutTags(text: string): string {
-  return decodeEntities(text.replace(TAG, (_, name: string) => (BREAKING_TAGS.has(name.toLowerCase()) ? TEXT_BREAK : "")));
+/** Markup without comments, scripts and styles. One without an end keeps the rest, which costs one search at most. */
+function withoutCode(html: string): string {
+  // Only ASCII: other letters can change their length.
+  const lower = html.replace(/[A-Z]+/g, (letters) => letters.toLowerCase());
+  const parts: string[] = [];
+  let kept = 0;
+  const starts = /<!--|<(script|style)(?![\w-])/g;
+  for (let start = starts.exec(lower); start !== null; start = starts.exec(lower)) {
+    const end = start[1] === undefined ? "-->" : `</${start[1]}>`;
+    const at = lower.indexOf(end, starts.lastIndex);
+    if (at === -1) break;
+    parts.push(html.slice(kept, start.index));
+    kept = starts.lastIndex = at + end.length;
+  }
+  return parts.join("") + html.slice(kept);
+}
+
+/** Markup that the parser kept as a string, as text. */
+function textInMarkup(html: string): string {
+  return decodeEntities(withoutCode(html).replace(TAG, (_, name: string) => (/^br$/i.test(name) ? " " : BREAKING_TAGS.has(name.toLowerCase()) ? TEXT_BREAK : "")));
+}
+
+/** Like textOf, with the text of <noscript> and the like in its place. */
+function textWithMarkup(root: DomNode, isLeftOut: (el: DomElement) => boolean): string {
+  const read = (data: string, parent: unknown) => (isElement(parent as DomNode) && RAW_MARKUP.has((parent as DomElement).tagName) ? textInMarkup(data) : data);
+  return collapse(indexTextWithBreaks(root, (el) => isLeftOut(el) || (isCode(el) && !RAW_MARKUP.has(el.tagName)), read)(root), true);
 }
 
 /** Unseen for its name or attributes, whatever is around it. */
