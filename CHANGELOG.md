@@ -15,6 +15,15 @@ own `schemaVersion` (see `docs/json-output.md`).
   and bidirectional controls as `\uXXXX` too; parsing it still returns the
   exact page text.
 
+### Fixed
+- **Page encoding**: pages were always decoded as UTF-8, so a Shift_JIS or
+  EUC-JP page showing `100円` was falsely warned that its price is not
+  visible. The declared encoding is now honored in browser order: byte order
+  mark, `Content-Type` header, `<meta>` (first 64 KiB), then UTF-8. Unknown
+  labels are skipped. `--file`, `--stdin` and batches follow the same rules
+  without the header, so a file re-encoded to UTF-8 must not keep an old
+  `<meta charset>`.
+
 ## [0.2.1] — 2026-12-05
 
 Tuning from offline (`--file`) runs on saved product pages of five brands.

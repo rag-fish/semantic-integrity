@@ -1,3 +1,4 @@
+import { decodeHtml } from "../parse/decodeHtml.js";
 import { allLinks, parseLlmsTxt } from "../parse/parseLlmsTxt.js";
 import { stylesheetUrls } from "../parse/stylesheetLinks.js";
 import type { FetchedResource, LinkCheck, LlmsTxtResult, PageSnapshot } from "../types.js";
@@ -138,7 +139,8 @@ async function fetchHtml(url: URL, request: PageRequest): Promise<FetchedPage> {
       await response.body?.cancel();
       throw httpStatusError(url, response.status, response.statusText);
     }
-    const html = await readCapped(response, url, request.maxBytes);
+    const body = await readCapped(response, url, request.maxBytes);
+    const html = decodeHtml(body, response.headers.get("content-type"));
     return { finalUrl: response.url || url.toString(), statusCode: response.status, html };
   } catch (error) {
     throw classifyFetchError(error, url, request.timeoutMs);
@@ -147,14 +149,14 @@ async function fetchHtml(url: URL, request: PageRequest): Promise<FetchedPage> {
   }
 }
 
-/** Read the body as UTF-8, aborting as soon as it exceeds maxBytes. */
-async function readCapped(response: Response, url: URL, maxBytes: number): Promise<string> {
+/** Read the body, aborting as soon as it exceeds maxBytes. */
+async function readCapped(response: Response, url: URL, maxBytes: number): Promise<Uint8Array> {
   const declared = Number(response.headers.get("content-length"));
   if (Number.isFinite(declared) && declared > maxBytes) {
     await response.body?.cancel();
     throw tooLargeError(url, maxBytes);
   }
-  if (response.body === null) return "";
+  if (response.body === null) return new Uint8Array();
 
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -169,7 +171,7 @@ async function readCapped(response: Response, url: URL, maxBytes: number): Promi
     }
     chunks.push(value);
   }
-  return new TextDecoder("utf-8").decode(Buffer.concat(chunks));
+  return Buffer.concat(chunks);
 }
 
 async function fetchStylesheets(
