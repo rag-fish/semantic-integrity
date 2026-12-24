@@ -11,6 +11,13 @@ Each pattern is reproduced by a minimal synthetic fixture in
 `tests/fixtures/realworld/`; no third-party HTML is in the repository.
 
 ### Fixed
+- **Page encoding**: pages were always decoded as UTF-8, so a Shift_JIS or
+  EUC-JP page showing `100円` was falsely warned that its price is not
+  visible. The declared encoding is now honored in browser order: byte order
+  mark, `Content-Type` header, `<meta>` (first 64 KiB), then UTF-8. Unknown
+  labels are skipped. `--file`, `--stdin` and batches follow the same rules
+  without the header, so a file re-encoded to UTF-8 must not keep an old
+  `<meta charset>`.
 - **Price normalization** (heuristic): full-width yen signs, digits and
   punctuation (`￥５４，８００（税込）`) are normalized (Unicode NFKC) before
   matching, so they compare equal to `¥54,800`, `54,800円`, JSON-LD

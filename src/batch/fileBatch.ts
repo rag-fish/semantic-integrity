@@ -1,6 +1,7 @@
 import { readFileSync, statSync } from "node:fs";
 import { auditSnapshot } from "../index.js";
 import { canonicalUrl, localSnapshot, type LocalPageUrl, type LocalSiteFiles } from "../localSnapshot.js";
+import { decodeHtml } from "../parse/decodeHtml.js";
 import type { PageFile } from "./collectFiles.js";
 import type { BatchItem } from "./tally.js";
 import { urlForFile } from "./urlForFile.js";
@@ -30,7 +31,7 @@ export function* auditFiles(files: PageFile[], options: FileBatchOptions): Gener
         yield fileError(file.path, "too-large", `${size} bytes exceeds the ${options.maxBytes} byte limit (--max-bytes)`);
         continue;
       }
-      const html = readFileSync(file.path, "utf8");
+      const html = decodeHtml(readFileSync(file.path));
       const pageUrl = batchPageUrl(file, html, options.baseUrl);
       if (pageUrl === null) {
         yield fileError(file.path, "skipped", NO_PAGE_URL);
@@ -74,7 +75,7 @@ export function assertOneOrigin(files: PageFile[], maxBytes: number, siteOptions
 function readCanonical(file: PageFile, maxBytes: number): string | null {
   try {
     if (statSync(file.path).size > maxBytes) return null;
-    return canonicalUrl(readFileSync(file.path, "utf8"));
+    return canonicalUrl(decodeHtml(readFileSync(file.path)));
   } catch {
     return null;
   }

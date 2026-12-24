@@ -19,6 +19,7 @@ import {
   type LocalPageUrl,
   type LocalSiteFiles,
 } from "./localSnapshot.js";
+import { decodeHtml } from "./parse/decodeHtml.js";
 import { batchBlockedGuidance, blockedGuidance } from "./report/renderFetchError.js";
 import { renderJson } from "./report/renderJson.js";
 import { renderText } from "./report/renderText.js";
@@ -188,14 +189,14 @@ async function auditOne(targets: string[], opts: CliOptions): Promise<AuditResul
     if (opts.file || targets.length > 0) {
       throw new UsageError("--stdin reads the page from standard input; give no target and no --file");
     }
-    const html = await readStdin(opts.maxBytes ?? DEFAULT_MAX_PAGE_BYTES);
+    const html = decodeHtml(await readStdin(opts.maxBytes ?? DEFAULT_MAX_PAGE_BYTES));
     return auditLocal(html, opts, operatorUrl(opts), "http://localhost/stdin.html");
   }
   const [target] = targets;
   if (target === undefined) throw new UsageError("missing target: a URL, files with --file, or --stdin");
   if (opts.file) {
     return auditLocal(
-      readFileSync(target, "utf8"),
+      decodeHtml(readFileSync(target)),
       opts,
       operatorUrl(opts, target),
       `http://localhost/${basename(target)}`,
@@ -260,8 +261,8 @@ function reportFailure(error: unknown, target: string | undefined): void {
   process.stderr.write(lines.join("\n") + "\n");
 }
 
-/** All of standard input as UTF-8, refusing more than maxBytes. */
-async function readStdin(maxBytes: number): Promise<string> {
+/** All of standard input, refusing more than maxBytes. */
+async function readStdin(maxBytes: number): Promise<Buffer> {
   if (process.stdin.isTTY) {
     throw new UsageError("--stdin expects HTML piped in, e.g. curl -s <url> | semantic-integrity --stdin --url <url>");
   }
@@ -275,7 +276,7 @@ async function readStdin(maxBytes: number): Promise<string> {
     }
     chunks.push(buffer);
   }
-  return Buffer.concat(chunks).toString("utf8");
+  return Buffer.concat(chunks);
 }
 
 function collect(value: string, previous: string[]): string[] {
