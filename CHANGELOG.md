@@ -14,6 +14,12 @@ own `schemaVersion` (see `docs/json-output.md`).
   and error messages now show them as `\uXXXX`. JSON output writes DEL, C1
   and bidirectional controls as `\uXXXX` too; parsing it still returns the
   exact page text.
+- **Forged parser markers**: the parser kept notes on page elements as
+  `data-semantic-integrity-*` attributes, which a page could write itself to
+  keep hidden AI instructions out of the injection scan or to drop visible
+  text from the audit. That state now lives outside the DOM, and those
+  attributes are scanned like any other `data-*`. `<meta name="constructor">`
+  and `<meta name="__proto__">` are no longer skipped either.
 
 ### Fixed
 - **Page encoding**: pages were always decoded as UTF-8, so a Shift_JIS or
