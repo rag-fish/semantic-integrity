@@ -83,7 +83,8 @@ is refused in under 1 s, using at most 341 MB.
 |---|---|---|---|
 | Just under the limit | 103 KB | 3.5 s | 1.1 GB |
 | The same, filled up to 5 MB with ordinary elements | 5 MB | 10.5 s | 2.3 GB |
-| The same markup inside 18 nested `<template>`s (slowest found) | 104 KB | 19 s | 3.3 GB |
+| The first page's markup inside 18 nested `<template>`s | 104 KB | 19 s | 3.3 GB |
+| 480 unclosed `<b>` and 250 `<p>` inside 18 nested `<template>`s (slowest found) | 4.5 KB | 46 s | 1.2 GB with a 2 GB heap |
 | For comparison: 5 MB of `<p>x`, no copies | 5 MB | 16 s | 3.9 GB |
 
 Node uses more memory when more is free. The second and third pages also
@@ -123,7 +124,7 @@ of `<b>x</b>`, parses in 0.83 s instead of 0.66 s.
 | The same with many or very long attributes | covered |
 | Many attributes on one element (50,000: 6.8 s) | **not covered**: nothing is copied |
 | Large pages without copies (5 MB: up to 3.9 GB when memory is free) | not covered: bounded by `--max-bytes` |
-| Markup inside nested `<template>`s, parsed again at each level | not covered, except that copies in it are limited |
+| Markup inside nested `<template>`s, parsed again at each level | **not covered**, except that copies in it are limited. This is the most serious shape left: 4.5 KB took 46 s, about as long as before this limit |
 | Unclosed CSS comments, nested `@media`, many prices, many stylesheet links | not covered: not HTML parsing |
 
 ## Alternatives
