@@ -23,7 +23,7 @@ the network layer and the pure analysis core.
 Normalized, network-free view of the HTML:
 `title`, `metaDescription`, `canonicalUrl`, `robots`, `headings[]`,
 `visibleText` (hidden elements excluded), `hiddenBlocks[]`
-(`{ kind, text, where }`), `meta` (lowercased name/property → content),
+(`{ kind, text, where }`), `meta` (lowercased name/property → content; first tag wins),
 `jsonLd[]` (untyped until validated), `faqVisible`, `renderingHint`
 (`{ likelyClientRendered, signals[] }` — a conservative CSR/SPA heuristic),
 `webMcp` (static WebMCP signals).

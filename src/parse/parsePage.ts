@@ -38,7 +38,7 @@ export function parsePage(html: string, options: ParseOptions = {}): ParsedPage 
   const webMcp = collectWebMcpSignals($, elements);
 
   addSpaceAfter($, elements.filter(BLOCK_ELEMENTS));
-  const meta = extractMeta($);
+  const { meta, repeatedMeta } = extractMeta($);
   // Collects machine-facing blocks and removes the hidden ones from the DOM,
   // so the visible text below is what a person actually sees.
   const inlineCss = elements.filter("style").toArray().map(rawText);
@@ -64,6 +64,7 @@ export function parsePage(html: string, options: ParseOptions = {}): ParsedPage 
     hiddenBlocks,
     scanOnlyBlocks,
     meta,
+    repeatedMeta,
     jsonLd,
     faqVisible,
     renderingHint,

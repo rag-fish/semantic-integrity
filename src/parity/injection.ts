@@ -21,14 +21,29 @@ const EXCERPT_RADIUS = 60;
  */
 export function scanForInjection(parsed: ParsedPage, llmsTxtNotes: string[]): InjectionHit[] {
   const hits: InjectionHit[] = [];
-  for (const { layer, text, japaneseOnly } of machineTexts(parsed, llmsTxtNotes)) {
-    // Breaks are spaces to the English patterns, one of which matches at a line start.
-    const spaced = japaneseOnly ? [] : spacedReadings(text.replaceAll(TEXT_BREAK, " "));
-    const unspaced = hasJapanese(text) ? [unspacedReading(text)] : [];
-    for (const { id, description, pattern } of INJECTION_PATTERNS) {
-      const range = firstMatch(pattern, spaced) ?? firstMatch(JAPANESE_INJECTION_PATTERNS[id], unspaced);
-      if (range) hits.push({ patternId: id, description, layer, excerpt: excerpt(text, range.start, range.end) });
+  for (const machineText of machineTexts(parsed, llmsTxtNotes)) {
+    const { layer, wholeText, nestedTexts = [] } = machineText;
+    const own = scan(machineText);
+    const found = [...own.values()];
+    if (wholeText !== undefined && wholeText !== machineText.text) {
+      // Report only a phrase that takes both parts: the nested blocks are scanned as layers themselves.
+      const nested = new Set(nestedTexts.flatMap((text) => [...scan({ text }).keys()]));
+      for (const [id, hit] of scan({ text: wholeText })) if (!own.has(id) && !nested.has(id)) found.push(hit);
     }
+    hits.push(...found.map((hit) => ({ ...hit, layer })));
+  }
+  return hits;
+}
+
+/** The first match of every pattern in one text, by pattern id. */
+function scan({ text, japaneseOnly }: Pick<MachineText, "text" | "japaneseOnly">): Map<string, Omit<InjectionHit, "layer">> {
+  const hits = new Map<string, Omit<InjectionHit, "layer">>();
+  // Breaks are spaces to the English patterns, one of which matches at a line start.
+  const spaced = japaneseOnly ? [] : spacedReadings(text.replaceAll(TEXT_BREAK, " "));
+  const unspaced = hasJapanese(text) ? [unspacedReading(text)] : [];
+  for (const { id, description, pattern } of INJECTION_PATTERNS) {
+    const range = firstMatch(pattern, spaced) ?? firstMatch(JAPANESE_INJECTION_PATTERNS[id], unspaced);
+    if (range) hits.set(id, { patternId: id, description, excerpt: excerpt(text, range.start, range.end) });
   }
   return hits;
 }
@@ -47,14 +62,22 @@ interface MachineText {
   layer: string;
   text: string;
   japaneseOnly?: boolean | undefined;
+  wholeText?: string | undefined;
+  nestedTexts?: string[] | undefined;
 }
 
 function machineTexts(parsed: ParsedPage, llmsTxtNotes: string[]): MachineText[] {
   return [
     ...parsed.hiddenBlocks.map((block) => blockText(block)),
-    ...parsed.scanOnlyBlocks.map((block) => ({ ...blockText(block), japaneseOnly: block.japaneseOnly })),
+    ...parsed.scanOnlyBlocks.map((block) => ({
+      ...blockText(block),
+      japaneseOnly: block.japaneseOnly,
+      wholeText: block.wholeText,
+      nestedTexts: block.nestedTexts,
+    })),
     ...stringLeaves(parsed.jsonLd).map((text) => ({ layer: "json-ld", text: text.replaceAll(TEXT_BREAK, " ") })),
     ...Object.entries(parsed.meta).map(([key, text]) => ({ layer: `meta ${key}`, text })),
+    ...parsed.repeatedMeta.map(({ key, content }) => ({ layer: `meta ${key}`, text: content })),
     ...llmsTxtNotes.map((text) => ({ layer: "llms.txt", text })),
   ];
 }

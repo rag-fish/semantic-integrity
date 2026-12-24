@@ -28,6 +28,13 @@ own `schemaVersion` (see `docs/json-output.md`).
   text from the audit. That state now lives outside the DOM, and those
   attributes are scanned like any other `data-*`. `<meta name="constructor">`
   and `<meta name="__proto__">` are no longer skipped either.
+- **Tab panels and repeated meta tags**: hidden AI instructions passed when
+  the hidden element carried `role="tabpanel"`, or when they sat in the second
+  of two meta tags with the same name. A hidden tab panel that no tab or
+  control on the page opens is now scanned for injection, and so is every
+  repeat of a meta name or property.
+  Panels still count as visible text and the first meta tag still wins, so
+  scores change only when an injection is found (ADR-0004 addendum H).
 
 ### Fixed
 - **Page encoding**: pages were always decoded as UTF-8, so a Shift_JIS or

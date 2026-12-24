@@ -269,3 +269,47 @@ following order.
 invisible characters used both inside and between words of one phrase, a
 block element inside a Japanese phrase, and
 polite requests without an imperative.
+
+## Addendum H (0.2.2): tab panels without a control, repeated meta tags
+
+`role="tabpanel"` alone kept a hidden element in the visible layer, which the
+injection scan never reads. One attribute was enough to hide an instruction.
+A second `<meta>` with an existing name was dropped the same way, because the
+first one wins.
+
+**Decision (heuristic).**
+
+- A hidden tab panel stays in the visible layer: inactive tabs are content
+  people can reach, and many sites connect them in script. When nothing on the
+  page points to its id (`aria-controls`, `data-target`, `data-bs-target`, or
+  a link whose fragment is the id), its text is also scanned for injection.
+  Scripts, styles and hidden parts with a control of their own are left out.
+- Panels are not scanned either when their widget, the nearest element around
+  them that contains tabs, has a shown and labelled tab for every panel: a
+  `role="tab"`, or a button, link or label that a panel names in
+  `aria-labelledby`. Docusaurus and others write no ids or `aria-controls` in the HTML.
+  Panels with a control are not counted, nor are tabs that point to a panel.
+  Tabs inside a hidden element only count for the panels in it.
+- The first `<meta>` of a name is still the page's value for every check.
+  Later ones with another content are scanned for injection.
+
+Neither adds a layer, a claim or words to the ratio, so a score changes only
+when an injection is found.
+
+**Precision.** A page that quotes an injection inside an inactive tab is not
+flagged when its tab is in the HTML. It is flagged when the tabs themselves are
+created by script, when they are radio buttons without roles, or when a panel
+without a tab sits in the same widget. Principle 3 of PRODUCT.md (precision over recall) decided
+this: a page can add a visible tab to pass, as it can add a link.
+
+A panel with `aria-hidden="true"` is scanned as an `aria-hidden` block, as
+before, even with a control, unless an attribute or inline style hides it. An
+`aria-hidden` element or AI-named tag inside a scanned panel is reported for
+both, as nested `aria-hidden` elements are.
+
+**Not covered.** The scan asks whether the HTML has a tab or control, not
+whether it works. A page can still add a link or `aria-controls` that names the
+hidden element, anywhere in the HTML; add a tab, or have spare ones such as
+filter tabs around the panel; use a label that shows nothing; or give an element hidden by CSS a class such as `menu` or the
+role `dialog`, `menu` or `tooltip`. Meta tags with an empty `property`, or with
+only `itemprop` or `http-equiv`, are not read.
