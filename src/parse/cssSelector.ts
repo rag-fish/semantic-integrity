@@ -8,11 +8,15 @@ import { COMMENT, endOfString, FOREIGN, scanCss, splitCss } from "./cssSyntax.js
 export interface Selector {
   /** For cheerio. */
   text: string;
+  /** The same text as compounds with the combinators between them: " ", " > ", " ~ " or " + ". */
+  parts: readonly string[];
   /** Part of it could not be evaluated and was dropped: it may match too much. */
   approximate: boolean;
   specificity: number;
   /** The most telling name of the element it is about: "tag.class", "#id", "tag" or "*". */
   key: string;
+  /** The same for the compounds before it, all of which must be on the page. */
+  outerKeys: readonly string[];
   /** The key says it all. */
   simple: boolean;
   /** It matches nothing when the page loads. */
@@ -59,6 +63,14 @@ const STATE =
   /^(?:host|host-context|hover|focus|focus-within|focus-visible|active|visited|target|target-within|fullscreen|-webkit-full-screen|modal|popover-open|user-invalid|user-valid|autofill|-webkit-autofill|picture-in-picture)$/;
 /** cheerio agrees with browsers on these. */
 const EVALUATED = /^(?:root|empty|(?:first|last|only)-(?:child|of-type)|nth-(?:last-)?(?:child|of-type)|checked|disabled|required|link|any-link)$/;
+/**
+ * cheerio walks the page for these, which can take quadratic time. Not covered:
+ * an option that is selected because it is the first.
+ */
+const SPELLED_OUT: ReadonlyMap<string, string> = new Map([
+  ["checked", ":is(input[type=radio i][checked],input[type=checkbox i][checked],option[selected])"],
+  ["disabled", ":is(button,input,select,textarea,optgroup,option,fieldset)[disabled]"],
+]);
 /** Valid, but not evaluated here. */
 const NOT_EVALUATED =
   /^(?:defined|lang|dir|scope|enabled|optional|read-only|read-write|placeholder-shown|default|indeterminate|in-range|out-of-range|valid|invalid|playing|paused|seeking|muted|open|current|past|future|state|-webkit-any-link)$/;
@@ -66,6 +78,7 @@ const NOT_EVALUATED =
 export function readSelector(source: string, quirks: boolean, depth = 0): ReadSelector {
   const css = source.replaceAll(COMMENT, "").trim();
   const text: string[] = [];
+  const outerKeys: string[] = [];
   let approximate = false;
   let specificity = 0;
   let never = false;
@@ -81,6 +94,7 @@ export function readSelector(source: string, quirks: boolean, depth = 0): ReadSe
     if (!isOpen && combinator !== "") {
       if (text.length === 0) return false;
       text.push(combinator);
+      outerKeys.push(`${tag}${name}` || "*");
       isSimple = false;
       combinator = "";
       tag = "";
@@ -180,7 +194,7 @@ export function readSelector(source: string, quirks: boolean, depth = 0): ReadSe
   }
   if (!isOpen && !never) return "invalid";
   endCompound();
-  return { text: text.join("").trim(), approximate, specificity, key: `${tag}${name}` || "*", simple: isSimple && !quirks && !approximate, never, customOnly };
+  return { text: text.join("").trim(), parts: text, approximate, specificity, key: `${tag}${name}` || "*", outerKeys, simple: isSimple && !quirks && !approximate, never, customOnly };
 }
 
 type Pseudo = { text: string; approximate: boolean; specificity: number; never?: boolean; customOnly?: boolean };
@@ -216,6 +230,8 @@ function readPseudo(word: string, args: string | null, quirks: boolean, depth: n
   }
   if (STATE.test(word)) return never;
   if (EVALUATED.test(word)) {
+    const written = SPELLED_OUT.get(word);
+    if (written !== undefined) return args === null ? { text: written, approximate: false, specificity: CLASS } : "invalid";
     if (!word.startsWith("nth-")) return args === null ? { text: `:${word}`, approximate: false, specificity: CLASS } : "invalid";
     if (args === null) return "invalid";
     const formula = args.trim().toLowerCase();

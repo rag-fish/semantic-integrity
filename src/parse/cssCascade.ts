@@ -2,7 +2,7 @@ import type * as cheerio from "cheerio";
 import { parseColor } from "./cssColor.js";
 import { isPlainSelector, readSelector, type Selector } from "./cssSelector.js";
 import { cleanCss, COMMENT, hasForeignSpace, scanCss, splitCss } from "./cssSyntax.js";
-import type { DomElement } from "./dom.js";
+import { isElement, type DomElement } from "./dom.js";
 
 /**
  * Which declarations apply to an element, for the injection scan only
@@ -20,8 +20,10 @@ import type { DomElement } from "./dom.js";
 const SCREENS = [[390, 844], [820, 1180], [1440, 900], [1920, 1080]] as const;
 /** Element tests, weighted by how far a selector may walk, before rules count as matching. */
 const MATCH_BUDGET = 10_000_000;
-/** Declarations compared, over all elements, before only those that hide are read. */
-const CASCADE_BUDGET = 10_000_000;
+/** The part of it that one rule may take. */
+const RULE_BUDGET = 2_000_000;
+/** Declarations compared, over all elements, before the rest of the elements count as hidden. */
+const CASCADE_BUDGET = 5_000_000;
 /** Declarations copied for elements with uncertain rules and a style of their own, before such elements count as hidden. */
 const COPY_BUDGET = 2_000_000;
 /** Characters that nested rules may repeat of their parents' selectors. */
@@ -279,9 +281,10 @@ function addDeclaration(into: Declarations, source: string): void {
 
 /** The value a declaration gives to a property; null for one that browsers may drop, or that is not read here. */
 function longhand(property: string, name: string, value: string): string | null {
-  if (SUBSTITUTED.test(value) || GLOBAL_KEYWORD.test(value)) return value;
+  if (property.endsWith("animation") && !GLOBAL_KEYWORD.test(value)) return animationPart(name, value) ?? (SUBSTITUTED.test(value) ? value : null);
   const isPlain = (part: string) => (PLAIN[name] ?? NEVER).test(part);
-  if (property.endsWith("animation")) return animationPart(name, value);
+  if (SUBSTITUTED.test(value) || GLOBAL_KEYWORD.test(value)) return value;
+  if (property.startsWith("animation-")) return isPlain(value) ? firstAnimations(value) : null;
   if (property === "font") return plainNumbers(FONT.exec(value)?.[1] ?? null);
   if (property === "flex-flow") return /^(?:(?:row|column|wrap|nowrap)(?:-reverse)? ?){1,2}$/.test(value) ? (/(?:row|column)(?:-reverse)?/.exec(value)?.[0] ?? "row") : null;
   if (property === "flex") {
@@ -356,9 +359,27 @@ const BACKGROUND_WORD = only(
   `none|left|right|top|bottom|center|cover|contain|auto|repeat(?:-x|-y)?|no-repeat|space|round|scroll|fixed|local|(?:border|padding|content)-box|text|[,/]|${LENGTH}`,
 );
 
+/** Of a longer list, only the first ones are read. */
+const MAX_ANIMATIONS = 20;
+
+function firstAnimations(value: string): string {
+  const list = value.length < 2 * MAX_ANIMATIONS ? [] : splitCss(value, ",");
+  return list.length > MAX_ANIMATIONS ? list.slice(0, MAX_ANIMATIONS).join(",") : value;
+}
+
+/** The shorthand is asked for each of its longhands in turn. */
+let lastAnimations: { value: string; parts: ReadonlyMap<string, string>[] | null } = { value: "", parts: null };
+
 /** One longhand of the animation shorthand, for each animation in the list. */
 function animationPart(name: string, value: string): string | null {
-  const parts: string[] = [];
+  if (lastAnimations.value !== value) lastAnimations = { value, parts: readAnimations(value) };
+  return lastAnimations.parts?.slice(0, MAX_ANIMATIONS).map((found) => found.get(name) ?? ANIMATION_DEFAULTS[name] ?? "auto").join(",") ?? null;
+}
+
+function readAnimations(value: string): ReadonlyMap<string, string>[] | null {
+  const parts: ReadonlyMap<string, string>[] = [];
+  /** Browsers accept any value with a variable in it, and calc() around one stands for a time. */
+  const hasVariable = SUBSTITUTED.test(value);
   for (const source of splitCss(value, ",")) {
     const found = new Map<string, string>();
     for (const word of source.match(/[\w-]+\((?:[^()]|\([^()]*\))*\)|"[^"]*"|\S+/g) ?? []) {
@@ -368,14 +389,15 @@ function animationPart(name: string, value: string): string | null {
       else {
         const part = ["animation-duration", "animation-delay", "animation-iteration-count", "animation-direction", "animation-fill-mode", "animation-play-state"].find(fits);
         if (part !== undefined) found.set(part, lower);
+        else if (hasVariable && /^(?:var|env|calc)\(/.test(lower)) found.set(found.has("animation-duration") ? "animation-delay" : "animation-duration", lower);
         else if (!found.has("animation-name") && PLAIN["animation-name"]?.test(word)) found.set("animation-name", word);
         else return null;
       }
     }
     if (found.size === 0) return null;
-    parts.push(found.get(name) ?? ANIMATION_DEFAULTS[name] ?? "auto");
+    parts.push(found);
   }
-  return parts.join(",");
+  return parts;
 }
 /** What a longhand is when nothing sets it. */
 export const ANIMATION_DEFAULTS: Readonly<Record<string, string>> = {
@@ -805,8 +827,10 @@ export function resolveStyles($: cheerio.CheerioAPI, elements: DomElement[], she
     const rulesKey = matched.map((rule) => rule.order).join();
     let byRules = known.get(rulesKey);
     if (byRules === undefined) {
-      byRules = budget > 0 ? variants(matched) : withoutBudget(matched);
-      budget -= matched.length * byRules.length * (byRules[0]?.length ?? 1);
+      byRules = budget > 0 ? variants(matched) : SCREENS.map(() => HIDDEN_STYLES);
+      let styles = 0;
+      for (const distinct of new Set(byRules)) styles += distinct.length;
+      budget -= matched.reduce((sum, { declarations }) => sum + declarations.size, 0) * styles;
       known.set(rulesKey, byRules);
     }
     const hints = presentationOf(el);
@@ -823,13 +847,6 @@ export function resolveStyles($: cheerio.CheerioAPI, elements: DomElement[], she
     return styles;
   };
   return { stylesOf, animations, hidesPlaceholders };
-}
-
-/** With only the declarations that hide. An uncertain rule must not win over a sure one, so elements that have some count as hidden. */
-function withoutBudget(matched: StyleRule[]): readonly (readonly Style[])[] {
-  const sure = matched.filter((rule) => !rule.approximate);
-  const styles = sure.length < matched.length ? HIDDEN_STYLES : [cascade(sure, { onlyHiding: true })];
-  return SCREENS.map(() => styles);
 }
 
 /** Declarations to copy for one more element with these uncertain styles; 0 when there is only one style. */
@@ -903,14 +920,12 @@ function asFirst(rule: StyleRule): StyleRule {
 interface CascadeOptions {
   /** Take unusual values at their place, not only where there is no other. */
   withDoubt?: boolean;
-  onlyHiding?: boolean;
 }
 
-function cascade(rules: StyleRule[], { withDoubt = false, onlyHiding = false }: CascadeOptions = {}): Style {
+function cascade(rules: StyleRule[], { withDoubt = false }: CascadeOptions = {}): Style {
   const winners = new Map<string, StyleValue & { rule: StyleRule; isDoubtful: boolean }>();
   for (const rule of rules) {
     for (const [written, { value, important }] of rule.declarations) {
-      if (onlyHiding && !mayHide(written, value)) continue;
       const isDoubtful = written.endsWith(DOUBT);
       const name = isDoubtful ? written.slice(0, -1) : written;
       const current = winners.get(name);
@@ -924,9 +939,6 @@ function cascade(rules: StyleRule[], { withDoubt = false, onlyHiding = false }: 
       if (wins) winners.set(name, { value, important, rule, isDoubtful, selector: rule.source });
     }
   }
-  // Any display can give an inline element a size, which the rest may take away.
-  const rule = onlyHiding && !winners.has("display") ? rules.find(({ declarations }) => declarations.has("display") || declarations.has(`display${DOUBT}`)) : undefined;
-  if (rule !== undefined) winners.set("display", { value: "block", important: false, rule, isDoubtful: true, selector: rule.source });
   return winners;
 }
 
@@ -958,18 +970,19 @@ function matchRules($: cheerio.CheerioAPI, elements: DomElement[], rules: StyleR
   const index = indexElements(elements, quirks);
   // cheerio splits class names at spaces that browsers take for letters.
   const isMisread = elements.some((el) => hasForeignSpace(`${el.attribs["class"] ?? ""}${el.attribs["id"] ?? ""}`));
-  const places = placesOf(elements);
-  const page = pageSizeOf(elements, places);
+  const page = pageSizeOf(elements);
   let budget = MATCH_BUDGET;
   /** Values that counted as matching without a test, by property and kind of element. */
   const assumed = new Map<string, Set<string>>();
   for (const rule of rules) {
-    const { key, simple, text, customOnly } = rule.selector;
+    const { key, outerKeys, simple, parts, customOnly } = rule.selector;
     const known = index.get(key) ?? [];
     const candidates = customOnly ? known.filter((el) => el.tagName.includes("-")) : known;
-    if (candidates.length === 0) continue;
-    if (budget > 0) budget -= simple ? candidates.length : matchCost(text, candidates, places, page, budget);
-    const matched = budget <= 0 ? null : simple ? candidates : filterBySelector($, candidates, text);
+    if (candidates.length === 0 || !outerKeys.every((outer) => index.has(outer))) continue;
+    const limit = Math.min(budget, RULE_BUDGET);
+    const { matched, cost } = limit <= 0 ? { matched: null, cost: 0 } : simple ? { matched: candidates, cost: candidates.length } : matchSelector($, parts, candidates, page, limit);
+    // One expensive rule must not use up the budget of the others.
+    budget -= matched === null ? Math.min(cost, candidates.length) : cost;
     if (matched !== null && !(isMisread && !simple)) {
       for (const el of matched) add(el, rule);
       continue;
@@ -989,12 +1002,91 @@ function matchRules($: cheerio.CheerioAPI, elements: DomElement[], rules: StyleR
 }
 
 /** Null when cheerio cannot read the selector. */
-function filterBySelector($: cheerio.CheerioAPI, candidates: DomElement[], selector: string): DomElement[] | null {
+function filterBySelector($: cheerio.CheerioAPI, candidates: readonly DomElement[], selector: string): DomElement[] | null {
   try {
-    return $(candidates).filter(selector).toArray();
+    return $([...candidates]).filter(selector).toArray();
   } catch {
     return null;
   }
+}
+
+/**
+ * The candidates that match a selector; null when it takes more than `limit`
+ * element tests or cannot be read. cheerio tries every way to pick the elements
+ * between the ends of "a b c d", which grows exponentially. This tests each
+ * compound once per element: from the right for the elements that could take
+ * part, then from the left for those that really do.
+ */
+function matchSelector($: cheerio.CheerioAPI, parts: readonly string[], candidates: DomElement[], page: PageSize, limit: number): { matched: DomElement[] | null; cost: number } {
+  let cost = 0;
+  /** From right to left, the elements that pass each compound, among those that the next one can reach. */
+  const levels: { combinator: string; passed: DomElement[] }[] = [];
+  let reached = candidates;
+  for (let index = parts.length - 1; index >= 0; index -= 2) {
+    const compound = parts[index] ?? "*";
+    cost += compound === "*" ? reached.length * COUNT_COST : matchCost(compound, reached, page, limit - cost);
+    if (cost > limit) return { matched: null, cost };
+    const passed = compound === "*" ? reached : filterBySelector($, reached, compound);
+    if (passed === null || passed.length === 0) return { matched: passed, cost };
+    const combinator = index > 0 ? (parts[index - 1] ?? " ").trim() : "";
+    levels.push({ combinator, passed });
+    if (index > 0) reached = reachable(passed, combinator);
+  }
+  let matched = levels.pop()?.passed ?? [];
+  for (const { combinator, passed } of levels.reverse()) {
+    const follows = followers(new Set(matched), combinator);
+    matched = passed.filter(follows);
+  }
+  return { matched, cost };
+}
+
+/** The elements that a combinator leads to from any of these, to the left. */
+function reachable(elements: DomElement[], combinator: string): DomElement[] {
+  const reached = new Set<DomElement>();
+  for (const el of elements) {
+    // What lies beyond an element that is known already is known, too.
+    for (let next = stepLeft(el, combinator); next !== null && !reached.has(next); next = combinator === "" || combinator === "~" ? stepLeft(next, combinator) : null) reached.add(next);
+  }
+  return [...reached];
+}
+
+/** Tells whether a combinator leads from an element to one of `targets`. */
+function followers(targets: ReadonlySet<DomElement>, combinator: string): (el: DomElement) => boolean {
+  if (combinator === ">" || combinator === "+") {
+    return (el) => {
+      const next = stepLeft(el, combinator);
+      return next !== null && targets.has(next);
+    };
+  }
+  /** Whether a target lies to the left of the element. */
+  const known = new Map<DomElement, boolean>();
+  return (el) => {
+    const passed: DomElement[] = [];
+    let result = false;
+    for (let at: DomElement | null = el; at !== null; ) {
+      const answer = known.get(at);
+      if (answer !== undefined) {
+        result = answer;
+        break;
+      }
+      passed.push(at);
+      at = stepLeft(at, combinator);
+      if (at !== null && targets.has(at)) {
+        result = true;
+        break;
+      }
+    }
+    for (const at of passed) known.set(at, result);
+    return result;
+  };
+}
+
+/** The parent, or for "+" and "~" the element before. */
+function stepLeft(el: DomElement, combinator: string): DomElement | null {
+  if (combinator === "" || combinator === ">") return el.parent !== null && isElement(el.parent) ? el.parent : null;
+  let before = el.prev;
+  while (before !== null && !isElement(before)) before = before.prev;
+  return before;
 }
 
 /** Where an element stands: how far a selector may walk from it. */
@@ -1030,13 +1122,17 @@ function placesOf(elements: DomElement[]): Map<unknown, Place> {
 
 interface PageSize {
   elements: number;
+  places: Map<unknown, Place>;
   /** The length of the longest value of an attribute, or of any for an escaped name; 0 when all are short. */
   longest: (attribute: string) => number;
+  /** The most text and comments in a row, which some tests pass one by one. */
+  gap: number;
   /** As if one element were the deepest and had the most siblings. */
   worst: Place;
 }
 
-function pageSizeOf(elements: DomElement[], places: Map<unknown, Place>): PageSize {
+function pageSizeOf(elements: DomElement[]): PageSize {
+  const places = placesOf(elements);
   const worst: Place = { depth: 1, siblings: 1, mostSiblings: 1, allSiblings: 1 };
   for (const { depth, siblings, allSiblings } of places.values()) {
     worst.depth = Math.max(worst.depth, depth);
@@ -1047,16 +1143,24 @@ function pageSizeOf(elements: DomElement[], places: Map<unknown, Place>): PageSi
   for (const { attribs } of elements) {
     for (const [name, value] of Object.entries(attribs)) if (value.length > (lengths.get(name) ?? SHORT_ATTRIBUTE)) lengths.set(name, value.length);
   }
-  return { elements: elements.length, longest: (name) => (name.includes(ESCAPED) ? [...lengths.values()].reduce((most, length) => Math.max(most, length), 0) : (lengths.get(name) ?? 0)), worst: { ...worst, mostSiblings: worst.siblings } };
+  let gap = 0;
+  for (const el of elements) {
+    let run = 0;
+    for (const child of el.children) {
+      run = child.type === "text" || child.type === "comment" ? run + 1 : 0;
+      gap = Math.max(gap, run);
+    }
+  }
+  return { elements: elements.length, places, gap, longest: (name) => (name.includes(ESCAPED) ? [...lengths.values()].reduce((most, length) => Math.max(most, length), 0) : (lengths.get(name) ?? 0)), worst: { ...worst, mostSiblings: worst.siblings } };
 }
 
 /** Upper bound for the elements a selector visits, stopping once it passes the budget. */
-function matchCost(selector: string, candidates: DomElement[], places: Map<unknown, Place>, page: PageSize, budget: number): number {
-  const walks = readWalks(selector, page.longest);
+function matchCost(selector: string, candidates: DomElement[], page: PageSize, budget: number): number {
+  const walks = readWalks(selector, page);
   const known = new Map<Place, number>();
   let cost = 0;
   for (const el of candidates) {
-    const place = places.get(el) ?? page.worst;
+    const place = page.places.get(el) ?? page.worst;
     let visits = known.get(place);
     if (visits === undefined) known.set(place, (visits = visitsOf(walks, place, page, budget)));
     cost += visits;
@@ -1071,13 +1175,15 @@ interface Walks {
   up: number;
   /** Compounds that stand side by side; the last run holds the element itself. */
   runs: { tildes: number; counts: number }[];
-  /** Searches in long attribute values, in element tests. */
+  /** Searches in long attribute values and long rows of comments, in element tests. */
   searches: number;
   /** Selectors in :is(), :not() and :has(). */
   inner: { walks: Walks; isHas: boolean }[];
 }
 /** Attribute values up to this length are part of testing an element. */
 const SHORT_ATTRIBUTE = 2_000;
+/** The same for text and comments in a row. */
+const SHORT_GAP = 50;
 /** Characters compared in the time that a test takes. */
 const SEARCH_SPEED = 200;
 /** Passing a sibling takes this much of the time that testing a selector on it takes. */
@@ -1087,14 +1193,14 @@ const COUNT_COST = 1 / 16;
 const ESCAPED = "\u0001";
 
 /** `text` is a selector as readSelector writes it. */
-function readWalks(text: string, longest: PageSize["longest"]): Walks {
+function readWalks(text: string, { longest, gap }: PageSize): Walks {
   const start = (): Walks => ({ up: 0, runs: [{ tildes: 0, counts: 0 }], searches: 0, inner: [] });
   const root = start();
   const open: { walks: Walks; isHas: boolean; outer: Walks | null }[] = [{ walks: root, isHas: false, outer: null }];
   const tokens = text
     .replace(/\\[\s\S]/g, ESCAPED)
-    .matchAll(/"[^"]*"|'[^']*'|\[(?:[^\]"']|"[^"]*"|'[^']*')*\]|\.[^\s.#:,()[\]>+~]+|:(has|is|not)\(|:(?:nth-[a-z-]*\([^()]*\)|(?:first|last|only)-of-type|only-child)| ([>+~]) |[ ,()]/g);
-  for (const [token, group, combinator] of tokens) {
+    .matchAll(/"[^"]*"|'[^']*'|\[(?:[^\]"']|"[^"]*"|'[^']*')*\]|\.[^\s.#:,()[\]>+~]+|:(has|is|not)\(|:(?:nth-[a-z-]*\([^()]*\)|(?:first|last|only)-of-type|only-child|(first-child|last-child|empty))| ([>+~]) |[ ,()]/g);
+  for (const [token, group, passing, combinator] of tokens) {
     const level = open.at(-1);
     const run = level?.walks.runs.at(-1);
     if (level === undefined || run === undefined) break;
@@ -1103,6 +1209,8 @@ function readWalks(text: string, longest: PageSize["longest"]): Walks {
       const name = token.startsWith(".") ? "class" : /^\[\s*([^\s~*=]+)\s*[~*]=/.exec(token)?.[1]?.toLowerCase();
       const length = name === undefined ? 0 : longest(name);
       walks.searches += (length * token.length) / SEARCH_SPEED;
+    } else if (passing !== undefined) {
+      if (gap > SHORT_GAP) walks.searches += gap * COUNT_COST;
     } else if (group !== undefined) {
       const inner = { walks: start(), isHas: group === "has" };
       walks.inner.push(inner);

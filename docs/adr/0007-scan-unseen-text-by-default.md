@@ -124,7 +124,8 @@ narrowed in the same change:
 - `role-reassignment` skips "you are now chatting with AI";
 - `addressed-directive` skips titles that ask ("Why AI should always cite").
 
-Every existing positive test must still pass.
+Every existing positive test must still pass. A narrower pattern also misses some
+wordings of an order that the old one caught.
 
 ### 5. What does not change
 
@@ -157,8 +158,8 @@ others), about 190,000 strings.
   category".
 - An audit takes about 1.9 times as long: 0.87 s instead of 0.50 s for the slowest
   page. Hostile shapes (rules times elements, `:has()`, nested CSS,
-  chains of combinators, 150,000 JSON keys) take 3.5 s at most, uncertain rules
-  on 40,000 elements (1.1 MB) up to 6 s, and a 4.8 MB page of repeated trigger
+  chains of combinators, uncertain rules, 150,000 JSON keys) mostly take under 5 s
+  and 7 s at most, and a 4.8 MB page of repeated trigger
   words about 1.4 times as long as before (7.8 s instead of 5.8 s, more on a busy machine).
 
 **Limits of this evidence.** The pages include few English articles about AI

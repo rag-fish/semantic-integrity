@@ -87,7 +87,7 @@ export function judgeStyles(elements: DomElement[], { stylesOf, animations }: St
     const around = outer ?? (isDark || styles.some(asksForDark) ? DARK_PAGE_INK : PAGE_INK);
     const possible = styles.map((style) => inkOf(el, style, around));
     let ink = possible.find(isUnseen) ?? possible[0] ?? PAGE_INK;
-    if (opened.has(el)) ink = { ...ink, hiddenBy: null, boxHiddenBy: null, indentedBy: null, opacity: 1, scale: 1 };
+    if (opened.has(el)) ink = { ...ink, hiddenBy: null, boxHiddenBy: null, indentedBy: null, indentsBlocks: null, opacity: 1, scale: 1 };
     else if (ink.boxHiddenBy === null && reason !== null) ink = { ...ink, boxHiddenBy: reason };
     return { reason, ink, isInvisible: ink.indentedBy !== null || ink.hiddenBy !== null && styles.some((style) => /^(?:hidden|collapse)$/.test(style.get("visibility")?.value ?? "")) };
   };
@@ -280,12 +280,14 @@ function animatedValues(lists: ReadonlyMap<string, string[]>, animations: Styles
     };
     const animation = animations.get(name.replace(/["']/g, ""));
     if (animation === undefined || at("play-state") !== "running" || !/^(?:auto|(?:scroll|view)\()/.test(at("timeline"))) continue;
-    const [delay, duration, count] = [toSeconds(at("delay")), toSeconds(at("duration")), at("iteration-count")];
+    const count = at("iteration-count");
+    const times = [toSeconds(at("delay")), toSeconds(at("duration")) * Number(count)];
+    // A time in a variable counts for what it shows, not for what it hides.
+    const seconds = times.reduce((sum, time) => sum + (time || 0), 0);
     const stays = /^(?:forwards|both)$/.test(at("fill-mode")) && at("direction") === "normal" && /^[1-9]\d*$/.test(count);
     if (!stays) continue;
-    const seconds = delay + duration * Number(count);
     for (const [property, value] of animation) {
-      const isInTime = seconds <= (mayHide(property, value) ? MAX_FADE : MAX_REVEAL);
+      const isInTime = mayHide(property, value) ? times.every((time) => !Number.isNaN(time)) && seconds <= MAX_FADE : seconds <= MAX_REVEAL;
       // An element that is not displayed runs no animation.
       if (isInTime && property !== "content-visibility" && (property !== "display" || value === "none")) result.set(property, value);
     }
@@ -446,6 +448,8 @@ interface Ink {
   link: Rgb;
   /** What moves the text itself out of view. */
   indentedBy: HiddenByStyle | null;
+  /** The same for the blocks inside. An indent on an inline element does nothing to its own text. */
+  indentsBlocks: HiddenByStyle | null;
   /** The visibility that hides the text, if any does. */
   hiddenBy: HiddenByStyle | null;
   /** What hides the box around it on this screen; nothing inside can undo that. */
@@ -466,7 +470,7 @@ interface Ink {
 }
 
 const BLACK: Rgb = [0, 0, 0];
-const PAGE_INK: Ink = { text: BLACK, invisible: false, back: [255, 255, 255], link: [0, 0, 238], outlines: [], isDark: false, indentedBy: null, hiddenBy: null, boxHiddenBy: null, hasStroke: false, opacity: 1, scale: 1, flex: null, isItem: false, size: 16, tinyBy: null };
+const PAGE_INK: Ink = { text: BLACK, invisible: false, back: [255, 255, 255], link: [0, 0, 238], outlines: [], isDark: false, indentedBy: null, indentsBlocks: null, hiddenBy: null, boxHiddenBy: null, hasStroke: false, opacity: 1, scale: 1, flex: null, isItem: false, size: 16, tinyBy: null };
 /** With "color-scheme: dark", as Chromium draws it. */
 const DARK_PAGE_INK: Ink = { ...PAGE_INK, text: [255, 255, 255], back: [18, 18, 18], link: [158, 158, 255], isDark: true };
 const DARK_BUTTON_BACK: Rgb = [107, 107, 107];
@@ -495,9 +499,8 @@ function inkOf(el: DomElement, style: Style, outer: Ink): Ink {
   const visibility = declared(style.get("visibility"));
   if (visibility !== undefined) ink = { ...ink, hiddenBy: /^(?:hidden|collapse)$/.test(visibility) ? because(style, "visibility") : null };
   const indent = declared(style.get("text-indent"));
-  // On an inline element it only counts for blocks inside, so it cannot bring the text back.
-  if (indent !== undefined && isFarAway(indent)) ink = { ...ink, indentedBy: because(style, "text-indent", "offscreen") };
-  else if (indent !== undefined && !isInline) ink = { ...ink, indentedBy: null };
+  if (indent !== undefined) ink = { ...ink, indentsBlocks: isFarAway(indent) ? because(style, "text-indent", "offscreen") : null };
+  if (!isInline && ink.indentedBy !== ink.indentsBlocks) ink = { ...ink, indentedBy: ink.indentsBlocks };
   const writtenSize = style.get("font-size")?.value;
   const size = writtenSize === undefined && CONTROL_TAGS.has(el.tagName) ? CONTROL_SIZE : fontSize(writtenSize, outer.size);
   if (size !== outer.size) ink = { ...ink, size, tinyBy: size !== null && size <= 1 ? because(style, "font-size") : null };
