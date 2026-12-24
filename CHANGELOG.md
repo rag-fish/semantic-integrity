@@ -23,6 +23,12 @@ own `schemaVersion` (see `docs/json-output.md`).
   labels are skipped. `--file`, `--stdin` and batches follow the same rules
   without the header, so a file re-encoded to UTF-8 must not keep an old
   `<meta charset>`.
+- **Large pages**: audit time no longer grows with the square of the number of
+  elements (80,000 `<div>`s: over 25 s before, about 2 s now), and deeply
+  nested elements, templates or JSON no longer end the audit with "Maximum
+  call stack size exceeded". `aria-hidden` elements, AI-named tags and
+  templates nested in their own kind are listed 20 levels deep; the outer
+  blocks already contain the inner text. Other results are unchanged.
 
 ## [0.2.1] — 2026-12-05
 

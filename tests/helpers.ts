@@ -14,7 +14,11 @@ export function snapshotFrom(
   name: string,
   overrides: Partial<PageSnapshot> = {},
 ): PageSnapshot {
-  const html = loadFixture(name);
+  return snapshotOf(loadFixture(name), overrides);
+}
+
+/** Build a PageSnapshot from an HTML string without touching the network. */
+export function snapshotOf(html: string, overrides: Partial<PageSnapshot> = {}): PageSnapshot {
   const url = "https://example.com/test";
   return {
     requestedUrl: url,

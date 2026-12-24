@@ -1,7 +1,19 @@
 import * as cheerio from "cheerio";
 import type { HiddenBlock, HiddenBlockKind } from "../types.js";
 import { isProse } from "../text/prose.js";
-import type { CssHidingRules, HidingRule } from "./cssHiding.js";
+import type { CssHidingRules } from "./cssHiding.js";
+import {
+  allElements,
+  elementsInside,
+  indexText,
+  isDeeperThan,
+  nestingLimit,
+  rawText,
+  removeElements,
+  selfOrAncestor,
+  unwrapTemplate,
+  type DomElement,
+} from "./dom.js";
 
 /**
  * Extraction of machine-facing layers that people do not see (ADR-0004).
@@ -10,12 +22,6 @@ import type { CssHidingRules, HidingRule } from "./cssHiding.js";
  * rules (see cssHiding.ts) count as "hidden"; there is no cascade. Text hidden
  * by anything more complex stays in the visible layer.
  */
-
-/** The parts of a DOM element this module reads (avoids importing domhandler types). */
-interface TaggedElement {
-  tagName: string;
-  attribs: Record<string, string>;
-}
 
 /** Prefix of the marker attributes this module adds to the DOM. */
 const MARKER_PREFIX = "data-semantic-integrity-";
@@ -86,6 +92,21 @@ const REMOVED_KINDS: ReadonlySet<HiddenBlockKind> = new Set([
   "template",
 ]);
 
+/**
+ * Serializing a <template> recurses inside parse5, so deeper contents are read
+ * without the re-parse. Real templates nest a few dozen levels at most.
+ */
+const MAX_REPARSE_DEPTH = 500;
+
+/**
+ * Kinds that may nest are reported this many levels deep. Each block repeats
+ * the text of the blocks inside it, so deeper ones add cost but no new text.
+ */
+const MAX_NESTED_BLOCKS = 20;
+
+/** Collapsed text of an element, as returned by indexText. */
+type TextOf = (el: DomElement) => string;
+
 const NO_CSS_RULES: CssHidingRules = { rules: [], responsiveShowClasses: new Set() };
 
 /**
@@ -93,18 +114,24 @@ const NO_CSS_RULES: CssHidingRules = { rules: [], responsiveShowClasses: new Set
  * DOM, so the caller's visible-text read excludes them. Mutates `$`.
  */
 export function extractHiddenBlocks($: cheerio.CheerioAPI, cssRules: CssHidingRules = NO_CSS_RULES): HiddenBlock[] {
-  const revealable = revealableIds($);
-  markCssHidden($, cssRules);
+  const elements = allElements($);
+  const inBody = elementsInside($, "body");
+  // Read before templates are unwrapped: their contents are not in the page.
+  const inHtml = elementsInside($, "html");
+  const revealable = revealableIds(elements);
+  markCssHidden(inBody, cssRules);
+  // Collecting only adds marker attributes, so one text index serves every step.
+  const textOf = indexText($);
   const blocks: HiddenBlock[] = [
-    ...collectStyledHidden($, revealable),
-    ...collectNonRendered($, "noscript"),
-    ...collectNonRendered($, "template"),
-    ...collectAiTags($),
-    ...collectProseScripts($),
-    ...collectComments($),
-    ...collectDataAttributes($),
+    ...collectStyledHidden(inBody, revealable, textOf),
+    ...collectNonRendered($, elements, "noscript", textOf),
+    ...collectNonRendered($, elements, "template", textOf),
+    ...collectAiTags(inBody, textOf),
+    ...collectProseScripts($, elements),
+    ...collectComments($, elements),
+    ...collectDataAttributes(inHtml),
   ];
-  $(`[${COLLECTED}]`).remove();
+  removeElements(elements.filter(`[${COLLECTED}]`));
   return blocks.filter((block) => block.text.length > 0).map(markNonProse).map(limitUiChrome);
 }
 
@@ -124,7 +151,7 @@ function markNonProse(block: HiddenBlock): HiddenBlock {
 /** Lowercased name/property → content for every <meta>; the first occurrence wins. */
 export function extractMeta($: cheerio.CheerioAPI): Record<string, string> {
   const meta: Record<string, string> = {};
-  $("meta[name], meta[property]").each((_, el) => {
+  allElements($).filter("meta[name], meta[property]").each((_, el) => {
     const key = ($(el).attr("property") ?? $(el).attr("name") ?? "").trim().toLowerCase();
     const content = $(el).attr("content")?.trim();
     if (key && content && !(key in meta)) meta[key] = content;
@@ -136,13 +163,13 @@ export function extractMeta($: cheerio.CheerioAPI): Record<string, string> {
  * Ids of panels a visible control can open (tabs, accordions). Hiding those
  * is ordinary UI, not cloaking, so they stay in the visible layer.
  */
-function revealableIds($: cheerio.CheerioAPI): Set<string> {
+function revealableIds(elements: cheerio.Cheerio<DomElement>): Set<string> {
   const ids = new Set<string>();
-  $("[aria-controls]").each((_, el) => {
-    for (const id of ($(el).attr("aria-controls") ?? "").split(/\s+/)) if (id) ids.add(id);
+  elements.filter("[aria-controls]").each((_, el) => {
+    for (const id of (el.attribs["aria-controls"] ?? "").split(/\s+/)) if (id) ids.add(id);
   });
-  $('a[href^="#"], [data-target^="#"], [data-bs-target^="#"]').each((_, el) => {
-    const ref = $(el).attr("href") ?? $(el).attr("data-target") ?? $(el).attr("data-bs-target") ?? "";
+  elements.filter('a[href^="#"], [data-target^="#"], [data-bs-target^="#"]').each((_, el) => {
+    const ref = el.attribs["href"] ?? el.attribs["data-target"] ?? el.attribs["data-bs-target"] ?? "";
     if (ref.length > 1) ids.add(ref.slice(1));
   });
   return ids;
@@ -152,58 +179,84 @@ function revealableIds($: cheerio.CheerioAPI): Set<string> {
  * Mark elements matched by a hiding rule. Skips elements that are probably
  * visible after all: shown at a breakpoint, or interactive UI a script opens.
  */
-function markCssHidden($: cheerio.CheerioAPI, cssRules: CssHidingRules): void {
-  const present = presentClassesAndIds($);
-  for (const rule of cssRules.rules) {
-    const { className, id } = rule.selector;
-    if ((className !== null && !present.has(`.${className}`)) || (id !== null && !present.has(`#${id}`))) continue;
-    const selector = toCheerioSelector(rule);
-    if (selector === null) continue;
-    $(selector).each((_, el) => {
-      if (!isTagged(el)) return;
-      const classes = (el.attribs["class"] ?? "").split(/\s+/).filter(Boolean);
-      const shownSomewhere = classes.some((c) => cssRules.responsiveShowClasses.has(c) || BREAKPOINT_VARIANT.test(c));
-      const interactive = classes.some((c) => INTERACTIVE_UI_CLASS.test(c)) || /^(dialog|menu|tooltip|tabpanel)$/.test(el.attribs["role"] ?? "");
-      if (shownSomewhere || interactive || el.attribs[CSS_KIND] !== undefined) return;
-      $(el).attr(CSS_KIND, rule.kind).attr(CSS_SOURCE, rule.source);
-    });
+function markCssHidden(inBody: DomElement[], cssRules: CssHidingRules): void {
+  if (cssRules.rules.length === 0) return;
+  const bySelector = elementsBySelector(inBody);
+  const staysVisible = new Map<DomElement, boolean>();
+  for (const { selector, kind, source } of cssRules.rules) {
+    const name = selector.className !== null ? `.${selector.className}` : `#${selector.id ?? ""}`;
+    // Names with quotes or backslashes are skipped.
+    if (/["\\]/.test(name)) continue;
+    const key = `${selector.tag ?? ""}${name}`;
+    for (const el of bySelector.get(key) ?? []) {
+      let visible = staysVisible.get(el);
+      if (visible === undefined) {
+        visible = isShownSomewhere(el, cssRules.responsiveShowClasses);
+        staysVisible.set(el, visible);
+      }
+      if (visible || el.attribs[CSS_KIND] !== undefined) continue;
+      el.attribs[CSS_KIND] = kind;
+      el.attribs[CSS_SOURCE] = source;
+    }
+    // The first rule for a selector wins; later ones have nothing left to mark.
+    bySelector.delete(key);
   }
 }
 
-/** Every ".class" and "#id" used in <body>, so rules for absent ones are skipped cheaply. */
-function presentClassesAndIds($: cheerio.CheerioAPI): Set<string> {
-  const present = new Set<string>();
-  $("body [class], body [id]").each((_, el) => {
-    for (const c of (el.attribs["class"] ?? "").split(/\s+/)) if (c) present.add(`.${c}`);
-    if (el.attribs["id"]) present.add(`#${el.attribs["id"]}`);
-  });
-  return present;
+/** Shown at a breakpoint, or interactive UI a script opens. */
+function isShownSomewhere(el: DomElement, responsiveShowClasses: Set<string>): boolean {
+  return (
+    /^(dialog|menu|tooltip|tabpanel)$/.test(el.attribs["role"] ?? "") ||
+    classesOf(el).some((c) => responsiveShowClasses.has(c) || BREAKPOINT_VARIANT.test(c) || INTERACTIVE_UI_CLASS.test(c))
+  );
 }
 
-/** Attribute selectors avoid CSS escaping; names with quotes or backslashes are skipped. */
-function toCheerioSelector(rule: HidingRule): string | null {
-  const { tag, className, id } = rule.selector;
-  const name = className ?? id ?? "";
-  if (/["\\]/.test(name)) return null;
-  const attribute = className !== null ? `[class~="${name}"]` : `[id="${name}"]`;
-  return `body ${tag ?? ""}${attribute}`;
+/** Elements by each ".class", "#id", "tag.class" and "tag#id" that matches them. */
+function elementsBySelector(inBody: DomElement[]): Map<string, DomElement[]> {
+  const bySelector = new Map<string, DomElement[]>();
+  for (const el of inBody) {
+    const names = new Set(classesOf(el).map((c) => `.${c}`));
+    if (el.attribs["id"]) names.add(`#${el.attribs["id"]}`);
+    for (const name of names) {
+      for (const key of [name, `${el.tagName}${name}`]) {
+        const known = bySelector.get(key);
+        if (known === undefined) bySelector.set(key, [el]);
+        else known.push(el);
+      }
+    }
+  }
+  return bySelector;
 }
 
-function collectStyledHidden($: cheerio.CheerioAPI, revealable: Set<string>): HiddenBlock[] {
+function classesOf(el: DomElement): string[] {
+  return (el.attribs["class"] ?? "").split(/\s+/).filter(Boolean);
+}
+
+function collectStyledHidden(inBody: DomElement[], revealable: Set<string>, textOf: TextOf): HiddenBlock[] {
   const blocks: HiddenBlock[] = [];
-  $(`body [style], body [hidden], body [aria-hidden], body [${CSS_KIND}]`).each((_, el) => {
-    const node = $(el);
-    if (node.closest(`[${COLLECTED}]`).length > 0) return;
+  const inUiChrome = selfOrAncestor(isUiChrome);
+  const withinLimit = nestingLimit(MAX_NESTED_BLOCKS);
+  // Document order: a parent is decided before its children.
+  const collected = new Set<unknown>();
+  for (const el of inBody) {
+    if (collected.has(el.parent) || el.attribs[COLLECTED] !== undefined) {
+      collected.add(el);
+      continue;
+    }
     const kind = hiddenKind(el.attribs);
-    if (kind === null) return;
-    const isRevealable = node.attr("role") === "tabpanel" || revealable.has(node.attr("id") ?? "");
-    if (isRevealable && kind !== "aria-hidden") return;
-    if (REMOVED_KINDS.has(kind)) node.attr(COLLECTED, "");
+    if (kind === null) continue;
+    const isRevealable = el.attribs["role"] === "tabpanel" || revealable.has(el.attribs["id"] ?? "");
+    if (isRevealable && kind !== "aria-hidden") continue;
+    if (kind === "aria-hidden" && !withinLimit(el)) continue;
     const cssSource = el.attribs[CSS_SOURCE];
     const where = cssSource && kind === el.attribs[CSS_KIND] ? `${describe(el)} [css ${cssSource}, heuristic]` : describe(el);
-    const chrome = CHROME_CANDIDATE_KINDS.has(kind) && isUiChrome($, el);
-    blocks.push({ kind, text: collapse(node.text()), where, ...(chrome ? { uiChrome: true } : {}) });
-  });
+    if (REMOVED_KINDS.has(kind)) {
+      el.attribs[COLLECTED] = "";
+      collected.add(el);
+    }
+    const chrome = CHROME_CANDIDATE_KINDS.has(kind) && inUiChrome(el);
+    blocks.push({ kind, text: textOf(el), where, ...(chrome ? { uiChrome: true } : {}) });
+  }
   return blocks;
 }
 
@@ -221,58 +274,64 @@ function hiddenKind(attribs: Record<string, string>): HiddenBlockKind | null {
   return null;
 }
 
-function collectNonRendered($: cheerio.CheerioAPI, tag: "noscript" | "template"): HiddenBlock[] {
+function collectNonRendered(
+  $: cheerio.CheerioAPI,
+  elements: cheerio.Cheerio<DomElement>,
+  tag: "noscript" | "template",
+  textOf: TextOf,
+): HiddenBlock[] {
   const blocks: HiddenBlock[] = [];
-  $(tag).each((_, el) => {
+  const withinLimit = nestingLimit(MAX_NESTED_BLOCKS);
+  elements.filter(tag).each((_, el) => {
+    if (tag === "template") unwrapTemplate(el);
+    if (!withinLimit(el)) return;
     // noscript/template contents may be raw markup; re-parse to get the text.
-    const text = collapse(cheerio.load($(el).html() ?? "").text());
-    $(el).attr(COLLECTED, "");
+    const text = isDeeperThan(el, MAX_REPARSE_DEPTH) ? textOf(el) : collapse(markupText($(el).html() ?? ""));
+    el.attribs[COLLECTED] = "";
     blocks.push({ kind: tag, text, where: describe(el), ...(tag === "template" ? { uiChrome: true } : {}) });
   });
   return blocks;
 }
 
-function collectAiTags($: cheerio.CheerioAPI): HiddenBlock[] {
-  const blocks: HiddenBlock[] = [];
-  $("body *").each((_, el) => {
-    if (!el.tagName.includes("-") || !AI_TAG_NAME.test(el.tagName)) return;
-    if ($(el).closest(`[${COLLECTED}]`).length > 0) return;
-    blocks.push({ kind: "custom-tag", text: collapse($(el).text()), where: describe(el) });
-  });
-  return blocks;
+function markupText(html: string): string {
+  return cheerio.load(html).root().toArray().map(rawText).join("");
 }
 
-function collectProseScripts($: cheerio.CheerioAPI): HiddenBlock[] {
+function collectAiTags(inBody: DomElement[], textOf: TextOf): HiddenBlock[] {
+  const isCollected = selfOrAncestor((el) => el.attribs[COLLECTED] !== undefined);
+  const withinLimit = nestingLimit(MAX_NESTED_BLOCKS);
+  return inBody
+    .filter((el) => el.tagName.includes("-") && AI_TAG_NAME.test(el.tagName) && !isCollected(el) && withinLimit(el))
+    .map((el) => ({ kind: "custom-tag", text: textOf(el), where: describe(el) }));
+}
+
+function collectProseScripts($: cheerio.CheerioAPI, elements: cheerio.Cheerio<DomElement>): HiddenBlock[] {
   const blocks: HiddenBlock[] = [];
-  $("script[type]").each((_, el) => {
-    const type = ($(el).attr("type") ?? "").toLowerCase();
-    if (!PROSE_SCRIPT_TYPE.test(type)) return;
+  elements.filter("script[type]").each((_, el) => {
+    if (!PROSE_SCRIPT_TYPE.test((el.attribs["type"] ?? "").toLowerCase())) return;
     blocks.push({ kind: "script-text", text: collapse($(el).contents().text()), where: describe(el) });
   });
   return blocks;
 }
 
-function collectComments($: cheerio.CheerioAPI): HiddenBlock[] {
+function collectComments($: cheerio.CheerioAPI, elements: cheerio.Cheerio<DomElement>): HiddenBlock[] {
   const blocks: HiddenBlock[] = [];
-  $.root()
-    .find("*")
-    .addBack()
-    .contents()
-    .each((_, node) => {
-      if (node.type !== "comment" || !("data" in node)) return;
-      const text = collapse(String(node.data));
+  for (const parent of [...$.root().toArray(), ...elements.toArray()]) {
+    for (const node of parent.children) {
+      if (node.type !== "comment") continue;
+      const text = collapse(node.data);
       // Conditional comments (<!--[if IE]>) are markup, not prose.
       if (!text.startsWith("[if") && wordCount(text) >= MIN_COMMENT_WORDS && isProse(text)) {
         blocks.push({ kind: "comment", text, where: "<!-- -->" });
       }
-    });
+    }
+  }
   return blocks;
 }
 
-function collectDataAttributes($: cheerio.CheerioAPI): HiddenBlock[] {
+function collectDataAttributes(elements: DomElement[]): HiddenBlock[] {
   const blocks: HiddenBlock[] = [];
-  $("html *").each((_, el) => {
-    if (!isTagged(el)) return;
+  for (const el of elements) {
     for (const [name, value] of Object.entries(el.attribs)) {
       if (!name.startsWith("data-") || name.startsWith(MARKER_PREFIX)) continue;
       const text = collapse(proseOf(value));
@@ -280,7 +339,7 @@ function collectDataAttributes($: cheerio.CheerioAPI): HiddenBlock[] {
         blocks.push({ kind: "data-attribute", text, where: `${describe(el)}[${name}]` });
       }
     }
-  });
+  }
   return blocks;
 }
 
@@ -297,21 +356,23 @@ function proseOf(value: string): string {
 
 /** Every string value inside a parsed JSON value, depth first. */
 export function stringLeaves(value: unknown): string[] {
-  if (typeof value === "string") return [value];
-  if (Array.isArray(value)) return value.flatMap(stringLeaves);
-  if (typeof value === "object" && value !== null) return Object.values(value).flatMap(stringLeaves);
-  return [];
+  const leaves: string[] = [];
+  const stack: unknown[] = [value];
+  while (stack.length > 0) {
+    const current = stack.pop();
+    if (typeof current === "string") leaves.push(current);
+    if (typeof current !== "object" || current === null) continue;
+    const children: unknown[] = Array.isArray(current) ? current : Object.values(current);
+    for (let index = children.length - 1; index >= 0; index -= 1) stack.push(children[index]);
+  }
+  return leaves;
 }
 
-/** The element or an ancestor is navigation or shopping UI (heuristic). */
-function isUiChrome($: cheerio.CheerioAPI, el: TaggedElement): boolean {
-  const chain = [el, ...$(el as never).parents().toArray()];
-  return chain.some((node) => {
-    if (!isTagged(node)) return false;
-    if (CHROME_TAGS.has(node.tagName) || CHROME_ROLES.has(node.attribs["role"] ?? "")) return true;
-    const names = `${node.attribs["class"] ?? ""} ${node.attribs["id"] ?? ""}`.toLowerCase();
-    return names.split(/\s+/).some(isChromeName);
-  });
+/** The element itself is navigation or shopping UI (heuristic). */
+function isUiChrome(el: DomElement): boolean {
+  if (CHROME_TAGS.has(el.tagName) || CHROME_ROLES.has(el.attribs["role"] ?? "")) return true;
+  const names = `${el.attribs["class"] ?? ""} ${el.attribs["id"] ?? ""}`.toLowerCase();
+  return names.split(/\s+/).some(isChromeName);
 }
 
 /** "minicart-drawer" → drawer; "quick-buy" → quickbuy: single segments and adjacent pairs. */
@@ -322,12 +383,8 @@ function isChromeName(name: string): boolean {
   );
 }
 
-function isTagged(node: object): node is TaggedElement {
-  return "tagName" in node && "attribs" in node;
-}
-
 /** Short locator such as `div#promo.sr` for the report. */
-function describe(el: TaggedElement): string {
+function describe(el: DomElement): string {
   const id = el.attribs["id"] ? `#${el.attribs["id"]}` : "";
   const firstClass = el.attribs["class"]?.trim().split(/\s+/)[0];
   return `${el.tagName}${id}${firstClass ? `.${firstClass}` : ""}`;
