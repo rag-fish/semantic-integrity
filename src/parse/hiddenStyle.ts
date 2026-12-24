@@ -282,9 +282,12 @@ function hiddenReason(style: Style, box: Box): HiddenByStyle | null {
     const [before, after] = name.endsWith("width") ? ["padding-left", "padding-right"] : ["padding-top", "padding-bottom"];
     return paddingSize(get(after)) + (isPositioned ? paddingSize(get(before)) : 0) >= MIN_PADDING;
   };
+  // "clip" leaves the other direction visible; the other values do not.
+  const cutsOff = (name: string) =>
+    /hidden|auto|scroll/.test(`${get("overflow-x")} ${get("overflow-y")}`) || get(name.endsWith("width") ? "overflow-x" : "overflow-y").includes("clip");
   const sizes = layout === "block" ? ["height", "max-height", "width", "max-width"] : [];
   const collapsed = sizes.find((name) => !canGrow(name) && !showsPadding(name) && /^(?:0(?:\.0+)?(?:[a-z]+|%)?|(?:0\.\d+|1)px)$/.test(get(name)));
-  if (collapsed !== undefined && (isField || /hidden|clip|auto|scroll/.test(`${get("overflow-x")} ${get("overflow-y")}`))) return because(style, collapsed);
+  if (collapsed !== undefined && (isField || cutsOff(collapsed))) return because(style, collapsed);
 
   const least = isPlaced ? MIN_OFFSET : MIN_FLOW_OFFSET;
   // "left: -9999px; right: -9999px; margin: 0 auto" centers a box, too.
@@ -657,6 +660,8 @@ function outlinesOf(style: Style, outer: Ink): readonly Rgb[] {
   const colors: (string | undefined)[] = [];
   if (width !== undefined && (/^[a-z]+$/.test(width) || toPixels(width) >= MIN_STROKE)) colors.push(style.get("text-stroke-color")?.value);
   colors.push(...nearShadows(shadow ?? ""));
+  // An unknown color counts as one that can be seen on any background.
+  if (/\bvar\(/.test(`${width} ${style.get("text-stroke-color")?.value} ${shadow}`)) colors.push("#000", "#fff");
   return colors.map((color) => (color === undefined ? null : parseColor(color, outer.isDark))).flatMap((color) => (color === null || color[3] < 0.5 ? [] : [[color[0], color[1], color[2]] as Rgb]));
 }
 

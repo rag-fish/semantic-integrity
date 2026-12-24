@@ -122,8 +122,8 @@ function passageAround(text: string, start: number, end: number, breaks: readonl
   return { start: start === 0 ? 0 : text.lastIndexOf(TEXT_BREAK, start - 1) + 1, end: next === -1 ? text.length : next };
 }
 
-/** Marks of quotes, headings, lists, emphasis and code in Markdown. */
-const MARKDOWN_MARKS = /(?<!\S)\d{1,9}[.)](?!\S)|[>#*_`~+-]/g;
+/** Marks of quotes, headings, lists, emphasis, tables and code in Markdown, with the language of the code. */
+const MARKDOWN_MARKS = /(?<!\S)(?:```[a-z]{1,20}|\d{1,9}[.)]|\[[ x]\])(?!\S)|[>#*_`~+|\u2013\u2014-]/gi;
 
 function unmarked(text: string): string {
   return squash(text.replace(MARKDOWN_MARKS, ""));
@@ -184,11 +184,15 @@ function contains(text: string, part: string): boolean {
 
 /**
  * Text without whitespace, which depends on the markup, and without invisible
- * characters. Tag characters stay: they are a hidden copy of ASCII text.
+ * characters. Quotation marks are straight: many sites curl them only in the text. Tag characters stay: they are a hidden copy of ASCII text.
  * Longer runs in one match would overflow the stack.
  */
 function squash(text: string): string {
-  return text.replace(/(?:\s|(?![\u{E0000}-\u{E007F}])\p{Default_Ignorable_Code_Point}){1,1000}/gu, "");
+  return text
+    .replace(/(?:\s|(?![\u{E0000}-\u{E007F}])\p{Default_Ignorable_Code_Point}){1,1000}/gu, "")
+    .replace(/[\u201c-\u201f]/g, '"')
+    .replace(/[\u2018-\u201b]/g, "'")
+    .replaceAll("\u2026", "...");
 }
 
 /** The match with some context, quoted from the original text without splitting a surrogate pair. */

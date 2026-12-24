@@ -502,7 +502,9 @@ function labelOfAttribute(el: DomElement, name: string, element: string): string
  * The strings of a JSON object or array, keys included; null when the value is
  * not one. Read from the source, because parsing drops repeated keys.
  */
-function jsonStrings(value: string): string[] | null {
+function jsonStrings(written: string): string[] | null {
+  // Without the no-break spaces and byte order marks that JSON.parse refuses and the JSON-LD parser drops.
+  const value = written.trim();
   if (!/^\s*[{["]/.test(value)) return null;
   try {
     JSON.parse(value);
