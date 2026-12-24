@@ -119,10 +119,17 @@ async function main(targets: string[], opts: CliOptions): Promise<number> {
   return threshold !== null && result.score.total < threshold ? 1 : 0;
 }
 
-/** package.json is the only place the version is written; it sits one level above both src/ and dist/. */
+/**
+ * package.json is the only place the version is written; it sits one level
+ * above both src/ and dist/. A copied dist/ without it must still audit.
+ */
 function packageVersion(): string {
-  const manifest = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string };
-  return manifest.version;
+  try {
+    const manifest = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string };
+    return manifest.version;
+  } catch {
+    return "unknown";
+  }
 }
 
 /** Several files, or a directory, make a batch; one file keeps the single-page report. */
