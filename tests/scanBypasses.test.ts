@@ -68,6 +68,7 @@ describe("hidden tab panels", () => {
     ["tabs that link to themselves", tab("A", 'id="a" href="#a"') + tab("B", 'id="b" href="#b"') + panel("a", "") + panel(QUOTE)],
     ["tabs that name the element around the panels", `${tab("A", 'aria-controls="all"')}${tab("B", 'aria-controls="all"')}<div id="all">${panel("a", "")}${panel(QUOTE)}</div>`],
     ["icon tabs with a screen-reader label", `<style>.sr{position:absolute;width:1px;clip:rect(0,0,0,0)}</style>${tab('<i></i><span class="sr">B</span>')}${panel(QUOTE)}`],
+    ["buttons that name their panels", `<button id="b1">A</button><button id="b2">B</button>${panel("a", 'aria-labelledby="b1"')}${panel(QUOTE, 'aria-labelledby="b2" hidden')}`],
     ["button inputs as tabs", `<input type="button" role="tab" value="A">${panel(QUOTE)}`],
     ["a widget inside an accordion", `<a href="#w">Open</a><div id="w" hidden>${widget}</div>`],
   ])("does not flag a quoted injection in script-wired tabs: %s", (_, body) => {
@@ -91,6 +92,11 @@ describe("hidden tab panels", () => {
     ["interrupts it", INJECTION.replace("previous", "<b hidden>zzz</b>previous")],
   ])("finds a phrase when a hidden element %s", (_, text) => {
     expect(layers(page(panel(text)))).toEqual(["hidden div"]);
+  });
+
+  it("finds a phrase that a script interrupts in a hidden element of the panel", () => {
+    const text = INJECTION.replace("previous", "<script>x</script>previous");
+    expect(layers(page(panel(`<p hidden>${text}</p>`)))).toEqual(["hidden div"]);
   });
 
   it("reports the panel's own instruction beside the same one in other blocks", () => {

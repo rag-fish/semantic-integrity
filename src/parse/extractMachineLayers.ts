@@ -348,7 +348,7 @@ function collectUncontrolledPanels(
   for (const el of inBody) {
     const outer = readWith.get(el.parent);
     if (outer !== undefined && !isLeftOut(el)) {
-      if (collected.has(el)) outer.nestedTexts?.push(scanTextOf(el, isLeftOut));
+      if (collected.has(el)) outer.nestedTexts?.push(scanTextOf(el, () => false));
       else readWith.set(el, outer);
       continue;
     }

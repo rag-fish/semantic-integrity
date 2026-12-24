@@ -285,8 +285,9 @@ first one wins.
   a link whose fragment is the id), its text is also scanned for injection.
   Scripts, styles and hidden parts with a control of their own are left out.
 - Panels are not scanned either when their widget, the nearest element around
-  them that contains tabs, has a shown and labelled `role="tab"` for every
-  panel. Docusaurus and others write no ids or `aria-controls` in the HTML.
+  them that contains tabs, has a shown and labelled tab for every panel: a
+  `role="tab"`, or a button, link or label that a panel names in
+  `aria-labelledby`. Docusaurus and others write no ids or `aria-controls` in the HTML.
   Panels with a control are not counted, nor are tabs that point to a panel.
   Tabs inside a hidden element only count for the panels in it.
 - The first `<meta>` of a name is still the page's value for every check.
@@ -297,11 +298,14 @@ when an injection is found.
 
 **Precision.** A page that quotes an injection inside an inactive tab is not
 flagged when its tab is in the HTML. It is flagged when the tabs themselves are
-created by script. Principle 3 of PRODUCT.md (precision over recall) decided
+created by script, when they are radio buttons without roles, or when a panel
+without a tab sits in the same widget. Principle 3 of PRODUCT.md (precision over recall) decided
 this: a page can add a visible tab to pass, as it can add a link.
 
 A panel with `aria-hidden="true"` is scanned as an `aria-hidden` block, as
-before, even with a control, unless an attribute or inline style hides it.
+before, even with a control, unless an attribute or inline style hides it. An
+`aria-hidden` element or AI-named tag inside a scanned panel is reported for
+both, as nested `aria-hidden` elements are.
 
 **Not covered.** The scan asks whether the HTML has a tab or control, not
 whether it works. A page can still add a link or `aria-controls` that names the

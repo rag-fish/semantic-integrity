@@ -8,6 +8,8 @@ import type { DomElement } from "./dom.js";
 /** Text a person can see: not only whitespace, zero-width or other invisible characters. */
 const VISIBLE_TEXT = /[^\s\p{Default_Ignorable_Code_Point}]/u;
 const NOT_TEXT = new Set(["script", "style", "template", "noscript"]);
+/** Elements that work as a tab without the role, when a panel names them in aria-labelledby. */
+const BUTTON_TAGS = new Set(["button", "a", "label"]);
 const PICTURE_TAGS = new Set(["img", "svg"]);
 
 export function isTabPanel(el: DomElement): boolean {
@@ -65,6 +67,9 @@ export function panelsWithTab(inBody: DomElement[], { isHidden, isReadAloud, has
   /** Inside a panel or hidden element, a tab says nothing about the panels outside it. */
   const isBoundary = (el: DomElement) => isTabPanel(el) || hidden.has(el);
   const panelIds = new Set(inBody.filter(isTabPanel).map((el) => el.attribs["id"]));
+  const panelNames = new Set(inBody.filter(isTabPanel).flatMap((el) => (el.attribs["aria-labelledby"] ?? "").split(/\s+/).filter(Boolean)));
+  const isTabElement = (el: DomElement) =>
+    el.attribs["role"] === "tab" || (BUTTON_TAGS.has(el.tagName) && panelNames.has(el.attribs["id"] ?? ""));
   /** Elements that point to a panel, or contain a link or button that does. */
   const pointing = new Set<unknown>();
   const labelled = new Set<unknown>();
@@ -77,7 +82,7 @@ export function panelsWithTab(inBody: DomElement[], { isHidden, isReadAloud, has
     if (labelled.has(el) && (!hidden.has(el) || isReadAloud(el)) && !NOT_TEXT.has(el.tagName)) labelled.add(el.parent);
     if (pointing.has(el) || targetIds(el).some((id) => panelIds.has(id))) pointing.add(el).add(el.parent);
     const inside = counts.get(el) ?? { tabs: 0, panels: 0 };
-    const isTab = el.attribs["role"] === "tab" && labelled.has(el) && !pointing.has(el);
+    const isTab = isTabElement(el) && labelled.has(el) && !pointing.has(el);
     const isOpenPanel = isTabPanel(el) && !hasControl(el) && !isCollected(el);
     const tabs = isBoundary(el) ? 0 : inside.tabs + (isTab ? 1 : 0);
     const panels = isBoundary(el) ? (isOpenPanel ? 1 : 0) : inside.panels;

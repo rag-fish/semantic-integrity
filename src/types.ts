@@ -192,7 +192,7 @@ export interface ScanOnlyBlock extends HiddenBlock {
    * blocks of their own and are not part of `text`. A phrase can be split over both.
    */
   wholeText?: string;
-  /** For a tab panel: the texts of those hidden elements. */
+  /** For a tab panel: the texts of those hidden elements, as their own blocks are scanned. */
   nestedTexts?: string[];
 }
 
