@@ -2,7 +2,7 @@ import { INJECTION_PATTERNS } from "../data/injectionPatterns.js";
 import { JAPANESE_INJECTION_PATTERNS } from "../data/japaneseInjection.js";
 import { stringLeaves } from "../parse/extractMachineLayers.js";
 import { hasJapanese, spacedReadings, TEXT_BREAK, unspacedReading, type Reading } from "../text/readings.js";
-import type { ParsedPage } from "../types.js";
+import type { HiddenBlock, ParsedPage } from "../types.js";
 
 /** One manipulation pattern found in one machine-facing layer. */
 export interface InjectionHit {
@@ -21,9 +21,9 @@ const EXCERPT_RADIUS = 60;
  */
 export function scanForInjection(parsed: ParsedPage, llmsTxtNotes: string[]): InjectionHit[] {
   const hits: InjectionHit[] = [];
-  for (const { layer, text } of machineTexts(parsed, llmsTxtNotes)) {
+  for (const { layer, text, japaneseOnly } of machineTexts(parsed, llmsTxtNotes)) {
     // Breaks are spaces to the English patterns, one of which matches at a line start.
-    const spaced = spacedReadings(text.replaceAll(TEXT_BREAK, " "));
+    const spaced = japaneseOnly ? [] : spacedReadings(text.replaceAll(TEXT_BREAK, " "));
     const unspaced = hasJapanese(text) ? [unspacedReading(text)] : [];
     for (const { id, description, pattern } of INJECTION_PATTERNS) {
       const range = firstMatch(pattern, spaced) ?? firstMatch(JAPANESE_INJECTION_PATTERNS[id], unspaced);
@@ -43,13 +43,24 @@ function firstMatch(pattern: RegExp | undefined, readings: Reading[]): { start: 
   return null;
 }
 
-function machineTexts(parsed: ParsedPage, llmsTxtNotes: string[]): { layer: string; text: string }[] {
+interface MachineText {
+  layer: string;
+  text: string;
+  japaneseOnly?: boolean | undefined;
+}
+
+function machineTexts(parsed: ParsedPage, llmsTxtNotes: string[]): MachineText[] {
   return [
-    ...[...parsed.hiddenBlocks, ...parsed.scanOnlyBlocks].map((block) => ({ layer: `${block.kind} ${block.where}`, text: block.scanText ?? block.text })),
+    ...parsed.hiddenBlocks.map((block) => blockText(block)),
+    ...parsed.scanOnlyBlocks.map((block) => ({ ...blockText(block), japaneseOnly: block.japaneseOnly })),
     ...stringLeaves(parsed.jsonLd).map((text) => ({ layer: "json-ld", text: text.replaceAll(TEXT_BREAK, " ") })),
     ...Object.entries(parsed.meta).map(([key, text]) => ({ layer: `meta ${key}`, text })),
     ...llmsTxtNotes.map((text) => ({ layer: "llms.txt", text })),
   ];
+}
+
+function blockText(block: HiddenBlock): MachineText {
+  return { layer: `${block.kind} ${block.where}`, text: block.scanText ?? block.text };
 }
 
 /** The match with some context, quoted from the original text without splitting a surrogate pair. */

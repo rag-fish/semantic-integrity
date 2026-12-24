@@ -253,7 +253,8 @@ characters between the letters passed with 100 points.
 
 The prose gate for comments and `data-*` values only recognizes plain English
 words, so it dropped Japanese and disguised text before the scan. That text is
-now kept as `scanOnlyBlocks`: scanned for injection, but not a layer, a claim
+now kept as `scanOnlyBlocks` (English patterns skip those kept only for being
+Japanese): scanned for injection, but not a layer, a claim
 or part of the ratio. Scores change only when an injection is found.
 
 **Precision.** A Japanese pattern needs an imperative, plus an AI system as
@@ -265,5 +266,6 @@ instructions" is flagged without either; "rules" and "guidelines" also need a
 following order.
 
 **Not covered.** Look-alike letters from other alphabets, other languages,
-invisible characters used both inside and between words of one phrase, and
+invisible characters used both inside and between words of one phrase, a
+block element inside a Japanese phrase, and
 polite requests without an imperative.

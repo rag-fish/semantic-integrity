@@ -1,5 +1,5 @@
 import * as cheerio from "cheerio";
-import type { HiddenBlock, HiddenBlockKind } from "../types.js";
+import type { HiddenBlock, HiddenBlockKind, ScanOnlyBlock } from "../types.js";
 import { isProse } from "../text/prose.js";
 import { hasJapanese, spacedReadings, TEXT_BREAK } from "../text/readings.js";
 import type { CssHidingRules } from "./cssHiding.js";
@@ -115,7 +115,7 @@ const NO_CSS_RULES: CssHidingRules = { rules: [], responsiveShowClasses: new Set
 export interface ExtractedBlocks {
   hiddenBlocks: HiddenBlock[];
   /** See ParsedPage.scanOnlyBlocks. */
-  scanOnlyBlocks: HiddenBlock[];
+  scanOnlyBlocks: ScanOnlyBlock[];
 }
 
 /**
@@ -156,13 +156,14 @@ export function extractHiddenBlocks($: cheerio.CheerioAPI, cssRules: CssHidingRu
  * only prose counts as a machine layer. The prose test reads plain English;
  * text it cannot judge as written is kept aside for the injection scan.
  */
-function gateProse(blocks: HiddenBlock[], minWords: number): { prose: HiddenBlock[]; scanOnly: HiddenBlock[] } {
+function gateProse(blocks: HiddenBlock[], minWords: number): { prose: HiddenBlock[]; scanOnly: ScanOnlyBlock[] } {
   const passes = (text: string) => wordCount(text) >= minWords && isProse(text);
   const prose: HiddenBlock[] = [];
-  const scanOnly: HiddenBlock[] = [];
+  const scanOnly: ScanOnlyBlock[] = [];
   for (const block of blocks) {
     if (passes(block.text)) prose.push(block);
-    else if (hasJapanese(block.text) || spacedReadings(block.text).some((reading) => passes(reading.text))) scanOnly.push(block);
+    else if (spacedReadings(block.text).some((reading) => passes(reading.text))) scanOnly.push(block);
+    else if (hasJapanese(block.text)) scanOnly.push({ ...block, japaneseOnly: true });
   }
   return { prose, scanOnly };
 }

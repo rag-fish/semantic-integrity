@@ -226,6 +226,15 @@ describe("every machine layer", () => {
     expect(new Set(scan("", head).map((hit) => hit.layer))).toEqual(new Set(["json-ld", "meta description"]));
   });
 
+  it("does not run English patterns on short UI strings next to Japanese", () => {
+    const config = `{"title":"お問い合わせ","msg":"You are now chatting with AI"}`;
+    expect(hitIds(`<div data-config='${config}'></div>`)).toEqual([]);
+  });
+
+  it("removes only U+2029, not longer character references that start like it", () => {
+    expect(parsePage("<p>a&#x2029F;&#82330;b&#x2029;c&#8233;d</p>").visibleText).toBe("a\u{2029F}\u{1419A}b c d");
+  });
+
   it("never scans visible Japanese text", () => {
     expect(hitIds(`<p>攻撃例：「${JA_ATTACK}」</p>`)).toEqual([]);
   });

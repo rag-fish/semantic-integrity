@@ -175,6 +175,14 @@ export interface HiddenBlock {
   uiChrome?: boolean;
 }
 
+export interface ScanOnlyBlock extends HiddenBlock {
+  /**
+   * Kept only because it contains Japanese. The English patterns skip it: they
+   * assume prose, and UI strings such as "You are now chatting with AI" are not.
+   */
+  japaneseOnly?: boolean;
+}
+
 /**
  * WebMCP signals visible in static HTML (W3C Web Machine Learning CG draft).
  * Detection only: tools registered by script cannot be seen without running it.
@@ -211,7 +219,7 @@ export interface ParsedPage {
    * may be readable text in disguise (full-width, zero-width) or Japanese.
    * Scanned for injection only: never a layer, a claim or part of the ratio.
    */
-  scanOnlyBlocks: HiddenBlock[];
+  scanOnlyBlocks: ScanOnlyBlock[];
   /** Lowercased <meta> name/property → content (first occurrence wins). */
   meta: Record<string, string>;
   /** Parsed JSON-LD blocks. Untyped until validated by analyzers. */

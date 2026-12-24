@@ -20,7 +20,7 @@ export interface ParseOptions {
 
 export function parsePage(html: string, options: ParseOptions = {}): ParsedPage {
   // TEXT_BREAK is this parser's own marker, so a page must not be able to write it.
-  const $ = cheerio.load(html.replace(/\u2029|&#(?:0*8233|x0*2029);?/gi, " "));
+  const $ = cheerio.load(html.replace(/\u2029|&#(?:0*8233(?!\d)|x0*2029(?![\da-f]));?/gi, " "));
   const elements = allElements($);
 
   const title = textOrNull(elements.filter("head > title").first().text());
