@@ -77,7 +77,8 @@ The new `kind` is an addition. `schemaVersion` stays 2.4.0 if this ships in
 **It stops the attacks early.** With the built CLI, every page in the first table
 is refused in under 1 s, using at most 341 MB.
 
-**Pages just under it stay affordable** (measured with the prototype):
+**Pages just under it stay affordable, except inside nested `<template>`s**
+(measured with the prototype; the 46 s row with the built CLI):
 
 | Page | Size | Time | Memory |
 |---|---|---|---|
@@ -87,7 +88,7 @@ is refused in under 1 s, using at most 341 MB.
 | 480 unclosed `<b>` and 250 `<p>` inside 18 nested `<template>`s (slowest found) | 4.5 KB | 46 s | 1.2 GB with a 2 GB heap |
 | For comparison: 5 MB of `<p>x`, no copies | 5 MB | 16 s | 3.9 GB |
 
-Node uses more memory when more is free. The second and third pages also
+Node uses more memory when more is free. The 5 MB and 104 KB `<template>` pages also
 finished with a 2 GB heap.
 
 **Real pages are far below it.**
