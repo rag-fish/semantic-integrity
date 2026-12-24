@@ -41,7 +41,9 @@ added no measurable time to a page of 400,000 flat elements.
 Every place that parses page HTML goes through one function with this limit:
 the audit, the canonical and stylesheet lookups, the charset lookup, and the
 re-parse of `<noscript>` and `<template>` contents. The re-parse counts from
-zero.
+zero. The charset lookup is the exception to refusing: it reads undecoded bytes,
+and in ISO-2022-JP ordinary kanji look like unclosed tags. There the limit only
+ends the search for `<meta>`, and the decoded page is checked instead.
 
 **3. The outcome is "could not be audited"**, as for a page over the size
 limit. It is neither PASS nor FAIL, and it has no score or findings:

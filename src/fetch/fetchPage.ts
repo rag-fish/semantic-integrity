@@ -1,5 +1,4 @@
 import { decodeHtml } from "../parse/decodeHtml.js";
-import { PageLimitError } from "../parse/loadHtml.js";
 import { allLinks, parseLlmsTxt } from "../parse/parseLlmsTxt.js";
 import { stylesheetUrls } from "../parse/stylesheetLinks.js";
 import type { FetchedResource, LinkCheck, LlmsTxtResult, PageSnapshot } from "../types.js";
@@ -127,7 +126,6 @@ interface PageRequest {
 /**
  * Fetch the page body. Throws a FetchError naming the cause: DNS, refused or
  * reset connection, TLS, timeout, HTTP status >= 400, or a body over maxBytes.
- * Throws a PageLimitError if the page nests too deeply to read its encoding.
  */
 async function fetchHtml(url: URL, request: PageRequest): Promise<FetchedPage> {
   const timer = requestTimer(request.timeoutMs);
@@ -145,8 +143,6 @@ async function fetchHtml(url: URL, request: PageRequest): Promise<FetchedPage> {
     const html = decodeHtml(body, response.headers.get("content-type"));
     return { finalUrl: response.url || url.toString(), statusCode: response.status, html };
   } catch (error) {
-    // The page did arrive; decoding it hit the nesting limit.
-    if (error instanceof PageLimitError) throw error;
     throw classifyFetchError(error, url, request.timeoutMs);
   } finally {
     timer.stop();

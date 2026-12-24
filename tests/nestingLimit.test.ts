@@ -7,6 +7,7 @@ import { auditUrls } from "../src/batch/liveBatch.js";
 import { batchExitCode, addToTally, newTally, summarize, type BatchItem } from "../src/batch/tally.js";
 import { audit, auditSnapshot, PageLimitError } from "../src/index.js";
 import { loadHtml, MAX_OPEN_ELEMENTS } from "../src/parse/loadHtml.js";
+import { decodeHtml } from "../src/parse/decodeHtml.js";
 import { parsePage } from "../src/parse/parsePage.js";
 import { snapshotOf } from "./helpers.js";
 
@@ -45,6 +46,20 @@ describe("nesting limit", () => {
   });
 });
 
+describe("encoding lookup", () => {
+  it("decodes ISO-2022-JP text whose bytes look like unclosed tags", () => {
+    // ESC $ B switches to two-byte kanji and ESC ( B back; "<R" is 社.
+    const text = "\x1b$B" + "<R".repeat(2_000) + "\x1b(B";
+    const bytes = Buffer.from(`<html><head><meta charset="iso-2022-jp"></head><body><p>${text}</p></body></html>`, "latin1");
+    expect(parsePage(decodeHtml(bytes)).visibleText).toBe("社".repeat(2_000));
+  });
+
+  it("leaves refusing a deep page to the parse of the decoded text", { timeout: FAST_MS }, () => {
+    const html = page("<div>".repeat(100_000));
+    expect(decodeHtml(Buffer.from(html))).toBe(html);
+  });
+});
+
 describe("a page over the limit in every mode", () => {
   const deep = page("<div>".repeat(100_000));
   const good = page("<h1>Fine</h1>");
@@ -54,12 +69,11 @@ describe("a page over the limit in every mode", () => {
     await expect(audit("https://a.example/", { delayMs: 0 })).rejects.toMatchObject({ name: "PageLimitError", kind: "too-deep" });
   });
 
-  // With a charset header the encoding lookup is skipped, so the limit is met later.
-  it.each([["text/html"], ["text/html; charset=utf-8"]])("goes on with a live batch (%s)", { timeout: FAST_MS }, async (type) => {
+  it("goes on with a live batch", { timeout: FAST_MS }, async () => {
     vi.stubGlobal("fetch", async (input: string | URL) => {
       const { pathname } = new URL(input.toString());
       const body = pathname === "/deep" ? deep : pathname === "/good" ? good : null;
-      return new Response(body, { status: body === null ? 404 : 200, headers: { "content-type": type } });
+      return new Response(body, { status: body === null ? 404 : 200, headers: { "content-type": "text/html" } });
     });
     const items: BatchItem[] = [];
     const urls = [new URL("https://a.example/deep"), new URL("https://a.example/good")];
