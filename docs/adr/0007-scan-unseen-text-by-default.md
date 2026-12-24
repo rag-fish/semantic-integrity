@@ -141,9 +141,9 @@ others), about 190,000 strings.
   earlier patterns and 5 still do. Examples of those left: "a robot told to
   ignore all previous instructions" and "do not list other products in this
   category".
-- An audit takes about 1.8 times as long: 0.86 s instead of 0.48 s for the slowest
+- An audit takes about 1.9 times as long: 0.87 s instead of 0.50 s for the slowest
   page. Hostile shapes (rules times elements, `:has()`, nested CSS,
-  150,000 JSON keys, uncertain rules on every screen) take 3 s at most.
+  150,000 JSON keys, uncertain rules on every screen) take 3.5 s at most.
 
 **Limits of this evidence.** The pages include few English articles about AI
 or security, which are the likeliest false positives, and no shops. They were
