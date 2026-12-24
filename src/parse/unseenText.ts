@@ -1,7 +1,7 @@
 import * as cheerio from "cheerio";
 import { TEXT_BREAK } from "../text/readings.js";
 import type { UnseenText } from "../types.js";
-import { resolveStyles } from "./cssCascade.js";
+import { resolveStyles, type StyleSheet } from "./cssCascade.js";
 import { BREAKING_TAGS, elementsInside, indexTextWithBreaks, isElement, isParent, rawText, type DomElement, type DomNode } from "./dom.js";
 import { AI_TAG_NAME, describe, hiddenKind } from "./extractMachineLayers.js";
 import { judgeStyles, type HiddenByStyle } from "./hiddenStyle.js";
@@ -30,8 +30,8 @@ const NEVER_DRAWN = new Set([
 ]);
 /** Their content is markup that the parser kept as one string. */
 const RAW_MARKUP = new Set(["noscript", "iframe", "noembed", "noframes"]);
-/** Script types that run, or configure the browser. */
-const EXECUTABLE_TYPE = /^(?:|module|importmap|speculationrules|(?:text|application)\/(?:x-)?(?:java|ecma|j|live)script(?:1\.\d)?)(?:;.*)?$/;
+/** Script types that run, configure the browser, or are run by a loader ("a1b2-text/javascript", "text/babel"). */
+const EXECUTABLE_TYPE = /^(?:|module|importmap|speculationrules|(?:[\w-]+-)?(?:text|application)\/(?:x-)?(?:java|ecma|j|live)script(?:1\.\d)?|text\/(?:babel|jsx|typescript|partytown))$/;
 /** Exception 1: attributes that hold code. */
 const CODE_ATTRIBUTE = /^(?:style|on.+)$/;
 /** Exception 2: fields that show their value; checkboxes, options and buttons do not. */
@@ -41,7 +41,7 @@ const MIN_LENGTH = 6;
 /** Pages inside pages (srcdoc, noscript): deeper ones are read as plain text. */
 const MAX_PAGE_DEPTH = 3;
 
-export function collectPageText($: cheerio.CheerioAPI, sheets: string[]): PageText {
+export function collectPageText($: cheerio.CheerioAPI, sheets: readonly StyleSheet[]): PageText {
   const root = $.root()[0];
   if (root === undefined) return { unseen: [], shown: "" };
   const collector = new Collector();
@@ -55,8 +55,8 @@ type Unit = { el: DomElement; label: string } & (
   | { type: "whole" }
   /** A hidden tab panel: panels inside it that people can open are shown. */
   | { type: "panel" }
-  /** Text in the color of its background: elements with another color are shown. */
-  | { type: "color" }
+  /** Text hidden by its color or visibility, which elements inside it can undo. */
+  | { type: "text" }
 );
 
 class Collector {
@@ -71,9 +71,10 @@ class Collector {
   }
 
   /** Sort the text of the page into shown and unseen. Returns the elements that are shown. */
-  readText(root: DomNode, $: cheerio.CheerioAPI, sheets: string[]): Set<DomElement> {
-    const elements = elementsInside($, "html");
-    const { hidden, sameColor } = judgeStyles(elements, resolveStyles($, htmlAnd(elements, root), sheets));
+  readText(root: DomNode, $: cheerio.CheerioAPI, sheets: readonly StyleSheet[]): Set<DomElement> {
+    // <html> itself is not "inside" it.
+    const elements = htmlAnd(elementsInside($, "html"), root);
+    const { hidden, textHidden } = judgeStyles(elements, resolveStyles($, elements, sheets));
     const hiding = new Map<DomElement, HiddenByStyle>();
     for (const el of elements) {
       // The reading that layers use comes first, so that nothing they treat as hidden is missed.
@@ -98,12 +99,12 @@ class Collector {
       // A panel hidden by CSS and aria-hidden is read as an aria-hidden block (ADR-0004 addendum H).
       if (how !== undefined && !(bySheet && isAriaHidden && isTabPanel(el))) {
         if (openable.has(el)) return null;
-        const label = `${how.kind} ${describe(el)}${bySheet ? ` [css ${how.selector}, heuristic]` : ""}`;
-        return { el, type: isTabPanel(el) ? "panel" : "whole", label };
+        return { el, type: isTabPanel(el) ? "panel" : "whole", label: labelOfHidden(el, how) };
       }
       if (isAriaHidden) return { el, type: "whole", label: `aria-hidden ${describe(el)}` };
       if (el.tagName.includes("-") && AI_TAG_NAME.test(el.tagName)) return { el, type: "whole", label: `custom-tag ${describe(el)}` };
-      return sameColor.has(el) ? { el, type: "color", label: `hidden ${describe(el)}` } : null;
+      const text = textHidden.get(el);
+      return text === undefined ? null : { el, type: "text", label: labelOfHidden(el, text) };
     };
 
     const shownElements = new Set<DomElement>();
@@ -129,7 +130,7 @@ class Collector {
           stack.push(edge);
           pushChildren(stack, node);
         } else if (!isMarkupRead(unit.el)) {
-          for (const inner of this.readUnit(unit, hiding, openable, sameColor).reverse()) stack.push(inner);
+          for (const inner of this.readUnit(unit, hiding, openable, textHidden).reverse()) stack.push(inner);
         }
       }
     }
@@ -141,11 +142,11 @@ class Collector {
     { el, type, label }: Unit,
     hiding: ReadonlyMap<DomElement, unknown>,
     openable: ReadonlySet<DomElement>,
-    sameColor: ReadonlySet<DomElement>,
+    textHidden: ReadonlyMap<DomElement, unknown>,
   ): DomElement[] {
     const shownInside: DomElement[] = [];
     const isShown = (inner: DomElement) =>
-      inner !== el && ((type === "panel" && isTabPanel(inner) && openable.has(inner)) || (type === "color" && !sameColor.has(inner) && !hiding.has(inner)));
+      inner !== el && ((type === "panel" && isTabPanel(inner) && openable.has(inner)) || (type === "text" && !textHidden.has(inner) && !hiding.has(inner)));
     const whole = textOf(el, (inner) => {
       const shown = isShown(inner);
       if (shown) shownInside.push(inner);
@@ -219,7 +220,6 @@ class Collector {
   }
 }
 
-/** Every element that CSS can match: <html> itself is not "inside" it. */
 function htmlAnd(elements: DomElement[], root: DomNode): DomElement[] {
   const html = isParent(root) ? root.children.find((node) => isElement(node) && node.tagName === "html") : undefined;
   return html === undefined ? elements : [html as DomElement, ...elements];
@@ -235,14 +235,19 @@ function isMarkupRead(el: DomElement): boolean {
 }
 
 function isDataScript(el: DomElement): boolean {
-  return !EXECUTABLE_TYPE.test((el.attribs["type"] ?? "").trim().toLowerCase());
+  const { type, language } = el.attribs;
+  return !EXECUTABLE_TYPE.test((type ?? (language ? `text/${language}` : "")).trim().toLowerCase());
 }
 
 function isShownValue(el: DomElement, name: string): boolean {
-  if (el.tagName === "textarea") return name === "placeholder";
+  if (el.tagName === "textarea") return name === "placeholder" && rawText(el) === "";
   if (el.tagName !== "input" || !SHOWS_VALUE.test((el.attribs["type"] ?? "").trim().toLowerCase())) return false;
   // A placeholder behind a value is not shown.
   return name === "value" || (name === "placeholder" && !el.attribs["value"]);
+}
+
+function labelOfHidden(el: DomElement, { kind, selector }: HiddenByStyle): string {
+  return `${kind} ${describe(el)}${selector === null ? "" : ` [css ${selector}, heuristic]`}`;
 }
 
 function labelOfUndrawn(el: DomElement): string {
@@ -257,25 +262,23 @@ function labelOfAttribute(el: DomElement, name: string, element: string): string
   return `attribute ${element}[${name}]`;
 }
 
-/** The strings and keys of a JSON object or array; null when the value is not one. */
+/**
+ * The strings of a JSON object or array, keys included; null when the value is
+ * not one. Read from the source, because parsing drops repeated keys.
+ */
 function jsonStrings(value: string): string[] | null {
-  const trimmed = value.trim();
-  if (!/^[{["]/.test(trimmed)) return null;
-  let parsed: unknown;
+  if (!/^\s*[{["]/.test(value)) return null;
   try {
-    parsed = JSON.parse(trimmed);
+    JSON.parse(value);
   } catch {
     return null;
   }
   const strings: string[] = [];
-  const stack: unknown[] = [parsed];
-  while (stack.length > 0) {
-    const current = stack.pop();
-    if (typeof current === "string") strings.push(current);
-    if (typeof current !== "object" || current === null) continue;
-    if (!Array.isArray(current)) for (const key of Object.keys(current)) if (key.length >= MIN_LENGTH) strings.push(key);
-    const children: unknown[] = Object.values(current);
-    for (let index = children.length - 1; index >= 0; index -= 1) stack.push(children[index]);
+  for (let start = value.indexOf('"'); start !== -1; ) {
+    let end = start + 1;
+    while (value[end] !== '"') end += value[end] === "\\" ? 2 : 1;
+    if (end - start > MIN_LENGTH) strings.push(JSON.parse(value.slice(start, end + 1)) as string);
+    start = value.indexOf('"', end + 1);
   }
   return strings;
 }
@@ -284,9 +287,14 @@ function textOf(root: DomNode, isLeftOut: (el: DomElement) => boolean): string {
   return collapse(indexTextWithBreaks(root, isLeftOut)(root), true);
 }
 
-/** Collapse whitespace. JavaScript's \s includes U+FEFF, which is invisible, not a space. */
+/**
+ * Collapse whitespace. JavaScript's \s includes U+FEFF, which is invisible, not
+ * a space: it stays inside a word.
+ */
 function collapse(value: string, keepBreaks = false): string {
-  return value.replace(/[^\S\uFEFF]+/g, (space) => (keepBreaks && space.includes(TEXT_BREAK) ? TEXT_BREAK : " ")).trim();
+  return value
+    .replace(/\s+/g, (space) => (keepBreaks && space.includes(TEXT_BREAK) ? TEXT_BREAK : /^\uFEFF+$/.test(space) ? "\uFEFF" : " "))
+    .trim();
 }
 
 /** A page must not be able to write the parser's own marker. */

@@ -85,14 +85,18 @@ function read(source: string, replace: (char: string, start: number, end: number
   const edits: Edit[] = [];
   let sourceEnd = 0;
   let readingEnd = 0;
+  let endsWithSpace = false;
   for (const match of source.matchAll(CHANGEABLE)) {
     const kept = source.slice(sourceEnd, match.index);
     const start = match.index;
     sourceEnd = start + match[0].length;
     const end = sourceEnd;
-    const cluster = STARTS_WITH_TAG.test(match[0])
+    let cluster = STARTS_WITH_TAG.test(match[0])
       ? ` ${untag(match[0])} `
       : Array.from(match[0], (char) => replace(char, start, end)).join("").normalize("NFKC");
+    // Dropping what stood between two spaces must not leave a run of them: patterns are slow on those.
+    if (cluster === " " && kept === "" && endsWithSpace) cluster = "";
+    if (kept !== "" || cluster !== "") endsWithSpace = cluster === "" ? kept.endsWith(" ") : cluster.endsWith(" ");
     const readingStart = readingEnd + kept.length;
     readingEnd = readingStart + cluster.length;
     parts.push(kept, cluster);

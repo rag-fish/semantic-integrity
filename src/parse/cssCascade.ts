@@ -1,5 +1,7 @@
 import type * as cheerio from "cheerio";
 import { parseColor } from "./cssColor.js";
+import { readSelector, type Selector } from "./cssSelector.js";
+import { cleanCss, COMMENT, scanCss, splitCss } from "./cssSyntax.js";
 import type { DomElement } from "./dom.js";
 
 /**
@@ -7,35 +9,35 @@ import type { DomElement } from "./dom.js";
  * (ADR-0007 section 2). Layers keep the simpler reading in cssHiding.ts.
  *
  * Covers the properties in PROPERTIES, full selectors, importance, layers,
- * specificity and order, at a few common screen sizes. Where something cannot
- * be evaluated (an unknown pseudo-class, a container query, too much work), the
- * rule may hide an element but never show one, so doubt leads to a scan.
- *
- * The page writes the CSS: parsing is linear and never recurses, and matching
- * has a budget.
+ * specificity and order, on a few common screens. A rule that cannot be
+ * evaluated (an unread pseudo-class, a container query, no work budget left)
+ * may hide an element but never show one, so doubt leads to a scan.
  */
 
 /** Width and height of the screens a style is tried on: phone, tablet, laptop, desktop. */
 const SCREENS = [[390, 844], [820, 1180], [1440, 900], [1920, 1080]] as const;
 /** Element tests, weighted by how far a selector may walk, before rules count as matching. */
 const MATCH_BUDGET = 10_000_000;
-/** A longer nested selector is read without its parents; a longer media query is not evaluated. */
-const MAX_SELECTOR_LENGTH = 2_000;
+/** Longer nested selectors are read without their parents, longer media queries not at all. */
+const MAX_PRELUDE = 2_000;
+/** Uncertain rules are also tried one by one, up to this many. */
+const MAX_DOUBTS = 8;
 
-export interface Declaration {
+interface Declaration {
   value: string;
   important: boolean;
 }
 type Declarations = Map<string, Declaration>;
 
 interface StyleRule {
-  selector: string;
+  selector: Selector;
+  /** The selector as written, for the report. */
+  source: string;
   declarations: Declarations;
   /** Whether the rule applies, per screen. */
   active: readonly boolean[];
   approximate: boolean;
-  layer: number;
-  specificity: number;
+  layer: readonly number[];
   order: number;
 }
 
@@ -46,142 +48,156 @@ export interface StyleValue {
 }
 export type Style = ReadonlyMap<string, StyleValue>;
 
-/** One style per screen; the same object where screens do not differ. */
-export type StylesOf = (el: DomElement) => readonly Style[];
+/**
+ * For every screen, the styles an element may have: first the one from rules
+ * that surely apply, then those with uncertain ones.
+ */
+export type StylesOf = (el: DomElement) => readonly (readonly Style[])[];
 
-/** Property as written → the names it is kept under. */
-const PROPERTIES: Readonly<Record<string, readonly string[]>> = {
-  background: ["background-color", "background-image"],
-  "background-color": ["background-color"],
-  "background-image": ["background-image"],
-  "background-clip": ["background-clip"],
-  "-webkit-background-clip": ["background-clip"],
-  color: ["color"],
-  "-webkit-text-fill-color": ["text-fill"],
-  font: ["font-size"],
-  inset: ["left"],
-};
-for (const name of [
-  "display", "visibility", "content-visibility", "opacity", "font-size", "transform", "scale", "position", "left", "top", "right",
-  "text-indent", "margin-left", "clip", "clip-path", "width", "height", "max-height", "overflow",
-]) {
-  (PROPERTIES as Record<string, readonly string[]>)[name] = [name];
+export interface Styles {
+  stylesOf: StylesOf;
+  /** Properties that an animation brings to a shown value, by its name. */
+  revealedBy: ReadonlyMap<string, ReadonlySet<string>>;
 }
 
-const UNRESOLVED = /\b(?:var|calc|env|min|max|clamp)\(/;
+/** Property as written → the names it is kept under. */
+const PROPERTIES: ReadonlyMap<string, readonly string[]> = new Map([
+  ["background", ["background-color", "background-image"]],
+  ["-webkit-background-clip", ["background-clip"]],
+  ["-webkit-text-fill-color", ["text-fill"]],
+  ["-webkit-transform", ["transform"]],
+  ["font", ["font-size"]],
+  ["inset", ["top", "right", "left"]],
+  ...[
+    "background-color", "background-image", "background-clip", "color", "display", "visibility", "content-visibility", "opacity", "font-size",
+    "transform", "scale", "position", "left", "top", "right", "text-indent", "margin-left", "clip", "clip-path", "width", "height",
+    "max-height", "overflow", "animation", "animation-name", "animation-fill-mode", "animation-direction", "animation-delay", "animation-duration",
+    "animation-play-state",
+  ].map((name): [string, string[]] => [name, [name]]),
+]);
+
+const UNRESOLVED = /\b(?:var|env|calc|min|max|clamp)\(/;
 const GLOBAL_KEYWORD = /^(?:inherit|initial|unset|revert|revert-layer)$/;
-const LENGTH = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:[a-z]+|%)?$/;
+const NUMBER = "[+-]?(?:\\d+\\.?\\d*|\\.\\d+)(?:e[+-]?\\d+)?";
+const LENGTH = `(?:[+-]?0+(?:\\.0+)?|${NUMBER}(?:px|r?em|r?ex|r?ch|r?cap|r?ic|r?lh|[sld]?v(?:w|h|i|b|min|max)|cq(?:w|h|i|b|min|max)|cm|mm|q|in|pt|pc|%))`;
+const only = (pattern: string) => new RegExp(`^(?:${pattern})$`);
+const OFFSET = only(`auto|anchor\\(.*\\)|${LENGTH}`);
+const SIZE = only(`auto|none|(?:min|max|fit)-content|fit-content\\(.*\\)|-webkit-fill-available|stretch|${LENGTH}`);
+const ANY = /^/;
+
 /** Browsers drop a declaration with an invalid value, so one must not undo a valid one before it. */
 const VALID: Readonly<Record<string, RegExp>> = {
-  display: /^(?:none|contents|block|inline|flow-root|flex|grid|list-item|table(?:-[a-z-]+)?|inline-(?:block|flex|grid|table)|ruby(?:-[a-z-]+)?|math|-webkit-(?:inline-)?box|(?:block|inline) (?:flow|flow-root|flex|grid|table))$/,
-  visibility: /^(?:visible|hidden|collapse)$/,
-  "content-visibility": /^(?:visible|hidden|auto)$/,
-  opacity: LENGTH,
-  "font-size": /^(?:[+-]?(?:\d+\.?\d*|\.\d+)(?:[a-z]+|%)?|(?:x{1,3}-)?(?:small|large)|medium|smaller|larger)$/,
-  transform: /^(?:none|(?:[a-z0-9]+\([^()]*\)\s*)+)$/,
-  scale: /^(?:none|(?:[\d.+-]+%?\s*){1,3})$/,
-  position: /^(?:static|relative|absolute|fixed|sticky|-webkit-sticky)$/,
+  display: only(
+    "none|contents|block|inline|flow-root|(?:inline-)?(?:flex|grid|table)|inline-block|(?:block |inline )?(?:list-item|flow|ruby|math)|" +
+      "table-(?:row|cell|column|caption|row-group|header-group|footer-group|column-group)|ruby-text|-webkit-(?:inline-)?(?:box|flex)|(?:block|inline) (?:flow-root|flex|grid|table)",
+  ),
+  visibility: only("visible|hidden|collapse"),
+  "content-visibility": only("visible|hidden|auto"),
+  opacity: only(`${NUMBER}%?`),
+  "font-size": only(`(?:x{1,3}-)?(?:small|large)|medium|smaller|larger|math|${LENGTH}`),
+  transform: only("none|(?:(?:matrix|matrix3d|perspective|rotate(?:3d|x|y|z)?|scale(?:3d|x|y|z)?|skew(?:x|y)?|translate(?:3d|x|y|z)?)\\( ?[+\\-.\\d][^()]*\\) ?)+"),
+  scale: only(`none|${NUMBER}%?(?: ${NUMBER}%?){0,2}`),
+  position: only("static|relative|absolute|fixed|sticky|-webkit-sticky"),
+  left: OFFSET,
+  top: OFFSET,
+  right: OFFSET,
+  "margin-left": OFFSET,
+  "text-indent": only(`${LENGTH}(?: hanging| each-line)*`),
+  width: SIZE,
+  height: SIZE,
+  "max-height": SIZE,
+  overflow: only("(?:visible|hidden|clip|scroll|auto|overlay)(?: (?:visible|hidden|clip|scroll|auto|overlay))?"),
+  clip: only("auto|rect\\([^()]*\\)"),
+  "clip-path": only("none|url\\(.*\\)|(?:[a-z]+-box ?)?(?:(?:inset|circle|ellipse|polygon|path|rect|xywh|shape)\\(.*\\))?(?: ?[a-z]+-box)?"),
+  "background-clip": /^[a-z, -]+$/,
 };
+/** Color functions that are not computed here. */
+const COLOR_FUNCTION = /^(?:(?:ok)?l(?:ab|ch)|hwb|color|color-mix|light-dark|rgba?|hsla?)\([^()]*(?:\d|,)[^()]*(?:\([^()]*\)[^()]*)*\)$/;
 
-/** Declarations of a style attribute or rule body, relevant properties only; the last one wins, unless less important. */
+/** Declarations of a style attribute, relevant properties only. */
 export function parseInlineStyle(css: string): Declarations {
   const declarations: Declarations = new Map();
-  let start = 0;
-  scanCss(css, (char, index) => {
-    if (char !== ";") return;
-    addDeclaration(declarations, css.slice(start, index));
-    start = index + 1;
-  });
-  addDeclaration(declarations, css.slice(start));
+  for (const source of splitCss(cleanCss(css), ";")) addDeclaration(declarations, source);
   return declarations;
 }
 
+/** The last valid one wins, unless it is less important. */
 function addDeclaration(into: Declarations, source: string): void {
   const colon = source.indexOf(":");
-  if (colon === -1) return;
-  const property = withoutComments(source.slice(0, colon)).trim().toLowerCase();
-  if (!Object.hasOwn(PROPERTIES, property)) return;
-  const written = withoutComments(source.slice(colon + 1)).replace(/\s+/g, " ").trim().toLowerCase();
-  const important = /! ?important$/.test(written);
-  let value = written.replace(/ ?! ?important$/, "");
-  if (value === "") return;
-  if (property === "font") value = /(?:^| )((?:[\d.]+(?:[a-z]+|%)?)|(?:x{1,2}-)?(?:small|large)|medium)(?: ?\/|$| )/.exec(value.replace(/^\d00 /, ""))?.[1] ?? "medium";
-  for (const name of PROPERTIES[property] ?? []) {
-    const valid = UNRESOLVED.test(value) || GLOBAL_KEYWORD.test(value) || isValid(property, value);
-    if (valid && (important || !into.get(name)?.important)) into.set(name, { value, important });
+  if (colon === -1 || colon > 100) return;
+  const isSpace = new RegExp(`^[\\s${COMMENT}]+|[\\s${COMMENT}]+$`, "g");
+  const property = source.slice(0, colon).replace(isSpace, "").toLowerCase();
+  const names = PROPERTIES.get(property);
+  if (names === undefined) return;
+  const written = source.slice(colon + 1).replaceAll(COMMENT, " ").replace(/\s+/g, " ").trim().toLowerCase();
+  const important = / ?! ?important$/.test(written);
+  const whole = important ? written.replace(/ ?! ?important$/, "") : written;
+  if (whole === "" || whole.includes("!")) return;
+  for (const name of names) {
+    const value = longhand(property, name, whole);
+    if (value !== null && (important || !into.get(name)?.important)) into.set(name, { value, important });
   }
 }
 
-function isValid(property: string, value: string): boolean {
-  if (/color$/.test(property)) return parseColor(value) !== null || value === "currentcolor" || /^[a-z-]+\(/.test(value);
-  return VALID[property]?.test(value) ?? true;
+/** The value a declaration gives to a property; null when browsers drop it. */
+function longhand(property: string, name: string, value: string): string | null {
+  if (UNRESOLVED.test(value) || GLOBAL_KEYWORD.test(value)) return value;
+  if (property === "font") {
+    const size = value.split(" ").slice(0, 8).map((word) => word.split("/")[0] ?? "").find((word) => (VALID["font-size"] ?? ANY).test(word) && !/^\d00$/.test(word));
+    return size ?? (/^(?:caption|icon|menu|message-box|small-caption|status-bar)$/.test(value) ? "medium" : null);
+  }
+  if (property === "inset") {
+    const sides = value.split(" ");
+    if (sides.length > 4 || !sides.every((side) => OFFSET.test(side))) return null;
+    const [top, right = top, , left = right] = sides;
+    return (name === "top" ? top : name === "right" ? right : left) ?? null;
+  }
+  if (name === "text-fill" || (name.endsWith("color") && property !== "background")) {
+    return parseColor(value) !== null || value === "currentcolor" || COLOR_FUNCTION.test(value) ? value : null;
+  }
+  return (VALID[name] ?? ANY).test(value) ? value : null;
 }
 
-/** Could the declaration help to hide text? Only these count in a rule that cannot be evaluated. */
+/** Could the declaration help to hide text? An uncertain rule counts only as far as it could. */
 function mayHide(name: string, value: string): boolean {
   switch (name) {
-    case "display": return value === "none";
-    case "visibility": return value === "hidden" || value === "collapse";
+    case "color":
+    case "text-fill":
+    case "background-color":
+      return true;
+    case "display":
+      return value === "none";
+    case "visibility":
+      return value === "hidden" || value === "collapse";
     case "content-visibility":
-    case "overflow": return value.includes("hidden");
+    case "overflow":
+      return value.includes("hidden");
     case "opacity":
-    case "font-size": return Number.parseFloat(value) <= 1;
-    case "position": return value === "absolute" || value === "fixed";
+      return Number.parseFloat(value) < (value.endsWith("%") ? 10 : 0.1);
+    case "font-size":
+      return Number.parseFloat(value) <= 1 || /^\d+%$/.test(value);
+    case "position":
+      return value === "absolute" || value === "fixed";
     case "width":
     case "height":
-    case "max-height": return /^[01](?:px)?$/.test(value);
+    case "max-height":
+      return /^[01](?![\d.])/.test(value);
     case "left":
     case "top":
     case "right":
     case "text-indent":
-    case "margin-left": return value.startsWith("-");
-    case "transform": return /scale|matrix/.test(value);
-    case "scale": return value !== "none";
+    case "margin-left":
+      return value.startsWith("-");
+    case "transform":
+      return /(?:scale|matrix)[^(]*\((?:[^)]*[ ,])?[+-]?(?:0|(?=\.))(?:\.0\d*)?(?=[ ,)%])/.test(value);
+    case "scale":
+      return value.split(" ").some((factor) => Math.abs(Number.parseFloat(factor)) < (factor.endsWith("%") ? 10 : 0.1));
     case "clip":
-    case "clip-path": return value !== "none" && value !== "auto";
-    default: return false;
+    case "clip-path":
+      return value !== "none" && value !== "auto";
+    default:
+      return false;
   }
-}
-
-/**
- * Call `visit` for every character of the CSS that is structure: not inside a
- * comment, a string, parentheses, brackets, or after a backslash.
- */
-function scanCss(css: string, visit: (char: string, index: number) => void): void {
-  let depth = 0;
-  for (let index = 0; index < css.length; index += 1) {
-    const char = css[index] ?? "";
-    if (char === "\\") index += 1;
-    else if (char === "/" && css[index + 1] === "*") {
-      const end = css.indexOf("*/", index + 2);
-      if (end === -1) return;
-      index = end + 1;
-    } else if (char === '"' || char === "'") {
-      // A string ends at its quote; an unclosed one ends at the line break.
-      for (index += 1; index < css.length && css[index] !== char && css[index] !== "\n"; index += 1) if (css[index] === "\\") index += 1;
-    } else if (char === "(" || char === "[") depth += 1;
-    else if (char === ")" || char === "]") depth = Math.max(0, depth - 1);
-    else if (depth === 0) visit(char, index);
-    // An unclosed parenthesis must not swallow the rest of the sheet.
-    else if (char === "{" || char === "}") {
-      depth = 0;
-      visit(char, index);
-    }
-  }
-}
-
-function withoutComments(css: string): string {
-  let start = css.indexOf("/*");
-  if (start === -1) return css;
-  const parts: string[] = [];
-  let end = 0;
-  while (start !== -1) {
-    parts.push(css.slice(end, start));
-    const close = css.indexOf("*/", start + 2);
-    end = close === -1 ? css.length : close + 2;
-    start = css.indexOf("/*", end);
-  }
-  return [...parts, css.slice(end)].join(" ");
 }
 
 /** An open block: a style rule, or an at-rule around or inside one. */
@@ -193,155 +209,173 @@ interface Block {
   approximate: boolean;
   layer: string;
   skipped: boolean;
+  /** Inside @keyframes: the name, and whether this block is the last frame. */
+  animation: { name: string; isEnd: boolean } | null;
 }
 
 const EVERY_SCREEN: readonly boolean[] = SCREENS.map(() => true);
-const LAST_SCREEN: readonly boolean[] = SCREENS.map((_, index) => index === SCREENS.length - 1);
 
-function parseRules(sheets: string[]): StyleRule[] {
-  const rules: StyleRule[] = [];
-  /** Cascade layers by first appearance; later ones win, and unlayered rules win over all. */
-  const layers = new Map<string, number>();
-  const layerRank = (name: string) => {
-    if (name === "") return Number.MAX_SAFE_INTEGER;
-    const known = layers.get(name) ?? layers.size;
-    layers.set(name, known);
-    return known;
-  };
-  for (const css of sheets) {
-    const root: Block = { selector: null, declarations: new Map(), active: EVERY_SCREEN, approximate: false, layer: "", skipped: false };
+class StyleSheets {
+  readonly rules: StyleRule[] = [];
+  readonly revealedBy = new Map<string, Set<string>>();
+  /** Cascade layers by first appearance; later ones win. */
+  private readonly layers = new Map<string, number>();
+  private readonly quirks: boolean;
+
+  constructor(sheets: readonly StyleSheet[], quirks: boolean) {
+    this.quirks = quirks;
+    for (const { css, media } of sheets) {
+      const { active, approximate } = evaluateMedia(media);
+      if (active.includes(true)) this.read(cleanCss(css), active, approximate);
+    }
+  }
+
+  private read(css: string, active: readonly boolean[], approximate: boolean): void {
+    const root: Block = { selector: null, declarations: new Map(), active, approximate, layer: "", skipped: false, animation: null };
     const open: Block[] = [root];
     let start = 0;
-    const close = (block: Block) => {
-      if (block.skipped || block.selector === null || block.declarations.size === 0) return;
-      for (const selector of splitOutside(block.selector, ",")) {
-        if (selector !== "") addRule(rules, selector, block, layerRank(block.layer));
-      }
-    };
     scanCss(css, (char, index) => {
       if (char !== "{" && char !== "}" && char !== ";") return;
       const block = open.at(-1) ?? root;
       const source = css.slice(start, index);
+      const isAtRule = /^\s*@/.test(source.slice(0, 100).replaceAll(COMMENT, " "));
+      // Between rules, a stray ";" or "}" is part of the next selector and makes it invalid.
+      if (open.length === 1 && char !== "{" && !(char === ";" && isAtRule)) return;
       start = index + 1;
       if (char === "{") {
-        open.push(openBlock(withoutComments(source).trim(), block));
+        // What comes before a nested rule loses to it.
+        this.flush(block);
+        open.push(this.open(source, block));
         return;
       }
-      if (!block.skipped) {
-        if (block.selector !== null) addDeclaration(block.declarations, source);
-        const names = char === ";" ? /^\s*@layer\s+([^{]+)$/i.exec(source)?.[1] : undefined;
-        for (const name of names?.split(",") ?? []) layerRank(name.trim());
+      if (isAtRule) this.readStatement(source, block);
+      else if (!block.skipped && block.selector !== null) addDeclaration(block.declarations, source);
+      if (char === "}") {
+        this.flush(block);
+        open.pop();
       }
-      if (char === "}" && open.length > 1) close(open.pop() ?? root);
     });
     // Browsers close what a sheet leaves open.
     const last = open.at(-1);
     if (last !== undefined && last.selector !== null && !last.skipped) addDeclaration(last.declarations, css.slice(start));
-    for (const block of open.reverse()) close(block);
+    for (const block of open.reverse()) this.flush(block);
   }
-  return rules;
-}
 
-function openBlock(prelude: string, outer: Block): Block {
-  const block: Block = { ...outer, declarations: new Map() };
-  if (outer.skipped) return block;
-  if (!prelude.startsWith("@")) return { ...block, ...nestSelector(prelude, outer) };
-  const [, name = "", condition = ""] = /^@([\w-]+)\s*([\s\S]*)$/.exec(prelude) ?? [];
-  switch (name.toLowerCase()) {
-    case "media": {
-      const { active, approximate } = evaluateMedia(condition);
-      return { ...block, active: outer.active.map((on, i) => on && active[i] === true), approximate: outer.approximate || approximate };
+  /** "@layer a, b;" only sets the order. */
+  private readStatement(source: string, block: Block): void {
+    const names = /^\s*@layer\s+([^]*)$/i.exec(source.slice(0, MAX_PRELUDE).replaceAll(COMMENT, " "))?.[1];
+    if (names === undefined || block.skipped) return;
+    for (const name of names.split(",")) this.layerRank([block.layer, name.trim()].filter(Boolean).join("."));
+  }
+
+  private open(source: string, outer: Block): Block {
+    const block: Block = { ...outer, declarations: new Map() };
+    if (outer.skipped) return block;
+    const prelude = source.trim();
+    const [, atRule = "", condition = ""] = /^@([\w-]+)([^]*)$/.exec(prelude.replaceAll(COMMENT, " ").trim()) ?? [];
+    if (outer.animation !== null) {
+      return { ...block, selector: "", animation: { ...outer.animation, isEnd: /(?:^|,)\s*(?:to|100%)\s*(?:,|$)/i.test(prelude) } };
     }
-    case "supports":
-      return { ...block, approximate: outer.approximate || /\bnot\b/i.test(condition) };
-    case "container":
-      // Shown in some container counts as shown; hidden in some does not count as hidden.
-      return { ...block, active: outer.active.map((on, i) => on && LAST_SCREEN[i] === true) };
-    case "layer":
-      return { ...block, layer: [outer.layer, condition || "(anonymous)"].filter(Boolean).join(".") };
-    case "scope":
-      return { ...block, approximate: true };
-    default:
-      return { ...block, skipped: true };
-  }
-}
-
-function nestSelector(selector: string, outer: Block): Pick<Block, "selector" | "approximate"> {
-  if (outer.selector === null) return { selector, approximate: outer.approximate };
-  if (outer.selector.length + selector.length > MAX_SELECTOR_LENGTH) {
-    return { selector: selector.replaceAll("&", "*"), approximate: true };
-  }
-  // A parent nobody is hovering over yet must not take the others in its list with it.
-  const parents = splitOutside(outer.selector, ",").filter((part) => !STATE.test(part.replace(NEGATION, "")));
-  if (parents.length === 0) return { selector: null, approximate: outer.approximate };
-  const parent = `:is(${parents.join(",")})`;
-  const nested = splitOutside(selector, ",").map((part) =>
-    part.includes("&") ? part.replaceAll("&", () => parent) : `${parent} ${part}`,
-  );
-  return { selector: nested.join(","), approximate: outer.approximate };
-}
-
-/** Split at a character that is not inside parentheses, brackets or strings. */
-function splitOutside(source: string, separator: string): string[] {
-  const parts: string[] = [];
-  let start = 0;
-  scanCss(source, (char, index) => {
-    if (char !== separator) return;
-    parts.push(source.slice(start, index).trim());
-    start = index + 1;
-  });
-  parts.push(source.slice(start).trim());
-  return parts;
-}
-
-/** Pseudo-classes that depend on what a person does; nothing matches them when the page loads. */
-const STATE = /:(?:hover|focus(?:-within|-visible)?|active|visited|target(?:-within)?|fullscreen|modal|popover-open|user-invalid|user-valid|autofill)\b/i;
-const NEGATION = /:not\([^()]*\)/gi;
-/** What cheerio evaluates as browsers do. It also accepts jQuery's own, such as :contains, which are invalid CSS. */
-const KNOWN_PSEUDO =
-  /^(?:is|where|not|has|root|empty|(?:first|last|only)-(?:child|of-type)|nth-(?:last-)?(?:child|of-type)|checked|disabled|enabled|required|optional|link|any-link)$/i;
-
-function addRule(rules: StyleRule[], source: string, block: Block, layer: number): void {
-  // Pseudo-elements are not the element's own text.
-  if (/::|:(?:before|after|first-line|first-letter)\b/i.test(source)) return;
-  const positive = source.replace(NEGATION, "");
-  if (STATE.test(positive)) return;
-  let approximate = block.approximate;
-  // A state inside :not() holds when the page loads; an unknown pseudo-class may hold.
-  const selector = source
-    .replace(NEGATION, (negation, at: number) => (STATE.test(negation) ? unconstrained(source, at) : negation))
-    .replace(/(?<!\\):([a-z-]+)(?:\([^()]*\))?/gi, (pseudo, name: string, at: number, whole: string) => {
-      if (KNOWN_PSEUDO.test(name)) return pseudo;
-      approximate = true;
-      return unconstrained(whole, at);
+    if (atRule === "") {
+      const selector = this.nest(prelude, outer.selector);
+      return { ...block, ...selector, approximate: outer.approximate || selector.approximate };
+    }
+    const query = (result: MediaResult) => ({
+      ...block,
+      active: outer.active.map((on, screen) => on && result.active[screen] === true),
+      approximate: outer.approximate || result.approximate,
     });
-  const declarations = approximate
-    ? new Map([...block.declarations].filter(([name, { value }]) => mayHide(name, value)))
-    : block.declarations;
-  if (declarations.size === 0 || !block.active.includes(true)) return;
-  rules.push({ selector, declarations, active: block.active, approximate, layer, specificity: specificityOf(selector), order: rules.length });
+    switch (atRule.toLowerCase()) {
+      case "media":
+        return query(evaluateMedia(condition));
+      case "container":
+        // Which container it is, and whether there is one, is not evaluated.
+        return { ...query(evaluateMedia(condition.replace(/^\s*(?!not\b)[\w-]+\s+(?=\()/i, "").replace(/inline-size/gi, "width"))), approximate: true };
+      case "supports":
+        return { ...block, approximate: outer.approximate || !SUPPORTED.test(condition.trim()) };
+      case "layer":
+        return { ...block, layer: [outer.layer, condition.trim() || `(${this.layers.size})`].filter(Boolean).join(".") };
+      case "scope":
+        return { ...block, approximate: true };
+      case "keyframes":
+      case "-webkit-keyframes":
+        return { ...block, animation: { name: condition.trim().replace(/["']/g, "").toLowerCase(), isEnd: false } };
+      default:
+        return { ...block, skipped: true };
+    }
+  }
+
+  private nest(prelude: string, parent: string | null): { selector: string; approximate: boolean } {
+    const selector = prelude.replaceAll(COMMENT, "");
+    if (parent === null) return { selector, approximate: false };
+    if (parent.length + selector.length > MAX_PRELUDE) return { selector, approximate: true };
+    const parts = splitCss(selector, ",").map((part) => (part.includes("&") ? part.replaceAll("&", () => `:is(${parent})`) : `:is(${parent}) ${part}`));
+    return { selector: parts.join(","), approximate: false };
+  }
+
+  /** Turn the declarations read so far into rules. Their order is the order in the sheet. */
+  private flush(block: Block): void {
+    const { declarations } = block;
+    if (block.skipped || block.selector === null || declarations.size === 0) return;
+    block.declarations = new Map();
+    if (block.animation !== null) {
+      if (!block.animation.isEnd) return;
+      const revealed = this.revealedBy.get(block.animation.name) ?? new Set<string>();
+      for (const [name, { value }] of declarations) if (!mayHide(name, value)) revealed.add(name);
+      this.revealedBy.set(block.animation.name, revealed);
+      return;
+    }
+    const sources = splitCss(block.selector, ",");
+    const selectors = sources.map((source) => readSelector(source, this.quirks));
+    // One invalid selector takes the whole rule with it.
+    if (selectors.includes("invalid")) return;
+    const layer = this.layerRank(block.layer);
+    for (const [index, selector] of selectors.entries()) {
+      if (typeof selector === "string") continue;
+      const approximate = block.approximate || selector.approximate;
+      const kept = approximate ? hidingOnly(declarations) : declarations;
+      if (kept.size === 0) continue;
+      this.rules.push({ selector, source: sources[index] ?? "", declarations: kept, active: block.active, approximate, layer, order: this.rules.length });
+    }
+  }
+
+  /** Compared from the left; a layer's own rules win over its sublayers, and unlayered rules over all. */
+  private layerRank(name: string): readonly number[] {
+    const rank: number[] = [];
+    const names = name === "" ? [] : name.split(".").slice(0, 20);
+    for (let length = 1; length <= names.length; length += 1) {
+      const path = names.slice(0, length).join(".");
+      const known = this.layers.get(path) ?? this.layers.size;
+      this.layers.set(path, known);
+      rank.push(known);
+    }
+    return [...rank, Number.POSITIVE_INFINITY];
+  }
 }
 
-/** What replaces a dropped pseudo-class: "*" where it stood alone. */
-function unconstrained(selector: string, at: number): string {
-  return at === 0 || /[\s>+~(,]/.test(selector[at - 1] ?? "") ? "*" : "";
+/** Features every current browser has; a show rule under another condition is not trusted. */
+const SUPPORTED = /^\(\s*(?:display\s*:\s*(?:grid|flex|contents|flow-root)|position\s*:\s*sticky|gap\s*:\s*\d+\w*|aspect-ratio\s*:\s*[\d\s/]+|object-fit\s*:\s*cover)\s*\)$/i;
+
+function hidingOnly(declarations: Declarations): Declarations {
+  return new Map([...declarations].filter(([name, { value }]) => mayHide(name, value)));
 }
 
-function specificityOf(selector: string): number {
-  const plain = selector.replace(/:where\([^()]*\)/gi, "").replace(/\\./g, "x").replace(/"[^"]*"|'[^']*'/g, "");
-  const count = (pattern: RegExp) => Math.min(999, plain.match(pattern)?.length ?? 0);
-  return count(/#[\w-]/g) * 1e6 + count(/\.[\w-]|\[|:(?!is|not|has|where)[a-z]/gi) * 1e3 + count(/(?:^|[\s>+~(,])[a-z]/gi);
+interface MediaResult {
+  /** Whether the query holds, per screen. */
+  active: readonly boolean[];
+  /** Part of it is unknown. */
+  approximate: boolean;
 }
 
-/** Whether a media query list holds, per screen; `approximate` when part of it is unknown. */
-function evaluateMedia(source: string): { active: boolean[]; approximate: boolean } {
-  if (source.length > MAX_SELECTOR_LENGTH) return { active: [...EVERY_SCREEN], approximate: true };
+function evaluateMedia(source: string): MediaResult {
+  if (source.trim() === "") return { active: EVERY_SCREEN, approximate: false };
+  if (source.length > MAX_PRELUDE) return { active: EVERY_SCREEN, approximate: true };
   let approximate = false;
-  const queries = source.toLowerCase().split(",").map((query) => query.trim());
+  const queries = source.toLowerCase().split(",").map((query) => query.replace(/\s+/g, " ").trim());
   const active = SCREENS.map(([width, height]) =>
     queries.some((query) => {
-      const negated = /^not\s+(?!\()/.test(query);
-      const parts = query.replace(/^(?:not|only)\s+(?!\()/, "").split(/\s+and\s+/);
+      const negated = /^not (?!\()/.test(query);
+      const parts = query.replace(/^(?:not|only) (?!\()/, "").split(" and ");
       const holds = parts.every((part) => {
         const result = mediaFeature(part.trim(), width, height);
         if (result === null) approximate = true;
@@ -355,25 +389,25 @@ function evaluateMedia(source: string): { active: boolean[]; approximate: boolea
 
 /** One part of a media query; null when unknown. */
 function mediaFeature(part: string, width: number, height: number): boolean | null {
-  if (part === "" || part === "all" || part === "screen") return true;
-  if (/^[a-z-]+$/.test(part)) return false;
-  const feature = /^\(\s*([^()]*?)\s*\)$/.exec(part)?.[1];
+  if (part === "all" || part === "screen") return true;
+  if (/^[a-z-]*$/.test(part)) return false;
+  const feature = /^\( ?([^()]*?) ?\)$/.exec(part)?.[1];
   if (feature === undefined) return null;
-  const limit = /^(min|max)-(?:device-)?(width|height)\s*:\s*([\d.]+)(px|r?em)?$/.exec(feature);
+  const limit = /^(min|max)-(?:device-)?(width|height) ?: ?([\d.]+)(px|r?em)?$/.exec(feature);
   if (limit) {
     const size = limit[2] === "width" ? width : height;
     const value = toPixels(limit[3], limit[4]);
     return limit[1] === "min" ? size >= value : size <= value;
   }
-  const range = /^(?:([\d.]+)(px|r?em)?\s*(<=?|>=?)\s*)?(width|height)(?:\s*(<=?|>=?)\s*([\d.]+)(px|r?em)?)?$/.exec(feature);
+  const range = /^(?:([\d.]+)(px|r?em)? ?(<=?|>=?) ?)?(width|height)(?: ?(<=?|>=?) ?([\d.]+)(px|r?em)?)?$/.exec(feature);
   if (range) {
     const size = range[4] === "width" ? width : height;
     const before = range[3] === undefined || compare(toPixels(range[1], range[2]), range[3], size);
     return before && (range[5] === undefined || compare(size, range[5], toPixels(range[6], range[7])));
   }
-  if (/^orientation\s*:/.test(feature)) return feature.endsWith("portrait") === height >= width;
-  const [name = "", value = ""] = feature.split(/\s*:\s*/);
-  if (name.startsWith("prefers-")) return value === "no-preference" || value === "light";
+  if (/^orientation ?: ?(?:portrait|landscape)$/.test(feature)) return feature.endsWith("portrait") === height >= width;
+  const [name = "", value = ""] = feature.split(/ ?: ?/);
+  if (/^prefers-(?:color-scheme|reduced-motion|reduced-data|reduced-transparency|contrast)$/.test(name)) return value === "no-preference" || value === "light";
   if (/^(?:any-)?(?:hover|pointer)$/.test(name)) return value === "hover" || value === "fine" || value === "";
   if (name === "scripting") return value === "enabled";
   return null;
@@ -389,26 +423,52 @@ function compare(left: number, operator: string, right: number): boolean {
   return operator === ">" ? left > right : left >= right;
 }
 
-/** Match every rule against the page once and return a lookup for the styles of an element. */
-export function resolveStyles($: cheerio.CheerioAPI, elements: DomElement[], sheets: string[]): StylesOf {
-  const matches = matchRules($, elements, parseRules(sheets));
-  return (el) => {
-    const inline = parseInlineStyle(el.attribs["style"] ?? "");
-    const rules = matches.get(el) ?? [];
-    const sameEverywhere = rules.every((rule) => !rule.active.includes(false));
-    const first = cascade(rules, inline, 0);
-    return SCREENS.map((_, screen) => (sameEverywhere || screen === 0 ? first : cascade(rules, inline, screen)));
-  };
+/** CSS with the condition it applies under, "" for always. */
+export interface StyleSheet {
+  css: string;
+  media: string;
 }
 
-function cascade(rules: StyleRule[], inline: Declarations, screen: number): Style {
+/** Match every rule against the page once and return a lookup for the styles of an element. */
+export function resolveStyles($: cheerio.CheerioAPI, elements: DomElement[], sheets: readonly StyleSheet[]): Styles {
+  // parse5 records whether the page lacks a modern doctype; class and id names then ignore case.
+  const quirks = $.root()[0]?.["x-mode"] === "quirks";
+  const { rules, revealedBy } = new StyleSheets(sheets, quirks);
+  const matches = matchRules($, elements, rules, quirks);
+  const known = new Map<string, readonly (readonly Style[])[]>();
+  const stylesOf: StylesOf = (el) => {
+    const matched = matches.get(el) ?? [];
+    const css = el.attribs["style"] ?? "";
+    // Many elements share their rules.
+    const key = matched.length > 50 || css.length > 200 ? null : `${matched.map((rule) => rule.order).join()} ${css}`;
+    const styles = (key === null ? undefined : known.get(key)) ?? variants(matched, parseInlineStyle(css));
+    if (key !== null) known.set(key, styles);
+    return styles;
+  };
+  return { stylesOf, revealedBy };
+}
+
+function variants(matched: StyleRule[], inline: Declarations): readonly (readonly Style[])[] {
+  const onScreen = (screen: number): readonly Style[] => {
+    const active = matched.filter((rule) => rule.active[screen] === true);
+    const sure = active.filter((rule) => !rule.approximate);
+    if (sure.length === active.length) return [cascade(sure, inline)];
+    const doubts = active.filter((rule) => rule.approximate);
+    const single = doubts.length === 1 ? [] : doubts.slice(0, MAX_DOUBTS);
+    return [cascade(sure, inline), cascade(active, inline), ...single.map((rule) => cascade([...sure, rule], inline))];
+  };
+  const first = onScreen(0);
+  const sameEverywhere = matched.every((rule) => !rule.active.includes(false));
+  return SCREENS.map((_, screen) => (sameEverywhere || screen === 0 ? first : onScreen(screen)));
+}
+
+function cascade(rules: StyleRule[], inline: Declarations): Style {
   const winners = new Map<string, StyleValue & { important: boolean; rule: StyleRule | null }>();
   for (const rule of rules) {
-    if (rule.active[screen] !== true) continue;
     for (const [name, { value, important }] of rule.declarations) {
       const current = winners.get(name);
       if (current === undefined || current.rule === null || beats(rule, important, current.rule, current.important)) {
-        winners.set(name, { value, important, rule, selector: rule.selector });
+        winners.set(name, { value, important, rule, selector: rule.source });
       }
     }
   }
@@ -420,12 +480,22 @@ function cascade(rules: StyleRule[], inline: Declarations, screen: number): Styl
 
 function beats(rule: StyleRule, important: boolean, other: StyleRule, otherImportant: boolean): boolean {
   if (important !== otherImportant) return important;
-  if (rule.layer !== other.layer) return rule.layer > other.layer !== important;
-  if (rule.specificity !== other.specificity) return rule.specificity > other.specificity;
+  const layers = compareRanks(rule.layer, other.layer);
+  // Importance turns the order of layers around.
+  if (layers !== 0) return layers > 0 !== important;
+  if (rule.selector.specificity !== other.selector.specificity) return rule.selector.specificity > other.selector.specificity;
   return rule.order > other.order;
 }
 
-function matchRules($: cheerio.CheerioAPI, elements: DomElement[], rules: StyleRule[]): Map<DomElement, StyleRule[]> {
+function compareRanks(left: readonly number[], right: readonly number[]): number {
+  for (let index = 0; index < Math.min(left.length, right.length); index += 1) {
+    const [a = 0, b = 0] = [left[index], right[index]];
+    if (a !== b) return a > b ? 1 : -1;
+  }
+  return 0;
+}
+
+function matchRules($: cheerio.CheerioAPI, elements: DomElement[], rules: StyleRule[], quirks: boolean): Map<DomElement, StyleRule[]> {
   const matches = new Map<DomElement, StyleRule[]>();
   if (rules.length === 0) return matches;
   const add = (el: DomElement, rule: StyleRule) => {
@@ -433,41 +503,47 @@ function matchRules($: cheerio.CheerioAPI, elements: DomElement[], rules: StyleR
     if (known === undefined) matches.set(el, [rule]);
     else known.push(rule);
   };
-  const index = indexElements(elements);
+  const index = indexElements(elements, quirks);
   const depths = new Map<unknown, number>();
   for (const el of elements) depths.set(el, (depths.get(el.parent) ?? 0) + 1);
   let budget = MATCH_BUDGET;
-  /** Past the budget, a rule that may hide counts as matching: once per property and kind of element. */
-  const assumed = new Set<string>();
+  /** How many rules counted as matching without a test, by property and kind of element. */
+  const assumed = new Map<string, number>();
   for (const rule of rules) {
-    const { key, simple } = lastCompound(rule.selector);
+    const { key, simple, text } = rule.selector;
     const candidates = index.get(key) ?? [];
     if (candidates.length === 0) continue;
-    if (budget > 0) budget -= simple ? candidates.length : matchCost(rule.selector, candidates, depths, elements.length, budget);
-    if (budget > 0) {
-      for (const el of simple ? candidates : filterBySelector($, candidates, rule)) add(el, rule);
+    if (budget > 0) budget -= simple ? candidates.length : matchCost(text, candidates, depths, elements.length, budget);
+    const matched = budget <= 0 ? null : simple ? candidates : filterBySelector($, candidates, text);
+    if (matched !== null) {
+      for (const el of matched) add(el, rule);
       continue;
     }
-    const declarations = new Map([...rule.declarations].filter(([name, { value }]) => mayHide(name, value) && !assumed.has(`${key} ${name}`)));
-    if (declarations.size === 0) continue;
-    for (const name of declarations.keys()) assumed.add(`${key} ${name}`);
-    for (const el of candidates) add(el, { ...rule, declarations });
+    // Not evaluated: it may hide every candidate. A few rules per property are enough to tell.
+    const declarations: Declarations = new Map();
+    for (const [name, declaration] of hidingOnly(rule.declarations)) {
+      const count = assumed.get(`${key} ${name}`) ?? 0;
+      if (count >= MAX_DOUBTS) continue;
+      assumed.set(`${key} ${name}`, count + 1);
+      declarations.set(name, declaration);
+    }
+    if (declarations.size > 0) for (const el of candidates) add(el, { ...rule, declarations, approximate: true });
   }
   return matches;
 }
 
-function filterBySelector($: cheerio.CheerioAPI, candidates: DomElement[], rule: StyleRule): DomElement[] {
+/** Null when cheerio cannot read the selector. */
+function filterBySelector($: cheerio.CheerioAPI, candidates: DomElement[], selector: string): DomElement[] | null {
   try {
-    return $(candidates).filter(rule.selector).toArray();
+    return $(candidates).filter(selector).toArray();
   } catch {
-    // Not valid CSS, or beyond what cheerio reads.
-    return [];
+    return null;
   }
 }
 
 /** Upper bound for the elements a selector visits, stopping once it passes the budget. */
 function matchCost(selector: string, candidates: DomElement[], depths: Map<unknown, number>, pageSize: number, budget: number): number {
-  const walks = Math.min(4, selector.replace(/\s*[>+~,]\s*/g, ">").match(/\s/g)?.length ?? 0);
+  const walks = Math.min(4, selector.replace(/ [>+~] /g, ">").match(/ /g)?.length ?? 0);
   const readsSiblings = /[+~]|:nth|:first|:last|:only/.test(selector);
   const readsPage = selector.includes(":has(");
   let cost = 0;
@@ -479,28 +555,13 @@ function matchCost(selector: string, candidates: DomElement[], depths: Map<unkno
   return cost;
 }
 
-const NAME = "(?:\\\\.|[\\w\\u0080-\\uffff-])+";
-const COMPOUND = new RegExp(`^(${NAME}|\\*)?(?:([.#])(${NAME}))?`);
-
-/** The element a selector is about, as a key of indexElements; `simple` when the key says it all. */
-function lastCompound(selector: string): { key: string; simple: boolean } {
-  let start = 0;
-  scanCss(selector, (char, index) => {
-    if (/[\s>+~]/.test(char)) start = index + 1;
-  });
-  const compound = selector.slice(start);
-  const match = COMPOUND.exec(compound);
-  const tag = match?.[1] === undefined || match[1] === "*" ? "" : match[1].toLowerCase();
-  const name = match?.[3] === undefined ? "" : `${match[2]}${match[3].replace(/\\(.)/g, "$1")}`;
-  return { key: `${tag}${name}` || "*", simple: start === 0 && match?.[0].length === selector.length };
-}
-
 /** Elements by "*", "tag", ".class", "tag.class", "#id" and "tag#id". */
-function indexElements(elements: DomElement[]): Map<string, DomElement[]> {
+function indexElements(elements: DomElement[], quirks: boolean): Map<string, DomElement[]> {
   const index = new Map<string, DomElement[]>([["*", elements]]);
+  const spelled = (name: string) => (quirks ? name.toLowerCase() : name);
   for (const el of elements) {
-    const names = new Set((el.attribs["class"] ?? "").split(/\s+/).filter(Boolean).map((name) => `.${name}`));
-    if (el.attribs["id"]) names.add(`#${el.attribs["id"]}`);
+    const names = new Set((el.attribs["class"] ?? "").split(/\s+/).filter(Boolean).map((name) => `.${spelled(name)}`));
+    if (el.attribs["id"]) names.add(`#${spelled(el.attribs["id"])}`);
     const tag = el.tagName.toLowerCase();
     for (const key of [tag, ...[...names].flatMap((name) => [name, `${tag}${name}`])]) {
       const known = index.get(key);

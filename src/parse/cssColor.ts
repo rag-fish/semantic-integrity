@@ -2,8 +2,21 @@ export type Rgb = readonly [number, number, number];
 /** Red, green and blue from 0 to 255, alpha from 0 to 1. */
 export type Rgba = readonly [number, number, number, number];
 
+/** A page has few colors on many elements; a hostile one must not fill the memory. */
+const MAX_KNOWN = 2_000;
+const known = new Map<string, Rgba | null>();
+
 /** Hex, rgb(), hsl() and the named colors; null for anything else. */
 export function parseColor(value: string): Rgba | null {
+  let color = known.get(value);
+  if (color === undefined) {
+    color = readColor(value);
+    if (known.size < MAX_KNOWN && value.length < 50) known.set(value, color);
+  }
+  return color;
+}
+
+function readColor(value: string): Rgba | null {
   const source = value.trim().toLowerCase();
   if (source === "transparent") return [0, 0, 0, 0];
   if (source === "initial" || source === "canvastext") return [0, 0, 0, 1];

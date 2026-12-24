@@ -1,7 +1,8 @@
 import * as cheerio from "cheerio";
 import type { Heading, ParsedPage, RenderingHint, WebMcpSignals } from "../types.js";
+import type { StyleSheet } from "./cssCascade.js";
 import { parseCssHidingRules } from "./cssHiding.js";
-import { addSpaceAfter, allElements, BLOCK_ELEMENTS, indexText, rawText, removeElements, type DomElement } from "./dom.js";
+import { addSpaceAfter, allElements, BLOCK_ELEMENTS, elementsInside, indexText, rawText, removeElements, type DomElement } from "./dom.js";
 import { extractHiddenBlocks, extractMeta } from "./extractMachineLayers.js";
 import { extractReferencePriceTexts } from "./referencePrices.js";
 import { collectPageText, withoutBreaks } from "./unseenText.js";
@@ -37,15 +38,15 @@ export function parsePage(html: string, options: ParseOptions = {}): ParsedPage 
   const frameworkSignals = collectFrameworkSignals($, elements, textOf);
   const webMcp = collectWebMcpSignals($, elements);
 
-  const sheets = [...elements.filter("style").toArray().map(rawText), ...(options.stylesheets ?? [])];
+  const linked = options.stylesheets ?? [];
   // Reads the page as it was sent, so it comes before every change below.
-  const { unseen, shown } = collectPageText($, sheets);
+  const { unseen, shown } = collectPageText($, [...appliedStyles($), ...linked.map((css) => ({ css, media: "" }))]);
 
   addSpaceAfter($, elements.filter(BLOCK_ELEMENTS));
   const meta = extractMeta($);
   // Collects machine-facing blocks and removes the hidden ones from the DOM,
   // so the visible text below is what a person actually sees.
-  const hiddenBlocks = extractHiddenBlocks($, parseCssHidingRules(sheets));
+  const hiddenBlocks = extractHiddenBlocks($, parseCssHidingRules([...elements.filter("style").toArray().map(rawText), ...linked]));
 
   removeElements(allElements($).filter("script, style, noscript, template"));
   const visibleElements = allElements($);
@@ -72,6 +73,13 @@ export function parsePage(html: string, options: ParseOptions = {}): ParsedPage 
     renderingHint,
     webMcp,
   };
+}
+
+/** The <style> elements a browser applies: not in a <template>, and of type CSS. */
+function appliedStyles($: cheerio.CheerioAPI): StyleSheet[] {
+  return elementsInside($, "html")
+    .filter((el) => el.tagName === "style" && /^(?:|text\/css)$/i.test(el.attribs["type"] ?? ""))
+    .map((el) => ({ css: rawText(el), media: el.attribs["media"] ?? "" }));
 }
 
 /**

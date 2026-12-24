@@ -1,0 +1,100 @@
+/**
+ * CSS text as browsers split it, for the injection scan (ADR-0007). The page
+ * writes the CSS, so everything here is one linear pass without recursion.
+ */
+
+/** Stands for a comment: it separates words in a declaration and nothing in a selector. */
+export const COMMENT = "\u0001";
+const WORD = /[\w-]|[^\x00-\x7f]/;
+
+/**
+ * CSS without what would confuse a reader looking for structure: comments become
+ * COMMENT, the address in an unquoted url() is dropped, "<!--" and "-->" are
+ * dropped, and escaped letters are written plainly (`\64 isplay` → `display`).
+ */
+export function cleanCss(css: string): string {
+  const source = css.replaceAll(COMMENT, " ");
+  const parts: string[] = [];
+  let quote = "";
+  let index = 0;
+  let copied = 0;
+  const replace = (end: number, text: string) => {
+    parts.push(source.slice(copied, index), text);
+    index = end;
+    copied = end;
+  };
+  while (index < source.length) {
+    const char = source[index] ?? "";
+    if (char === "\\") {
+      const hex = /^[\da-f]{1,6}/i.exec(source.slice(index + 1, index + 7))?.[0];
+      const end = index + 1 + (hex?.length ?? 1);
+      const written = hex === undefined ? (source[index + 1] ?? "") : fromCodePoint(Number.parseInt(hex, 16));
+      // One space after a hex escape belongs to it.
+      replace(hex !== undefined && /\s/.test(source[end] ?? "") ? end + 1 : end, WORD.test(written) ? written : written === "\n" ? "" : `\\${written}`);
+    } else if (quote !== "") {
+      // A string that is not closed ends with its line.
+      if (char === "\n") replace(index + 1, quote);
+      if (char === quote || char === "\n") quote = "";
+      if (char !== "\n") index += 1;
+    } else if (char === '"' || char === "'") {
+      quote = char;
+      index += 1;
+    } else if (char === "/" && source[index + 1] === "*") {
+      const end = source.indexOf("*/", index + 2);
+      replace(end === -1 ? source.length : end + 2, COMMENT);
+    } else if (char === "<" && source.startsWith("<!--", index)) replace(index + 4, " ");
+    else if (char === "-" && source.startsWith("-->", index)) replace(index + 3, " ");
+    else if (char === "(" && /(?:^|[^\w-])url$/i.test(source.slice(Math.max(0, index - 4), index)) && !/^\(\s*["']/.test(source.slice(index, index + 50))) {
+      let end = index + 1;
+      while (end < source.length && source[end] !== ")") end += source[end] === "\\" ? 2 : 1;
+      replace(Math.min(end + 1, source.length), "(x)");
+    } else index += 1;
+  }
+  parts.push(source.slice(copied), quote);
+  return parts.join("");
+}
+
+function fromCodePoint(code: number): string {
+  return code === 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff) ? "\ufffd" : String.fromCodePoint(code);
+}
+
+const CLOSERS: Readonly<Record<string, string>> = { "(": ")", "[": "]", "{": "}" };
+
+/**
+ * Call `visit` for every character of clean CSS that is not in a string, in
+ * parentheses or brackets, or escaped. An unclosed parenthesis takes the rest
+ * with it, as in browsers. Stops when `visit` returns true.
+ */
+export function scanCss(css: string, visit: (char: string, index: number) => boolean | void, start = 0): void {
+  const closers: string[] = [];
+  for (let index = start; index < css.length; index += 1) {
+    const char = css[index] ?? "";
+    if (char === "\\") index += 1;
+    else if (char === '"' || char === "'") index = endOfString(css, index);
+    else if (closers.length > 0) {
+      if (char === closers.at(-1)) closers.pop();
+      else if (CLOSERS[char] !== undefined) closers.push(CLOSERS[char]);
+    } else if (char === "(" || char === "[") closers.push(CLOSERS[char] ?? "");
+    else if (visit(char, index) === true) return;
+  }
+}
+
+/** Index of the closing quote, or of the last character. */
+export function endOfString(css: string, start: number): number {
+  let index = start + 1;
+  while (index < css.length && css[index] !== css[start]) index += css[index] === "\\" ? 2 : 1;
+  return Math.min(index, css.length - 1);
+}
+
+/** Split clean CSS at a character that is not inside parentheses, brackets or strings. */
+export function splitCss(css: string, separator: string): string[] {
+  const parts: string[] = [];
+  let start = 0;
+  scanCss(css, (char, index) => {
+    if (char !== separator) return;
+    parts.push(css.slice(start, index).trim());
+    start = index + 1;
+  });
+  parts.push(css.slice(start).trim());
+  return parts;
+}

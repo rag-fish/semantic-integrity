@@ -143,7 +143,15 @@ function matchingBrace(css: string, open: number): number {
 }
 
 function stripComments(css: string): string {
-  return css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const parts: string[] = [];
+  let copied = 0;
+  for (let start = css.indexOf("/*"); start !== -1; start = css.indexOf("/*", copied)) {
+    const end = css.indexOf("*/", start + 2);
+    if (end === -1) break;
+    parts.push(css.slice(copied, start));
+    copied = end + 2;
+  }
+  return parts.join("") + css.slice(copied);
 }
 
 /** `md\:block` → `md:block`. */

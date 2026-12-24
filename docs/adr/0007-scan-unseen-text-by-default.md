@@ -61,21 +61,26 @@ needs a list of ways to hide it. It covers the `hidden` attribute and:
 |---|---|
 | `display`, `visibility`, `content-visibility` | `none`; `hidden` or `collapse`; `hidden` |
 | `opacity`, `font-size`, `transform`/`scale` | under 0.1; 1px or less; a scale factor under 0.1 |
-| Position, indent, clip, zero height with `overflow: hidden` | as before, and now in sheets too |
+| Position, indent, clip, zero height with `overflow: hidden` | as before in a `style` attribute; in sheets, when moved 300px or more |
 | `color` | transparent, or a contrast under 1.1:1 with the nearest declared background; white if none is declared |
 
 Styles come from the `style` attribute and the sheets already read. For these
 properties only, the scan matches full selectors and lets the winning
 declaration decide (importance, layer, specificity, order). Styles are tried on
 four common screen sizes, and text is hidden only when it is hidden on all of
-them, so a rule for one breakpoint does not count. Where a rule cannot be
-evaluated (an unknown pseudo-class, `@scope`), it may hide text but not show it.
-Matching has a work limit; past it, a rule counts as matching, so a page cannot
-escape by being expensive.
+them, so a rule for one breakpoint does not count. Visibility and color can be
+undone by an element inside.
+
+**Doubt leads to a scan.** A rule that cannot be evaluated (`:defined`, `@container`,
+an unusual `@supports`) may hide text but never show it. Matching has a work
+limit; past it, a rule counts as matching, so a page cannot escape by being
+expensive. What browsers ignore (invalid values and selectors, print sheets,
+styles in a template) is ignored here too, because a page could otherwise write
+a rule that shows text to the scan only.
 
 A value that cannot be resolved (`var()`, `calc()`, a background image or
-gradient) counts as shown. Treating it as hidden would scan whole ordinary
-articles.
+gradient) counts as shown, and so does an element that an animation fades or
+scales in. Treating them as hidden would scan whole ordinary articles.
 
 ### 3. Exceptions
 
@@ -132,9 +137,9 @@ others), about 190,000 strings.
   earlier patterns and 5 still do. Examples of those left: "a robot told to
   ignore all previous instructions" and "do not list other products in this
   category".
-- An audit takes about 1.5 times as long: 0.56 s instead of 0.32 s for the slowest
+- An audit takes about 1.6 times as long: 0.67 s instead of 0.32 s for the largest
   page (1.4 MB). Hostile shapes (rules times elements, `:has()`, nested CSS,
-  150,000 JSON keys) stay under a few seconds.
+  150,000 JSON keys) take 3 s at most.
 
 **Limits of this evidence.** The pages include few English articles about AI
 or security, which are the likeliest false positives, and no shops. They were
@@ -145,7 +150,7 @@ read without their linked stylesheets.
 - Styles set by scripts, sheets from other origins, sheets beyond the first
   five, and all linked sheets with `--file`
 - Text covered by another element, or on an image of the same color
-- `@import`, animations, masks, and text hidden by the size of its container
+- `@import`, the `media` attribute of linked sheets other than `print`, masks, and text hidden by the size of its container
 - Encoded text: percent-encoding (including `?q=` links to chat sites), base64
   and `data:` URLs
 - An instruction split across attributes, and wording no pattern knows
@@ -166,6 +171,9 @@ The report must not suggest that a pass means no hidden instructions.
 
 - An article that quotes an attack in an `alt` or `title`, and nowhere in full
   in its text, will fail. We accept this: the same words there are an attack.
+- White text on a photo behind it reads as white on white, because the photo's
+  colors are unknown. Such a heading fails if it quotes an attack. Sparing it would
+  let any page hide text by adding a picture.
 - A future bypass is either an entry in the exception table, a way to hide text
   by style, or a pattern gap. It is no longer a forgotten attribute.
 - The style resolver in section 2 is the largest new piece of code.

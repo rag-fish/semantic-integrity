@@ -99,9 +99,12 @@ function shownLookup(shownText: string): (passage: string) => boolean {
   };
 }
 
-/** Text without whitespace: markup decides where there is any. */
+/**
+ * Text without whitespace, which depends on the markup, and without invisible
+ * characters. Tag characters stay: they are a hidden copy of ASCII text.
+ */
 function squash(text: string): string {
-  return text.replace(/\s+/g, "");
+  return text.replace(/(?:\s|(?![\u{E0000}-\u{E007F}])\p{Default_Ignorable_Code_Point})+/gu, "");
 }
 
 /** The match with some context, quoted from the original text without splitting a surrogate pair. */
