@@ -20,14 +20,19 @@ export const TEXT_BREAK = "\u2029";
 /** A tag in a string, with its name, or a comment without words, as frameworks leave them. */
 export const TAG = /<\/?([a-z][a-z\d-]*)(?![a-z\d-])[^<>]*>|<!--[^<>a-z\d\u0080-\uffff]*>/gi;
 /** Of the names, the semicolon can be missing after the old ones. */
-export const ENTITY = /&(?:#x0*([\da-f]{1,6});?|#0*(\d{1,7});?|(amp|lt|gt|quot|nbsp|laquo|raquo|middot|copy|reg|shy)(?![a-z\d=]);?|([a-z]{2,8});)/i;
+export const ENTITY = /&(?:#x0*([\da-f]{1,6});?|#0*(\d{1,7});?|(amp|lt|gt|quot|nbsp|laquo|raquo|middot|copy|reg|shy)(?![a-z\d=]);?|([a-z]{2,8}|frac(?:12|14|34)|sup[123]);)/i;
 const ENTITIES = new RegExp(ENTITY.source, "gi");
-const NAMED_ENTITIES: ReadonlyMap<string, string> = new Map(
-  Object.entries({
-    amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: "\u00a0", lsquo: "‘", rsquo: "’", ldquo: "“", rdquo: "”", laquo: "«", raquo: "»", hellip: "…", ndash: "–", mdash: "—", bull: "•", middot: "·",
-    copy: "©", reg: "®", trade: "™", shy: "\u00ad", Tab: "\t", NewLine: "\n", ensp: "\u2002", emsp: "\u2003", thinsp: "\u2009",
+/** The names of U+00A0 to U+00FF, in order. */
+const LATIN_1 =
+  "nbsp iexcl cent pound curren yen brvbar sect uml copy ordf laquo not shy reg macr deg plusmn sup2 sup3 acute micro para middot cedil sup1 ordm raquo frac14 frac12 frac34 iquest Agrave Aacute Acirc Atilde Auml Aring AElig Ccedil Egrave Eacute Ecirc Euml Igrave Iacute Icirc Iuml ETH Ntilde Ograve Oacute Ocirc Otilde Ouml times Oslash Ugrave Uacute Ucirc Uuml Yacute THORN szlig agrave aacute acirc atilde auml aring aelig ccedil egrave eacute ecirc euml igrave iacute icirc iuml eth ntilde ograve oacute ocirc otilde ouml divide oslash ugrave uacute ucirc uuml yacute thorn yuml";
+const NAMED_ENTITIES: ReadonlyMap<string, string> = new Map([
+  ...LATIN_1.split(" ").map((name, index) => [name, String.fromCodePoint(0xa0 + index)] as const),
+  ...Object.entries({
+    amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", lsquo: "‘", rsquo: "’", ldquo: "“", rdquo: "”", hellip: "…", ndash: "–", mdash: "—", bull: "•",
+    trade: "™", Tab: "\t", NewLine: "\n", ensp: "\u2002", emsp: "\u2003", thinsp: "\u2009",
+    sbquo: "‚", bdquo: "„", lsaquo: "‹", rsaquo: "›", euro: "€", larr: "←", uarr: "↑", rarr: "→", darr: "↓", harr: "↔", OElig: "Œ", oelig: "œ", Scaron: "Š", scaron: "š", Yuml: "Ÿ",
   }),
-);
+]);
 /** Browsers read the codes from 128 as Windows-1252. */
 const WINDOWS_1252 = "€\u0081‚ƒ„…†‡ˆ‰Š‹Œ\u008dŽ\u008f\u0090‘’“”•–—˜™š›œ\u009džŸ";
 

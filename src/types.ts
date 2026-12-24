@@ -166,6 +166,8 @@ export interface HiddenBlock {
    * with a TEXT_BREAK between block elements, and without scripts that run.
    */
   scanText?: string;
+  /** Where the middle of `scanText` was left out, because the block around this one has it. */
+  scanCut?: number;
   /** Short locator for the report, e.g. "div#promo". */
   where: string;
   /**

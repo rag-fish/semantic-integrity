@@ -7,7 +7,7 @@ import { AI_TAG_NAME, describe, hiddenKind } from "./extractMachineLayers.js";
 import { judgeStyles, type HiddenByStyle } from "./hiddenStyle.js";
 import { loadHtml, newCopyBudget } from "./loadHtml.js";
 import { findOpenable } from "./openable.js";
-import { collapse, collapseInside, GAP, indexForScan, isDataScript, jsonStrings } from "./scanText.js";
+import { collapse, collapseInside, endsOf, indexForScan, isDataScript, jsonStrings } from "./scanText.js";
 import { isTabPanel } from "./tabPanels.js";
 
 /**
@@ -163,10 +163,8 @@ class Collector {
     const seams: number[] = [];
     let text = "";
     for (const written of texts) {
-      const whole = collapseInside(written);
       // A match over a seam is near it, and the middle was read already.
-      const part = whole.length <= 2 * MAX_OVERLAP ? whole : `${whole.slice(0, MAX_OVERLAP)}${GAP}${whole.slice(-MAX_OVERLAP)}`;
-      text += part;
+      text += endsOf(collapseInside(written));
       seams.push(text.length);
     }
     this.unseen.push({ where: cut(where, MAX_LABEL), text, seams });
@@ -499,8 +497,6 @@ function isShownValue(el: DomElement, name: string): boolean {
   return name === "value" && (LABELLED_BY_VALUE.test(type) || (NUMBER_FIELD.test(type) && /^[\d.:TWZe+-]+$/i.test(el.attribs["value"] ?? "")));
 }
 
-/** Characters read on each side of the place where two hidden elements meet. */
-const MAX_OVERLAP = 2_000;
 /** Every finding repeats its label, so a page must not be able to make it long. */
 const MAX_LABEL = 400;
 const MAX_SELECTOR = 150;

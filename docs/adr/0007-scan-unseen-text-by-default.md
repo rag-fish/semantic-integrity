@@ -203,7 +203,8 @@ others), about 190,000 strings.
 - An audit takes about 1.9 times as long: 0.87 s instead of 0.50 s for the slowest
   page. Hostile shapes (rules times elements, `:has()`, nested CSS,
   chains of combinators, uncertain rules, 150,000 JSON keys) mostly take under 5 s
-  and 9 s at most (many small raw markup elements take two to three times as long as before), and a 4.8 MB page of repeated trigger
+  and 9 s at most (many small raw markup elements take two to three times as long as before; 20 nested layers
+  around 4 MB of text take up to 17 s, 15 s before), and a 4.8 MB page of repeated trigger
   words about 1.4 times as long as before (7.8 s instead of 5.8 s, more on a busy machine).
 
 **Limits of this evidence.** The pages include few English articles about AI

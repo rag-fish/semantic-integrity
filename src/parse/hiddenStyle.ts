@@ -714,10 +714,10 @@ function declared(style: StyleValue | undefined): string | undefined {
 }
 
 const [colorInLight, colorInDark] = [false, true].map((isDark) =>
-  remembered((value: string): Rgba | null => parseColor(value, isDark) ?? splitWords(value).slice(0, 12).map((word) => parseColor(word, isDark)).find((color) => color !== null) ?? null),
+  remembered((value: string): Rgba | null => parseColor(value, isDark) ?? (/\bvar\(/.test(value) ? [] : splitWords(value)).slice(0, 12).map((word) => parseColor(word, isDark)).find((color) => color !== null) ?? null),
 ) as [(value: string) => Rgba | null, (value: string) => Rgba | null];
 
-/** A shorthand holds the color among other words. */
+/** A shorthand holds the color among other words. The colors around a var() may be fallbacks that are not used. */
 function colorIn(value: string, isDark: boolean): Rgba | null {
   return isDark ? colorInDark(value) : colorInLight(value);
 }

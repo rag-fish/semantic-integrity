@@ -3,6 +3,8 @@ import { indexTextWithBreaks, type DomElement, type DomNode } from "./dom.js";
 
 /** No pattern matches across it. */
 export const GAP = `${TEXT_BREAK}.|.${TEXT_BREAK}`;
+/** Longest run of text on one side of a seam that a match is looked for in. */
+export const MAX_OVERLAP = 2_000;
 /** Marks of cookie banners on a "text/plain" script that they run once people agree. */
 const CONSENT_CLASS = /(?:^|\s)(?:optanon-category-|_iub_cs_activate|cmplz-)/;
 const CONSENT_ATTRIBUTE = /^data-(?:cookie-?consent|cookie-?category|category|usercentrics)$/;
@@ -66,6 +68,11 @@ export function indexForScan(root: DomNode | undefined, isLeftOut: (el: DomEleme
  */
 export function collapse(value: string, keepBreaks = false): string {
   return collapseInside(keepBreaks ? value : value.replaceAll(TEXT_BREAK, " ")).trim();
+}
+
+/** Both ends of a text whose middle is read elsewhere. */
+export function endsOf(text: string): string {
+  return text.length <= 2 * MAX_OVERLAP ? text : `${text.slice(0, MAX_OVERLAP)}${GAP}${text.slice(-MAX_OVERLAP)}`;
 }
 
 /** The same with breaks and with the spaces at both ends. */

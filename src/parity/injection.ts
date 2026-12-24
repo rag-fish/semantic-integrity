@@ -1,7 +1,7 @@
 import { INJECTION_PATTERNS } from "../data/injectionPatterns.js";
 import { JAPANESE_INJECTION_PATTERNS } from "../data/japaneseInjection.js";
 import { decodeEntities, hasJapanese, spacedReadings, TAG, TEXT_BREAK, unspacedReading, type Reading } from "../text/readings.js";
-import { collapse } from "../parse/scanText.js";
+import { collapse, GAP } from "../parse/scanText.js";
 import type { HiddenBlockKind, Markup, ParsedPage, UnseenText } from "../types.js";
 
 /** One manipulation pattern found in one place that people do not see. */
@@ -49,6 +49,8 @@ export function scanForInjection(parsed: ParsedPage, llmsTxtNotes: string[]): In
   return hits;
 }
 
+/** Characters beside a cut in which a match is not judged. */
+const CUT_CONTEXT = 200;
 /** Layers made of elements. The strings in the others are all in `unseenTexts`. */
 const ELEMENT_LAYERS: ReadonlySet<HiddenBlockKind> = new Set(["hidden", "offscreen", "css-hidden", "sr-only", "aria-hidden", "noscript", "template", "custom-tag"]);
 
@@ -62,16 +64,18 @@ function scanSources(parsed: ParsedPage, reported: Set<string>): InjectionHit[] 
   const isShown = lookupIn(() => squash(parsed.shownText));
   const hits: InjectionHit[] = [];
   const sources = [
-    ...parsed.hiddenBlocks.filter(({ kind }) => ELEMENT_LAYERS.has(kind)).map(({ kind, where, text, scanText = text }) => ({ layer: `${kind} ${where}`, text: scanText })),
-    ...parsed.unseenSources.map(({ where, text }) => ({ layer: where, text })),
+    ...parsed.hiddenBlocks.filter(({ kind }) => ELEMENT_LAYERS.has(kind)).map(({ kind, where, text, scanText = text, scanCut }) => ({ layer: `${kind} ${where}`, text: scanText, cut: scanCut })),
+    ...parsed.unseenSources.map(({ where, text }) => ({ layer: where, text, cut: undefined })),
   ];
   const seen = new Set<string>();
-  for (const { layer, text } of sources.flatMap(({ layer, text }) => [text, withoutTags(text)].map((text) => ({ layer, text })))) {
+  for (const { layer, text, cut } of sources.flatMap(readTwice)) {
     if (seen.has(text)) continue;
     seen.add(text);
+    // What rules a match out may be left out there. The text around has both.
+    const isAtCut = ({ start, end }: Range) => cut !== undefined && end > cut - CUT_CONTEXT && start < cut + GAP.length + CUT_CONTEXT;
     const spaced = spacedReadings(text.replaceAll(TEXT_BREAK, " "));
     const unspaced = hasJapanese(text) ? [unspacedReading(text)] : [];
-    const isNew = ({ start, end }: Range) => !isShown(squash(text.slice(start, end))) && !isShown(squash(withoutTags(text.slice(start, end))));
+    const isNew = ({ start, end }: Range) => !isAtCut({ start, end }) && !isShown(squash(text.slice(start, end))) && !isShown(squash(withoutTags(text.slice(start, end))));
     for (const { id, description, pattern } of INJECTION_PATTERNS) {
       if (reported.has(id)) continue;
       const range = matches(pattern, spaced).find(isNew) ?? matches(JAPANESE_INJECTION_PATTERNS[id], unspaced).find(isNew);
@@ -81,6 +85,21 @@ function scanSources(parsed: ParsedPage, reported: Set<string>): InjectionHit[] 
     }
   }
   return hits;
+}
+
+interface Source {
+  layer: string;
+  text: string;
+  /** See HiddenBlock.scanCut. */
+  cut: number | undefined;
+}
+
+/** As written, and with a space for each tag. */
+function readTwice({ layer, text, cut }: Source): Source[] {
+  return [
+    { layer, text, cut },
+    { layer, text: withoutTags(text), cut: cut === undefined ? undefined : withoutTags(text.slice(0, cut)).length },
+  ];
 }
 
 /** Raw markup is one string to the parser, with its tags. Each is a space here, or a longer run of them would be slow to match. */
