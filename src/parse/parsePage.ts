@@ -1,8 +1,9 @@
-import * as cheerio from "cheerio";
+import type * as cheerio from "cheerio";
 import type { Heading, ParsedPage, RenderingHint, WebMcpSignals } from "../types.js";
 import { parseCssHidingRules } from "./cssHiding.js";
 import { addSpaceAfter, allElements, BLOCK_ELEMENTS, indexText, rawText, removeElements, type DomElement } from "./dom.js";
 import { extractHiddenBlocks, extractMeta } from "./extractMachineLayers.js";
+import { loadHtml } from "./loadHtml.js";
 import { extractReferencePriceTexts } from "./referencePrices.js";
 
 /** Below this visible word count, body text is considered "thin". */
@@ -20,7 +21,7 @@ export interface ParseOptions {
 
 export function parsePage(html: string, options: ParseOptions = {}): ParsedPage {
   // TEXT_BREAK is this parser's own marker, so a page must not be able to write it.
-  const $ = cheerio.load(html.replace(/\u2029|&#(?:0*8233(?!\d)|x0*2029(?![\da-f]));?/gi, " "));
+  const $ = loadHtml(html.replace(/\u2029|&#(?:0*8233(?!\d)|x0*2029(?![\da-f]));?/gi, " "));
   const elements = allElements($);
 
   const title = textOrNull(elements.filter("head > title").first().text());

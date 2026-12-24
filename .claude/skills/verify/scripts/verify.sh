@@ -65,6 +65,8 @@ check "--min-score fails the build" 1 "" "${CLI[@]}" --file $DEMO/injected.html 
 check "JSON carries the verdict" 0 '"verdict": "FAIL"' "${CLI[@]}" --file $DEMO/injected.html --json
 check "batch reports every page" 2 "2 PASS, 1 FAIL, 1 ERROR" "${CLI[@]}" --file -r $DEMO/batch
 check "missing file is an error" 2 "ENOENT" "${CLI[@]}" --file "$WORK/none.html"
+node -e 'process.stdout.write("<div>".repeat(100000))' >"$WORK/deep.html"
+check "deeply nested page is not audited" 2 "nests more than 512 elements deep" "${CLI[@]}" --file "$WORK/deep.html"
 check "file: URL is refused" 2 "Unsupported protocol" "${CLI[@]}" file:///etc/passwd
 
 # Hostile text in a title and in a file name: clear screen, set window title, C1 CSI, forged line.

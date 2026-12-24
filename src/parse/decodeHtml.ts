@@ -1,4 +1,4 @@
-import * as cheerio from "cheerio";
+import { loadHtml } from "./loadHtml.js";
 
 /** Only the start of the page is searched for a <meta> encoding declaration. */
 const META_SCAN_BYTES = 64 * 1024;
@@ -43,7 +43,7 @@ function headerDecoder(contentType: string | null | undefined): Decoder | undefi
 /** The first <meta charset> or <meta http-equiv="content-type"> with a known label. */
 function metaDecoder(bytes: Uint8Array): Decoder | undefined {
   // latin1 maps every byte to one character, so ASCII markup survives any ASCII-compatible encoding.
-  const $ = cheerio.load(Buffer.from(bytes.subarray(0, META_SCAN_BYTES)).toString("latin1"));
+  const $ = loadHtml(Buffer.from(bytes.subarray(0, META_SCAN_BYTES)).toString("latin1"));
   for (const el of $("meta").toArray()) {
     const meta = $(el);
     const isContentType = meta.attr("http-equiv")?.trim().toLowerCase() === "content-type";

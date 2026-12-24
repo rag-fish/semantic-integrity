@@ -18,6 +18,7 @@ export type { AuditResult, Finding, LLMReadinessScore, PageSnapshot } from "./ty
 export { SCHEMA_VERSION } from "./types.js";
 export { validateUrl } from "./fetch/fetchPage.js";
 export { FetchError } from "./fetch/fetchErrors.js";
+export { PageLimitError } from "./parse/loadHtml.js";
 
 /**
  * Audit a live URL: fetch, parse, analyze, score.

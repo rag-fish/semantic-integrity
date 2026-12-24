@@ -1,6 +1,6 @@
 # ADR-0008: Pages nested too deeply are not audited
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-24
 
 ## Context
@@ -91,7 +91,7 @@ help.
 An audit parses a page more than once. The slowest 5 MB file at depth 511 took
 23 s end to end, against 8 s for a flat 5 MB file.
 
-## Needs the owner's approval
+## Approved by the owner
 
 1. The limit of 512 and the outcome above, including the new JSON `kind`.
 2. **A direct dependency on `parse5-htmlparser2-tree-adapter`** (`^7.1.0`,
@@ -133,7 +133,7 @@ it is left for a separate decision.
 
 - Some pages that are audited today will be refused: 100,000 nested `<span>`
   tags currently finish in about 4 s.
-- Tests from PR 9 that audit 3,000 to 5,000 nested elements must change: they
+- Tests from PRs 9 and 12 that audit 3,000 to 5,000 nested elements must change: they
   will use depths within the limit, or expect the error.
 - Any later code that parses page HTML, such as an iframe's `srcdoc`, must use
   the same function.

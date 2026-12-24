@@ -11,7 +11,7 @@ export type BatchItem =
   | { source: string; error: BatchError };
 
 export interface BatchError {
-  /** FetchError kind, "io" for an unreadable file, "too-large", or "skipped" (after a 429, or no URL). */
+  /** FetchError kind, "io" for an unreadable file, "too-large", "too-deep" (ADR-0008), or "skipped" (after a 429, or no URL). */
   kind: string;
   message: string;
   advisories: string[];

@@ -1,6 +1,6 @@
 # JSON output (`--json`)
 
-`schemaVersion`: **2.3.0**. The major version changes on breaking changes
+`schemaVersion`: **2.4.0**. The major version changes on breaking changes
 (removed or renamed fields, changed meaning); the minor version changes on
 additions. Types are defined in `src/types.ts` (`AuditResult`).
 
@@ -16,7 +16,7 @@ prints tabs and line breaks in page text as a space.
 
 | Field | Type | Notes |
 |---|---|---|
-| `schemaVersion` | `"2.3.0"` | |
+| `schemaVersion` | `"2.4.0"` | |
 | `verdict` | `"PASS"` \| `"FAIL"` | `FAIL` when the integrity gate fired (manipulation found). `PASS` only means it did not; it is not a quality rating. |
 | `url` | string | URL as requested |
 | `finalUrl` | string | URL after redirects |
@@ -35,7 +35,9 @@ There is no JSON document in that case. Exit code 2; nothing is written to
 stdout. stderr carries the error naming its cause, the blocked-page guidance
 after 401/403/429 or a timeout, and the non-scoring edge-block advisory
 after 403/429 when robots.txt invites AI agents. Library callers get the
-same information from `FetchError` (`kind`, `status`, `advisories`).
+same information from `FetchError` (`kind`, `status`, `advisories`), or a
+`PageLimitError` (`kind: "too-deep"`) when the HTML nests more than 512
+elements deep (ADR-0008).
 
 ## Batch output (`--format jsonl`)
 
@@ -45,7 +47,7 @@ line. Every object has a `type`:
 | `type` | Fields |
 |---|---|
 | `page` | `source` (file path or URL as listed), `urlSource` (2.3.0: `url` for a listed URL, `base-url` for a `--base-url` mapping, `canonical` for the page's own `<link rel="canonical">`), then every `AuditResult` field above |
-| `error` | `source`, `schemaVersion`, `error: { kind, message, advisories[], blocked? }`. `kind` is a fetch error kind (`dns`, `http-status`, `timeout`, …), `io` (unreadable file), `too-large`, or `skipped` (not requested: the origin answered 429 earlier; or, in a file batch, no URL: no `--base-url` and no absolute canonical). `blocked` marks 401/403/429, timeouts and skips. |
+| `error` | `source`, `schemaVersion`, `error: { kind, message, advisories[], blocked? }`. `kind` is a fetch error kind (`dns`, `http-status`, `timeout`, …), `io` (unreadable file), `too-large`, `too-deep` (2.4.0: the HTML nests more than 512 elements deep), or `skipped` (not requested: the origin answered 429 earlier; or, in a file batch, no URL: no `--base-url` and no absolute canonical). `blocked` marks 401/403/429, timeouts and skips. |
 | `summary` | `schemaVersion`, `pages`, `audited`, `pass`, `fail`, `errors`, `blocked`, `advisories[]`, `failUnder` (number or null), `belowFailUnder`, `scores` (`{ min, median, mean, max }` or null), `distribution[]` (`{ range, pages }` for 0–19 … 80–100), `topFindings[]` (`{ id, pages }`: warn/fail/critical ids by the number of pages they appear on, top 5), `origins[]` (2.3.0: `{ origin, pages }`, audited pages per origin of their URL, most first) |
 
 Exit codes match the text format: `2` if any line is an `error`, else `1` if
@@ -90,6 +92,10 @@ prints at most 10 lines per section.
 | `parity.consistency`, `parity.support`, `parity.hidden-ratio` | pass/warn/fail/info | scoring checks |
 | `parity.non-prose` | info | hidden block(s) that read as data, not prose; excluded from claims and the ratio (heuristic, unscored) |
 | `parity.not-applicable` | info | no comparable machine claim; the parity entry in `score.byCategory` has `possible: 0` (ratio finding then says "not scored") |
+
+## Changes in 2.4.0 (0.2.2)
+
+- Batch JSONL: `error.kind` can be `too-deep` (ADR-0008).
 
 ## Changes in 2.3.0 (0.2.1)
 
