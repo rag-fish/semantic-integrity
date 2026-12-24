@@ -1,17 +1,9 @@
 import * as cheerio from "cheerio";
 import type { Heading, ParsedPage, RenderingHint, WebMcpSignals } from "../types.js";
 import { parseCssHidingRules } from "./cssHiding.js";
-import { extractHiddenBlocks, extractMeta } from "./extractMachineLayers.js";
+import { BLOCK_ELEMENTS, extractHiddenBlocks, extractMeta } from "./extractMachineLayers.js";
 import { extractReferencePriceTexts } from "./referencePrices.js";
 import { TEXT_BREAK } from "../text/readings.js";
-
-/**
- * Elements that break a line when rendered. cheerio's .text() concatenates
- * adjacent elements with no whitespace ("€290</p><p>In stock" → "€290In stock"),
- * which hides word boundaries from every text heuristic downstream.
- */
-const BLOCK_ELEMENTS =
-  "p, div, li, dt, dd, h1, h2, h3, h4, h5, h6, td, th, tr, section, article, aside, header, footer, nav, main, summary, details, blockquote, figcaption, button, label, option";
 
 /** Below this visible word count, body text is considered "thin". */
 const THIN_CONTENT_WORDS = 50;
@@ -27,7 +19,8 @@ export interface ParseOptions {
 }
 
 export function parsePage(html: string, options: ParseOptions = {}): ParsedPage {
-  const $ = cheerio.load(html);
+  // TEXT_BREAK is this parser's own marker, so a page must not be able to write it.
+  const $ = cheerio.load(html.replace(/\u2029|&#(?:0*8233|x0*2029);?/gi, " "));
 
   const title = textOrNull($("head > title").first().text());
   const metaDescription = attrOrNull($('meta[name="description"]').attr("content"));

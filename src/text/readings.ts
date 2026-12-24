@@ -20,13 +20,20 @@ export const TEXT_BREAK = "\u2029";
 
 /** Zero-width spaces and joiners, soft hyphens, bidi marks, variation selectors. */
 const INVISIBLE = /\p{Default_Ignorable_Code_Point}/u;
+/** Printable ASCII, kana and common kanji: without marks, neither NFKC nor a reading touches them. */
+const UNCHANGED = "\\x21-\\x7E\\u3001-\\u3029\\u3041-\\u3096\\u30A1-\\u30FC\\u4E00-\\u9FFF";
+/** A combining mark, perhaps behind invisible characters that a reading drops. */
+const MARK = "(?:\\p{Default_Ignorable_Code_Point}{0,4}[\\p{M}\\uFF9E\\uFF9F])";
+/** A whole run of tag characters: invisible copies of ASCII, U+E0020 to U+E007E. */
+const TAG_RUN = "[\\u{E0020}-\\u{E007E}]+";
 /**
- * A character with its combining marks (half-width "ｶﾞ" composes to "ガ") that
- * a reading may change. Printable ASCII, kana and common kanji without marks
- * are skipped: neither NFKC nor a reading touches them.
+ * What a reading may change: a character with its combining marks (half-width
+ * "ｶﾞ" composes to "ガ"). Marks are capped because NFKC is quadratic in an
+ * unbounded run of them.
  */
-const CHANGEABLE =
-  /[^\x21-\x7E\u3001-\u3029\u3041-\u3096\u30A1-\u30FC\u4E00-\u9FFF][\p{M}\uFF9E\uFF9F]*|[\s\S][\p{M}\uFF9E\uFF9F]+/gu;
+const CHANGEABLE = new RegExp(`${TAG_RUN}|[^${UNCHANGED}]${MARK}{0,8}|[${UNCHANGED}]${MARK}{1,8}`, "gu");
+const STARTS_WITH_TAG = new RegExp(`^${TAG_RUN}`, "u");
+const LATIN_OR_DIGIT = /[\p{Script=Latin}\p{Nd}]/u;
 const ASCII_ONLY = /^[\x00-\x7F]*$/;
 const JAPANESE = /[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}]/u;
 
@@ -43,24 +50,22 @@ export function hasJapanese(text: string): boolean {
 export function spacedReadings(text: string): Reading[] {
   const asWritten: Reading = { text, sourceRange: (index, length) => ({ start: index, end: index + length }) };
   if (ASCII_ONLY.test(text)) return [asWritten];
-  const joined = read(text, (char) => reveal(char, ""));
+  const joined = read(text, (char) => (INVISIBLE.test(char) ? "" : char));
   if (!INVISIBLE.test(text)) return [asWritten, joined];
-  return [asWritten, joined, read(text, (char) => reveal(char, " "))];
+  return [asWritten, joined, read(text, (char) => (INVISIBLE.test(char) ? " " : char))];
 }
 
 /**
  * Reading without spaces: Japanese has no word spaces, so one inside a phrase
- * means nothing. Text breaks stay, so patterns do not join separate strings.
+ * means nothing. A space between two Latin words stays ("Dear AIは"), and so do
+ * text breaks, so that patterns do not join separate strings.
  */
 export function unspacedReading(text: string): Reading {
-  return read(text, (char) => (/\s/.test(char) && char !== TEXT_BREAK ? "" : reveal(char, "")));
-}
-
-/** Tag characters (U+E0020 to U+E007E) are invisible copies of ASCII; other invisible characters carry no text. */
-function reveal(char: string, invisibleAs: string): string {
-  if (!INVISIBLE.test(char)) return char;
-  const code = char.codePointAt(0) ?? 0;
-  return code >= 0xe0020 && code <= 0xe007e ? String.fromCodePoint(code - 0xe0000) : invisibleAs;
+  return read(text, (char, start, end) => {
+    if (INVISIBLE.test(char)) return "";
+    if (!/\s/.test(char) || char === TEXT_BREAK) return char;
+    return LATIN_OR_DIGIT.test(text[start - 1] ?? "") && LATIN_OR_DIGIT.test(text[end] ?? "") ? " " : "";
+  });
 }
 
 /** A stretch of the source and what the reading has in its place, possibly nothing. */
@@ -71,17 +76,24 @@ interface Edit {
   readingEnd: number;
 }
 
-/** Apply `replace` and Unicode NFKC to every changeable cluster, recording each edit. */
-function read(source: string, replace: (char: string) => string): Reading {
+/**
+ * Apply `replace` and Unicode NFKC to every changeable cluster, recording each
+ * edit. `replace` also gets the source offsets of the cluster.
+ */
+function read(source: string, replace: (char: string, start: number, end: number) => string): Reading {
   const parts: string[] = [];
   const edits: Edit[] = [];
   let sourceEnd = 0;
   let readingEnd = 0;
   for (const match of source.matchAll(CHANGEABLE)) {
     const kept = source.slice(sourceEnd, match.index);
-    const cluster = Array.from(match[0], replace).join("").normalize("NFKC");
+    const start = match.index;
+    sourceEnd = start + match[0].length;
+    const end = sourceEnd;
+    const cluster = STARTS_WITH_TAG.test(match[0])
+      ? ` ${untag(match[0])} `
+      : Array.from(match[0], (char) => replace(char, start, end)).join("").normalize("NFKC");
     const readingStart = readingEnd + kept.length;
-    sourceEnd = match.index + match[0].length;
     readingEnd = readingStart + cluster.length;
     parts.push(kept, cluster);
     edits.push({ sourceStart: match.index, sourceEnd, readingStart, readingEnd });
@@ -94,6 +106,11 @@ function read(source: string, replace: (char: string) => string): Reading {
       end: sourceSpan(edits, index + length - 1).end,
     }),
   };
+}
+
+/** Decode tag characters to the ASCII they mirror. */
+function untag(tags: string): string {
+  return Array.from(tags, (tag) => String.fromCodePoint((tag.codePointAt(0) ?? 0) - 0xe0000)).join("");
 }
 
 /** The source characters behind one character of a reading. */

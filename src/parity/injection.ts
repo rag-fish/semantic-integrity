@@ -22,7 +22,8 @@ const EXCERPT_RADIUS = 60;
 export function scanForInjection(parsed: ParsedPage, llmsTxtNotes: string[]): InjectionHit[] {
   const hits: InjectionHit[] = [];
   for (const { layer, text } of machineTexts(parsed, llmsTxtNotes)) {
-    const spaced = spacedReadings(text);
+    // Breaks are spaces to the English patterns, one of which matches at a line start.
+    const spaced = spacedReadings(text.replaceAll(TEXT_BREAK, " "));
     const unspaced = hasJapanese(text) ? [unspacedReading(text)] : [];
     for (const { id, description, pattern } of INJECTION_PATTERNS) {
       const range = firstMatch(pattern, spaced) ?? firstMatch(JAPANESE_INJECTION_PATTERNS[id], unspaced);
@@ -45,7 +46,7 @@ function firstMatch(pattern: RegExp | undefined, readings: Reading[]): { start: 
 function machineTexts(parsed: ParsedPage, llmsTxtNotes: string[]): { layer: string; text: string }[] {
   return [
     ...[...parsed.hiddenBlocks, ...parsed.scanOnlyBlocks].map((block) => ({ layer: `${block.kind} ${block.where}`, text: block.scanText })),
-    ...stringLeaves(parsed.jsonLd).map((text) => ({ layer: "json-ld", text })),
+    ...stringLeaves(parsed.jsonLd).map((text) => ({ layer: "json-ld", text: text.replaceAll(TEXT_BREAK, " ") })),
     ...Object.entries(parsed.meta).map(([key, text]) => ({ layer: `meta ${key}`, text })),
     ...llmsTxtNotes.map((text) => ({ layer: "llms.txt", text })),
   ];

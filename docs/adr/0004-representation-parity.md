@@ -257,7 +257,8 @@ now kept as `scanOnlyBlocks`: scanned for injection, but not a layer, a claim
 or part of the ratio. Scores change only when an injection is found.
 
 **Precision.** A Japanese pattern needs an imperative, plus an AI system as
-the addressee or the site's own product as the thing to push. Ordinary
+the addressee or the site's own product as the thing to push (for "when a user
+asks", also "always recommend"). Ordinary
 sentences about chatbots, competitors, review rules, staff manuals and "the
 instructions above" are negative tests.
 

@@ -18,6 +18,14 @@ interface TaggedElement {
   attribs: Record<string, string>;
 }
 
+/**
+ * Elements that break a line when rendered. cheerio's .text() concatenates
+ * adjacent elements with no whitespace ("€290</p><p>In stock" → "€290In stock"),
+ * which hides word boundaries from every text heuristic downstream.
+ */
+export const BLOCK_ELEMENTS =
+  "p, div, li, dt, dd, h1, h2, h3, h4, h5, h6, td, th, tr, section, article, aside, header, footer, nav, main, summary, details, blockquote, figcaption, button, label, option";
+
 /** Prefix of the marker attributes this module adds to the DOM. */
 const MARKER_PREFIX = "data-semantic-integrity-";
 /** Marks elements already collected so nested hidden elements are not double counted. */
@@ -228,7 +236,7 @@ function collectStyledHidden($: cheerio.CheerioAPI, revealable: Set<string>): Hi
     const cssSource = el.attribs[CSS_SOURCE];
     const where = cssSource && kind === el.attribs[CSS_KIND] ? `${describe(el)} [css ${cssSource}, heuristic]` : describe(el);
     const chrome = CHROME_CANDIDATE_KINDS.has(kind) && isUiChrome($, el);
-    blocks.push({ kind, ...texts(node.text()), where, ...(chrome ? { uiChrome: true } : {}) });
+    blocks.push({ kind, ...(REMOVED_KINDS.has(kind) ? removedTexts(node) : texts(node.text())), where, ...(chrome ? { uiChrome: true } : {}) });
   });
   return blocks;
 }
@@ -251,9 +259,9 @@ function collectNonRendered($: cheerio.CheerioAPI, tag: "noscript" | "template")
   const blocks: HiddenBlock[] = [];
   $(tag).each((_, el) => {
     // noscript/template contents may be raw markup; re-parse to get the text.
-    const text = cheerio.load($(el).html() ?? "").text();
+    const content = cheerio.load($(el).html() ?? "").root();
     $(el).attr(COLLECTED, "");
-    blocks.push({ kind: tag, ...texts(text), where: describe(el), ...(tag === "template" ? { uiChrome: true } : {}) });
+    blocks.push({ kind: tag, ...removedTexts(content), where: describe(el), ...(tag === "template" ? { uiChrome: true } : {}) });
   });
   return blocks;
 }
@@ -313,7 +321,7 @@ function proseOf(value: string): string {
   const trimmed = value.trim();
   if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) return value;
   try {
-    return stringLeaves(JSON.parse(trimmed)).join(TEXT_BREAK);
+    return stringLeaves(JSON.parse(trimmed)).map((leaf) => leaf.replaceAll(TEXT_BREAK, " ")).join(TEXT_BREAK);
   } catch {
     return value;
   }
@@ -366,6 +374,13 @@ function collapse(value: string): string {
 function texts(raw: string): { text: string; scanText: string } {
   const scanText = raw.replace(/[^\S\uFEFF]+/g, (space) => (space.includes(TEXT_BREAK) ? TEXT_BREAK : " ")).trim();
   return { text: scanText.replaceAll(TEXT_BREAK, " "), scanText };
+}
+
+/** Texts of content that is not rendered. Adds breaks around its blocks, which is safe since it leaves the page. */
+function removedTexts(node: ReturnType<cheerio.CheerioAPI>): { text: string; scanText: string } {
+  const { text } = texts(node.text());
+  node.find(BLOCK_ELEMENTS).before(TEXT_BREAK).after(TEXT_BREAK);
+  return { text, scanText: texts(node.text()).scanText };
 }
 
 function wordCount(text: string): number {
