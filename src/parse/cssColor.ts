@@ -4,10 +4,13 @@ export type Rgba = readonly [number, number, number, number];
 
 /** A page has few colors on many elements; a hostile one must not fill the memory. */
 const MAX_KNOWN = 2_000;
+const MAX_LENGTH = 200;
 const known = new Map<string, Rgba | null>();
 
 /** The color as sRGB; null when it is not one, or depends on more than its text. */
 export function parseColor(value: string): Rgba | null {
+  // Colors also come from attributes of any length.
+  if (value.length > MAX_LENGTH) return null;
   let color = known.get(value);
   if (color === undefined) {
     color = readColor(value);

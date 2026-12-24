@@ -111,11 +111,14 @@ const PROPERTIES: ReadonlyMap<string, readonly string[]> = new Map([
   ["min-block-size", ["min-height"]],
   ["flex", ["flex-grow"]],
   ["flex-flow", ["flex-direction"]],
+  ["-webkit-text-stroke", ["text-stroke-width", "text-stroke-color"]],
+  ["-webkit-text-stroke-width", ["text-stroke-width"]],
+  ["-webkit-text-stroke-color", ["text-stroke-color"]],
   ["-webkit-flex", ["flex-grow"]],
   ...[
     ...ANIMATION, "background-color", "background-image", "background-clip", "color", "display", "visibility", "content-visibility", "opacity",
     "font-size", "transform", "scale", "translate", "position", "left", "top", "right", "bottom", "zoom", "flex-direction", "text-indent", "margin-left", "margin-top", "clip", "clip-path",
-    "width", "height", "max-height", "max-width", "min-height", "min-width", "flex-grow", "overflow-x", "overflow-y", "filter", "fill", "fill-opacity", "stroke",
+    "width", "height", "max-height", "max-width", "min-height", "min-width", "flex-grow", "overflow-x", "overflow-y", "filter", "fill", "fill-opacity", "stroke", "text-shadow", "color-scheme",
   ].map((name): [string, string[]] => [name, [name]]),
 ]);
 /** SVG attributes that work like a declaration any rule overrides. */
@@ -185,6 +188,8 @@ const PLAIN: Readonly<Record<string, RegExp>> = {
   "clip-path": only(`none|${call("circle", EXTENT)}|inset\\( ?${LENGTH}(?: ${LENGTH}){0,3} ?\\)`),
   "background-clip": only("border-box|padding-box|content-box|text"),
   "fill-opacity": only(SHARE),
+  "text-stroke-width": only(`thin|medium|thick|${EXTENT}`),
+  "color-scheme": only("normal|(?:only )?(?:light|dark)(?: only)?|light dark|dark light"),
   "animation-name": list("(?:--|-?[a-zA-Z_\\u0080-\\uffff])[\\w\\u0080-\\uffff-]*|\"[^\"]*\"|'[^']*'"),
   "animation-duration": list(TIME),
   "animation-delay": list(`-?${TIME}`),
@@ -208,8 +213,9 @@ function presentationOf(el: DomElement): Declarations {
   if (!el.namespace?.endsWith("/svg")) return NO_DECLARATIONS;
   const declarations: Declarations = new Map();
   // Numbers may be separated by spaces, and moving text about is ordinary in a drawing.
-  const transform = el.attribs["transform"]?.replace(/translate\([^)]*\)/g, "").replace(/(\d|\.)\s+(?=[-+.\d])/g, "$1,");
-  if (transform !== undefined && transform.length < MAX_VALUE) addDeclaration(declarations, `transform:${cleanCss(transform)}`);
+  const written = el.attribs["transform"] ?? "";
+  const transform = written.length > MAX_VALUE ? "" : written.replace(/translate\([^)]*\)/g, "").replace(/(\d|\.)\s+(?=[-+.\d])/g, "$1,");
+  if (transform !== "") addDeclaration(declarations, `transform:${cleanCss(transform)}`);
   if (el.tagName === "svg" && [el.attribs["width"], el.attribs["height"]].some((size) => /^\s*0+(?:px|%)?\s*$/.test(size ?? ""))) {
     addDeclaration(declarations, "width:0");
     addDeclaration(declarations, "overflow:hidden");
@@ -217,7 +223,7 @@ function presentationOf(el: DomElement): Declarations {
   for (const name of PRESENTATION) {
     const value = el.attribs[name];
     // A size without a unit is in pixels.
-    if (value !== undefined) addDeclaration(declarations, `${name}:${cleanCss(value).replace(/^\s*([\d.]+)\s*$/, name === "font-size" ? "$1px" : "$1")}`);
+    if (value !== undefined && value.length <= MAX_VALUE) addDeclaration(declarations, `${name}:${cleanCss(value).replace(/^\s*([\d.]+)\s*$/, name === "font-size" ? "$1px" : "$1")}`);
   }
   return declarations;
 }
@@ -271,6 +277,14 @@ function longhand(property: string, name: string, value: string): string | null 
     const [x = "", y = x, ...others] = value.split(" ");
     return others.length === 0 && isPlain(x) && isPlain(y) ? (name === "overflow-x" ? x : y) : null;
   }
+  if (property === "-webkit-text-stroke") {
+    const words = splitWords(value);
+    const width = words.find(isStrokeWidth);
+    const color = words.find((word) => word === "currentcolor" || parseColor(word) !== null);
+    if (words.length !== Number(width !== undefined) + Number(color !== undefined)) return null;
+    return name === "text-stroke-width" ? plainNumbers(width ?? "0") : (color ?? "currentcolor");
+  }
+  if (name === "text-shadow") return value === "none" || splitCss(value, ",").every((shadow) => readShadow(shadow) !== null) ? value : null;
   if (property === "background") {
     if (!isBackground(value)) return null;
     return name === "background-clip" ? (/(?:^| )text(?: |$)/.test(value) ? "text" : "border-box") : value;
@@ -279,6 +293,22 @@ function longhand(property: string, name: string, value: string): string | null 
   if (name === "fill" || name === "stroke") return parseColor(value) !== null || /^(?:none|currentcolor|url\([^()]*\))$/.test(value) ? value : null;
   if (name === "text-fill" || name.endsWith("color")) return parseColor(value) !== null || value === "currentcolor" ? value : null;
   return isPlain(value) ? plainNumbers(value) : null;
+}
+
+const isStrokeWidth = (word: string) => PLAIN["text-stroke-width"]?.test(word) === true;
+
+/** Words of a value, with functions kept whole. */
+export function splitWords(value: string): string[] {
+  return value.match(/[a-z-]+\([^()]*\)|\S+/g) ?? [];
+}
+
+/** Offsets and color of one text-shadow; null when it is not plainly valid. */
+export function readShadow(shadow: string): { offsets: string[]; color: string } | null {
+  const words = splitWords(shadow);
+  const offsets = words.filter((word) => OFFSET.test(word) && word !== "auto");
+  const [color = "currentcolor", ...others] = words.filter((word) => !offsets.includes(word));
+  const isValid = others.length === 0 && (offsets.length === 2 || offsets.length === 3) && (color === "currentcolor" || parseColor(color) !== null);
+  return isValid ? { offsets: offsets.map((offset) => plainNumbers(offset)), color } : null;
 }
 
 /** "+1e1px" → "10px", "-0" → "0". */
@@ -341,6 +371,10 @@ export function mayHide(written: string, value: string): boolean {
   if (name.startsWith("animation")) return true;
   switch (name) {
     case "flex-direction":
+    case "text-shadow":
+    case "text-stroke-width":
+    case "text-stroke-color":
+    case "color-scheme":
     case "min-width":
     case "min-height":
     case "flex-grow":

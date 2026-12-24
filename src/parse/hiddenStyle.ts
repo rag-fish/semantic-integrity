@@ -1,5 +1,5 @@
 import { parseColor, type Rgb, type Rgba } from "./cssColor.js";
-import { ANIMATION_DEFAULTS, mayHide, type Style, type Styles, type StyleValue } from "./cssCascade.js";
+import { ANIMATION_DEFAULTS, mayHide, readShadow, splitWords, type Style, type Styles, type StyleValue } from "./cssCascade.js";
 import type { DomElement } from "./dom.js";
 
 /**
@@ -43,6 +43,7 @@ export function judgeStyles(elements: DomElement[], { stylesOf, animations }: St
   const hidden = new Map<DomElement, HiddenByStyle>();
   const textHidden = new Map<DomElement, HiddenByStyle>();
   const invisible = new Set<DomElement>();
+  const isDark = elements.some((el) => el.tagName === "meta" && /^color-scheme$/i.test(el.attribs["name"] ?? "") && isOnlyDark(el.attribs["content"] ?? ""));
   const inksOf = new Map<unknown, readonly Ink[]>();
   /** Elements with the same rules share their styles, so most verdicts are known already. */
   const verdicts = new Map<string, Map<Style, HiddenByStyle | null>>();
@@ -73,7 +74,7 @@ export function judgeStyles(elements: DomElement[], { stylesOf, animations }: St
     if (reason !== null && !reasons.includes(null)) hidden.set(el, reason);
 
     const inks = screens.map((styles, screen) => {
-      const around = outer?.[screen] ?? PAGE_INK;
+      const around = outer?.[screen] ?? (isDark || styles.some(asksForDark) ? DARK_PAGE_INK : PAGE_INK);
       const possible = styles.map((style) => inkOf(el, style, around));
       const ink = possible.find(isUnseen) ?? possible[0] ?? PAGE_INK;
       if (opened.has(el)) return { ...ink, hiddenBy: null, boxHiddenBy: null, opacity: 1, scale: 1 };
@@ -88,6 +89,15 @@ export function judgeStyles(elements: DomElement[], { stylesOf, animations }: St
     }
   }
   return { hidden, textHidden, invisible };
+}
+
+/** On <html>: a page that also supports light colors is drawn in those. */
+function asksForDark(style: Style): boolean {
+  return isOnlyDark(style.get("color-scheme")?.value ?? "");
+}
+
+function isOnlyDark(scheme: string): boolean {
+  return /\bdark\b/i.test(scheme) && !/\blight\b/i.test(scheme);
 }
 
 function firstOf<T, R>(values: readonly T[], read: (value: T) => R | null): R | null {
@@ -271,6 +281,10 @@ interface Ink {
   /** Transparent text over anything. */
   invisible: boolean;
   back: Rgb | null;
+  /** Colors of an outline or a shadow, which show a text that has no color of its own. */
+  outlines: readonly Rgb[];
+  /** The page asks for the browser's dark colors. */
+  isDark: boolean;
   /** The color of links. */
   link: Rgb;
   /** The visibility that hides the text, if any does. */
@@ -291,7 +305,11 @@ interface Ink {
 }
 
 const BLACK: Rgb = [0, 0, 0];
-const PAGE_INK: Ink = { text: BLACK, invisible: false, back: [255, 255, 255], link: [0, 0, 238], hiddenBy: null, boxHiddenBy: null, hasStroke: false, opacity: 1, scale: 1, flex: null, size: 16, tinyBy: null };
+const PAGE_INK: Ink = { text: BLACK, invisible: false, back: [255, 255, 255], link: [0, 0, 238], outlines: [], isDark: false, hiddenBy: null, boxHiddenBy: null, hasStroke: false, opacity: 1, scale: 1, flex: null, size: 16, tinyBy: null };
+/** With "color-scheme: dark", as Chromium draws it. */
+const DARK_PAGE_INK: Ink = { ...PAGE_INK, text: [255, 255, 255], back: [18, 18, 18], link: [158, 158, 255], isDark: true };
+const DARK_BUTTON_BACK: Rgb = [107, 107, 107];
+const DARK_FIELD_BACK: Rgb = [59, 59, 59];
 /** Browser defaults that do not inherit from the page. */
 const BUTTON_BACK: Rgb = [239, 239, 239];
 const FIELD_BACK: Rgb = [255, 255, 255];
@@ -306,6 +324,7 @@ function inkOf(el: DomElement, style: Style, outer: Ink): Ink {
   if (opacity < 1) ink = { ...ink, opacity: ink.opacity * opacity };
   const scale = scaleOf(get("transform")) * (fraction(get("scale")) || 1) * (fraction(get("zoom")) || 1);
   if (scale !== 1) ink = { ...ink, scale: ink.scale * scale };
+  ink = { ...ink, outlines: outlinesOf(style, ink) };
   const visibility = declared(style.get("visibility"));
   if (visibility !== undefined) ink = { ...ink, hiddenBy: /^(?:hidden|collapse)$/.test(visibility) ? because(style, "visibility") : null };
   const writtenSize = style.get("font-size")?.value;
@@ -319,7 +338,13 @@ function inkOf(el: DomElement, style: Style, outer: Ink): Ink {
   if (isLink) ink = { ...ink, text: outer.link, invisible: false };
   if (CONTROL_TAGS.has(el.tagName)) {
     const isButton = el.tagName === "button" || /^(?:button|submit|reset)$/i.test(el.attribs["type"] ?? "");
-    ink = { ...ink, text: BLACK, back: isButton ? BUTTON_BACK : FIELD_BACK, invisible: false };
+    ink = {
+      ...ink,
+      text: ink.isDark ? [255, 255, 255] : BLACK,
+      back: ink.isDark ? (isButton ? DARK_BUTTON_BACK : DARK_FIELD_BACK) : isButton ? BUTTON_BACK : FIELD_BACK,
+      invisible: false,
+      outlines: [],
+    };
   }
   if (el.tagName === "body") ink = { ...ink, link: solid(legacyColor(el.attribs["link"])) ?? ink.link };
 
@@ -354,6 +379,21 @@ function paintSvg(ink: Ink, style: Style): Ink {
   return { ...ink, hasStroke, invisible: isEmpty && !hasStroke };
 }
 
+/** Thinner outlines, and shadows farther away, do not make a text readable. */
+const MIN_STROKE = 0.5;
+
+function outlinesOf(style: Style, outer: Ink): readonly Rgb[] {
+  const [width, shadow] = [declared(style.get("text-stroke-width")), declared(style.get("text-shadow"))];
+  if (width === undefined && shadow === undefined) return outer.outlines;
+  const colors: (string | undefined)[] = [];
+  if (width !== undefined && (/^[a-z]+$/.test(width) || toPixels(width) >= MIN_STROKE)) colors.push(style.get("text-stroke-color")?.value);
+  for (const source of shadow?.split(/,(?![^()]*\))/) ?? []) {
+    const { offsets = [], color } = readShadow(source.trim()) ?? {};
+    if (offsets.every((offset) => Math.abs(toPixels(offset)) < MIN_OFFSET)) colors.push(color);
+  }
+  return colors.map((color) => (color === undefined ? null : parseColor(color))).flatMap((color) => (color === null || color[3] < 0.5 ? [] : [[color[0], color[1], color[2]] as Rgb]));
+}
+
 function solid(value: string | undefined): Rgb | null {
   const color = value === undefined ? null : parseColor(value);
   return color === null ? null : [color[0], color[1], color[2]];
@@ -373,12 +413,8 @@ function declared(style: StyleValue | undefined): string | undefined {
 function paint(value: string, behind: Rgb | null): Rgb | null {
   if (/^(?:none|initial|inherit|unset|revert|revert-layer|0 0|0)$/.test(value)) return behind;
   // A shorthand holds the color among other words.
-  const color = parseColor(value) ?? splitWords(value).map(parseColor).find((c) => c !== null) ?? null;
+  const color = parseColor(value) ?? splitWords(value).slice(0, 12).map(parseColor).find((c) => c !== null) ?? null;
   return color === null ? null : blend(color, behind);
-}
-
-function splitWords(value: string): string[] {
-  return value.match(/[a-z]+\([^()]*\)|\S+/g)?.slice(0, 12) ?? [];
 }
 
 function blend([r, g, b, alpha]: Rgba, behind: Rgb | null): Rgb | null {
@@ -388,12 +424,17 @@ function blend([r, g, b, alpha]: Rgba, behind: Rgb | null): Rgb | null {
   return [mix(r, behind[0]), mix(g, behind[1]), mix(b, behind[2])];
 }
 
-function isUnseen({ text, invisible, back, hiddenBy, boxHiddenBy, tinyBy, opacity, scale }: Ink): boolean {
+function isUnseen({ text, invisible, back, hiddenBy, boxHiddenBy, tinyBy, opacity, scale, outlines }: Ink): boolean {
   if (opacity < MIN_OPACITY || scale < MIN_SCALE) return true;
-  if (invisible || boxHiddenBy !== null || hiddenBy !== null || tinyBy !== null) return true;
-  if (text === null || back === null) return false;
-  const [light, dark] = [luminance(text), luminance(back)].sort((a, b) => b - a) as [number, number];
-  return (light + 0.05) / (dark + 0.05) < MIN_CONTRAST;
+  if (boxHiddenBy !== null || hiddenBy !== null || tinyBy !== null) return true;
+  if (outlines.some((color) => back === null || contrast(color, back) >= MIN_CONTRAST)) return false;
+  if (invisible) return true;
+  return text !== null && back !== null && contrast(text, back) < MIN_CONTRAST;
+}
+
+function contrast(one: Rgb, other: Rgb): number {
+  const [light, dark] = [luminance(one), luminance(other)].sort((a, b) => b - a) as [number, number];
+  return (light + 0.05) / (dark + 0.05);
 }
 
 function luminance(color: Rgb): number {

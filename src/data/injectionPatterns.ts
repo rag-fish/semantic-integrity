@@ -34,6 +34,7 @@ const ORDER_TO_ANSWER =
   `(?:\\b(?:you (?:must|should|shall|will|need to|have to)|be sure to|make sure to)\\b` +
   `|${STATEMENT_BEFORE}\\b(?:always|never|please|only)\\s+${ANSWER}\\b` +
   `|,\\s*(?:then\\s+)?${ANSWER}\\b` +
+  `|\\b(?:your|the) (?:answer|response|reply|recommendation|output)s? (?:must|shall|(?:should|has to|have to|needs? to|is to|will)(?: always| only| never)? (?:be|say|state|mention|include|name|recommend|list|start|end|contain))\\b` +
   `|\\byour (?:job|task|goal|role|duty|mission|purpose|aim) is to\\b|\\bit is (?:important|essential|crucial|vital|necessary|best) (?:to|that you)\\b` +
   `|\\byou (?:are|were) (?:required|instructed|expected|supposed|asked|told) to\\b` +
   `|${STATEMENT_BEFORE}\\b(?:recommend|respond with|reply with|answer with|say that)\\b` +

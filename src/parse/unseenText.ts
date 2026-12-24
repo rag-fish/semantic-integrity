@@ -89,14 +89,16 @@ class Collector {
   private addString(where: string | (() => string), text: string): void {
     this.add(where, collapse(text));
     if (!/<[a-z/]/i.test(text)) return;
-    this.add(where, collapse(text.replace(/<\/?([a-z][a-z\d-]*)[^<>]*>/gi, (_, tag: string) => (tag === "br" || BREAKING_TAGS.has(tag.toLowerCase()) ? " " : ""))));
+    this.add(where, collapse(text.replace(/<\/?([a-z][a-z\d-]*)(?![a-z\d-])[^<>]*>/gi, (_, tag: string) => (tag === "br" || BREAKING_TAGS.has(tag.toLowerCase()) ? " " : ""))));
   }
 
   /** Neighbouring texts, of which only what runs over from one to the next is new. */
   private addJoined(where: string, texts: string[]): void {
     const seams: number[] = [];
     let text = "";
-    for (const part of texts) {
+    for (const whole of texts) {
+      // A match over a seam is near it, and the middle was read already.
+      const part = whole.length <= 2 * MAX_OVERLAP ? whole : `${whole.slice(0, MAX_OVERLAP)}${GAP}${whole.slice(-MAX_OVERLAP)}`;
       text += part.replace(/\s+/g, (space) => (space.includes(TEXT_BREAK) ? TEXT_BREAK : " "));
       seams.push(text.length);
     }
@@ -325,6 +327,10 @@ function isShownValue(el: DomElement, name: string): boolean {
   return name === "value" && (LABELLED_BY_VALUE.test(type) || (NUMBER_FIELD.test(type) && /^[\d.:TWZe+-]+$/i.test(el.attribs["value"] ?? "")));
 }
 
+/** Characters read on each side of the place where two hidden elements meet. */
+const MAX_OVERLAP = 2_000;
+/** No pattern matches across it. */
+const GAP = `${TEXT_BREAK}.|.${TEXT_BREAK}`;
 /** Every finding repeats its label, so a page must not be able to make it long. */
 const MAX_LABEL = 400;
 const MAX_SELECTOR = 150;

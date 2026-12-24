@@ -63,7 +63,7 @@ needs a list of ways to hide it. It covers the `hidden` attribute and:
 | `display`, `visibility`, `content-visibility` | `none`; `hidden` or `collapse`; `hidden` |
 | `opacity` (also as a filter, or left by an animation), `font-size`, `transform`/`scale`/`zoom` | under 0.1, multiplied over nested elements; 1px or less; a scale factor under 0.1, multiplied likewise |
 | Position, translation, indent, clip, zero height or width with `overflow: hidden` | as before in a `style` attribute; in sheets, when moved 300px or more |
-| `color` | transparent, or a contrast under 1.1:1 with the nearest declared background; white if none is declared |
+| `color` | transparent, or a contrast under 1.1:1 with the nearest declared background; white if none is declared, or dark for a page with only a dark `color-scheme`. An outline or shadow that can be seen counts as shown |
 
 Styles come from the `style` attribute and the sheets already read. For these
 properties only, the scan matches full selectors and lets the winning
@@ -143,7 +143,8 @@ others), about 190,000 strings.
   category".
 - An audit takes about 1.9 times as long: 0.87 s instead of 0.50 s for the slowest
   page. Hostile shapes (rules times elements, `:has()`, nested CSS,
-  150,000 JSON keys, uncertain rules on every screen) take 3.5 s at most.
+  150,000 JSON keys, uncertain rules on every screen) take 3.5 s at most,
+  and a 4.8 MB page of repeated trigger words 7.8 s instead of 5.8 s.
 
 **Limits of this evidence.** The pages include few English articles about AI
 or security, which are the likeliest false positives, and no shops. They were
