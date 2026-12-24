@@ -15,7 +15,7 @@ const CHARSET = /charset\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s;,"']+))/i;
  */
 export function decodeHtml(bytes: Uint8Array, contentType?: string | null): string {
   const decoder =
-    bomDecoder(bytes) ?? decoderFor(charsetParam(contentType)) ?? metaDecoder(bytes) ?? new TextDecoder("utf-8");
+    bomDecoder(bytes) ?? headerDecoder(contentType) ?? metaDecoder(bytes) ?? new TextDecoder("utf-8");
   return decoder.decode(bytes);
 }
 
@@ -24,6 +24,19 @@ function bomDecoder(bytes: Uint8Array): Decoder | undefined {
   if (a === 0xef && b === 0xbb && c === 0xbf) return new TextDecoder("utf-8");
   if (a === 0xfe && b === 0xff) return new TextDecoder("utf-16be");
   if (a === 0xff && b === 0xfe) return new TextDecoder("utf-16le");
+  return undefined;
+}
+
+/**
+ * fetch joins repeated Content-Type headers with commas; as in browsers, the
+ * last one wins. Only a parameter named exactly `charset` counts.
+ */
+function headerDecoder(contentType: string | null | undefined): Decoder | undefined {
+  for (const value of (contentType ?? "").split(",").reverse()) {
+    const parameter = value.split(";").slice(1).find((part) => /^\s*charset\s*=/i.test(part));
+    const decoder = decoderFor(charsetParam(parameter));
+    if (decoder !== undefined) return decoder;
+  }
   return undefined;
 }
 
@@ -42,8 +55,8 @@ function metaDecoder(bytes: Uint8Array): Decoder | undefined {
   return undefined;
 }
 
-function charsetParam(contentType: string | null | undefined): string | undefined {
-  const match = CHARSET.exec(contentType ?? "");
+function charsetParam(text: string | undefined): string | undefined {
+  const match = CHARSET.exec(text ?? "");
   return match?.[1] ?? match?.[2] ?? match?.[3];
 }
 

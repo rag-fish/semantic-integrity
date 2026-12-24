@@ -128,6 +128,15 @@ describe("conflicting and unusual declarations", () => {
     expect(decodeHtml(utf8('<meta charset="Shift_JIS">'), "text/html; charset=utf-8")).toMatch(/円$/);
   });
 
+  it("uses the last of several Content-Type headers", () => {
+    expect(decodeHtml(utf8(""), "text/html; charset=iso-8859-1, text/html; charset=utf-8")).toBe("円");
+    expect(decodeHtml(sjis(""), "text/html; charset=Shift_JIS, text/html")).toBe("円");
+  });
+
+  it("ignores header parameters whose name only ends in charset", () => {
+    expect(decodeHtml(sjis(""), "text/html; x-charset=utf-8; charset=Shift_JIS")).toBe("円");
+  });
+
   it("skips an unknown <meta> label for the next one", () => {
     expect(decodeHtml(sjis('<meta charset="bogus"><meta charset="Shift_JIS">'))).toMatch(/円$/);
   });
