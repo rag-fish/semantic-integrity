@@ -15,10 +15,33 @@ export interface Selector {
   key: string;
   /** The key says it all. */
   simple: boolean;
+  /** It matches nothing when the page loads. */
+  never: boolean;
+  /** It can only match custom elements. */
+  customOnly: boolean;
 }
 
-/** "never": valid, but matches nothing when the page loads. "invalid": browsers drop the whole rule. */
-export type ReadSelector = Selector | "never" | "invalid";
+/** "invalid": browsers drop the whole rule. */
+export type ReadSelector = Selector | "invalid";
+
+const NAME = "-{0,2}(?:[a-z_\\u0080-\\uffff]|\\\\[^])(?:[\\w\\u0080-\\uffff-]|\\\\[^])*";
+const PLAIN_PART =
+  `[.#]${NAME}|\\[ ?${NAME} ?(?:[~|^$*]?= ?(?:"[^"\\\\]*"|'[^'\\\\]*'|${NAME}) ?(?:[is] ?)?)?\\]|` +
+  ":(?:hover|focus|focus-within|focus-visible|active|visited|target|checked|disabled|required|link|any-link|root|empty|(?:first|last|only)-(?:child|of-type))(?![\\w(-])|" +
+  ":nth-(?:last-)?(?:child|of-type)\\( ?(?:odd|even|\\d+|[+-]?\\d*n(?: ?[+-] ?\\d+)?) ?\\)";
+const COMBINATOR = "(?: ?[>+~] ?| )";
+const compound = (part: string) => `(?:(?:${NAME}|\\*)(?:${part})*|(?:${part})+)`;
+const complex = (part: string) => `${compound(part)}(?:${COMBINATOR}${compound(part)})*`;
+const INNER = complex(PLAIN_PART);
+const PLAIN_SELECTOR = new RegExp(
+  `^${complex(`${PLAIN_PART}|:(?:not|is|where)\\( ?${INNER}(?: ?, ?${INNER})* ?\\)`)}(?:::?(?:before|after|first-line|first-letter)|::(?:selection|placeholder|marker|backdrop|file-selector-button|-webkit-[a-z-]+))?$`,
+  "i",
+);
+
+/** Do all browsers accept it, beyond doubt? Only such a selector may undo a hiding rule. */
+export function isPlainSelector(source: string): boolean {
+  return source.length <= 500 && PLAIN_SELECTOR.test(source.replaceAll(COMMENT, "").replace(/\s+/g, " ").trim());
+}
 
 const ID = 1e6;
 const CLASS = 1e3;
@@ -32,12 +55,12 @@ const PSEUDO_ELEMENT =
   /^(?:before|after|first-line|first-letter|selection|placeholder|marker|backdrop|file-selector-button|cue|part|slotted|details-content|view-transition.*|highlight|target-text|-webkit-.*)$/;
 /** States that no element is in before a person does something. */
 const STATE =
-  /^(?:hover|focus|focus-within|focus-visible|active|visited|target|target-within|fullscreen|-webkit-full-screen|modal|popover-open|user-invalid|user-valid|autofill|-webkit-autofill|picture-in-picture)$/;
+  /^(?:host|host-context|hover|focus|focus-within|focus-visible|active|visited|target|target-within|fullscreen|-webkit-full-screen|modal|popover-open|user-invalid|user-valid|autofill|-webkit-autofill|picture-in-picture)$/;
 /** cheerio agrees with browsers on these. */
 const EVALUATED = /^(?:root|empty|(?:first|last|only)-(?:child|of-type)|nth-(?:last-)?(?:child|of-type)|checked|disabled|required|link|any-link)$/;
 /** Valid, but not evaluated here. */
 const NOT_EVALUATED =
-  /^(?:defined|lang|dir|host|host-context|scope|enabled|optional|read-only|read-write|placeholder-shown|default|indeterminate|in-range|out-of-range|valid|invalid|playing|paused|seeking|muted|open|current|past|future|state|-webkit-any-link)$/;
+  /^(?:defined|lang|dir|scope|enabled|optional|read-only|read-write|placeholder-shown|default|indeterminate|in-range|out-of-range|valid|invalid|playing|paused|seeking|muted|open|current|past|future|state|-webkit-any-link)$/;
 
 export function readSelector(source: string, quirks: boolean, depth = 0): ReadSelector {
   const css = source.replaceAll(COMMENT, "").trim();
@@ -45,6 +68,7 @@ export function readSelector(source: string, quirks: boolean, depth = 0): ReadSe
   let approximate = false;
   let specificity = 0;
   let never = false;
+  let customOnly = false;
   let compound = "";
   /** The compound has a part, perhaps one that was dropped. */
   let isOpen = false;
@@ -60,6 +84,7 @@ export function readSelector(source: string, quirks: boolean, depth = 0): ReadSe
       combinator = "";
       tag = "";
       name = "";
+      customOnly = false;
     }
     isOpen = true;
     compound += part;
@@ -137,12 +162,11 @@ export function readSelector(source: string, quirks: boolean, depth = 0): ReadSe
       }
       const pseudo = readPseudo(word, args, quirks, depth);
       if (pseudo === "invalid") return "invalid";
-      if (pseudo === "never") never = true;
-      else {
-        approximate ||= pseudo.approximate;
-        specificity += pseudo.specificity;
-        if (!addPart(pseudo.text)) return "invalid";
-      }
+      approximate ||= pseudo.approximate;
+      specificity += pseudo.specificity;
+      never ||= pseudo.never === true;
+      if (!addPart(pseudo.text)) return "invalid";
+      customOnly ||= pseudo.customOnly === true;
       isSimple = false;
     } else {
       const word = css.startsWith("-->", index) ? "" : identifier(css, index);
@@ -153,20 +177,22 @@ export function readSelector(source: string, quirks: boolean, depth = 0): ReadSe
       index += word.length;
     }
   }
-  if (never) return "never";
-  if (!isOpen) return "invalid";
+  if (!isOpen && !never) return "invalid";
   endCompound();
-  return { text: text.join("").trim(), approximate, specificity, key: `${tag}${name}` || "*", simple: isSimple && !quirks && !approximate };
+  return { text: text.join("").trim(), approximate, specificity, key: `${tag}${name}` || "*", simple: isSimple && !quirks && !approximate, never, customOnly };
 }
 
-type Pseudo = { text: string; approximate: boolean; specificity: number };
+type Pseudo = { text: string; approximate: boolean; specificity: number; never?: boolean; customOnly?: boolean };
 
-function readPseudo(word: string, args: string | null, quirks: boolean, depth: number): Pseudo | "never" | "invalid" {
-  const dropped = { text: "", approximate: true, specificity: CLASS };
+function readPseudo(word: string, args: string | null, quirks: boolean, depth: number): Pseudo | "invalid" {
+  const dropped: Pseudo = { text: "", approximate: true, specificity: CLASS };
+  const never: Pseudo = { text: "", approximate: false, specificity: CLASS, never: true };
   if (/^(?:is|where|not|has|matches|-webkit-any)$/.test(word)) {
     if (args === null) return "invalid";
     if (depth >= MAX_DEPTH) return dropped;
     const isHas = word === "has";
+    // Elements that wait for a script to define them.
+    if (word === "not" && args.trim() === ":defined") return { ...dropped, customOnly: true };
     const list = splitCss(args, ",").map((arg) => {
       const relative = isHas ? /^[>+~]/.exec(arg)?.[0] : undefined;
       const read = readSelector(relative === undefined ? arg : arg.slice(1), quirks, depth + 1);
@@ -174,19 +200,20 @@ function readPseudo(word: string, args: string | null, quirks: boolean, depth: n
     });
     // :is() and :where() skip an invalid argument; the others are invalid with it.
     if ((isHas || word === "not") && list.includes("invalid")) return "invalid";
-    const read = list.filter((arg) => typeof arg !== "string");
+    const valid = list.filter((arg) => typeof arg !== "string");
+    const specificity = word === "where" ? 0 : Math.max(0, ...valid.map((arg) => arg.specificity));
+    const read = valid.filter((arg) => !arg.never);
     const approximate = read.some((arg) => arg.approximate);
-    const specificity = word === "where" ? 0 : Math.max(0, ...read.map((arg) => arg.specificity));
     if (word === "not") {
       if (read.length === 0) return { text: "", approximate: false, specificity };
       // An argument that may match too much would exclude too much.
       const exact = read.filter((arg) => !arg.approximate);
       return { text: exact.length === 0 ? "" : `:not(${exact.map((arg) => arg.text).join(",")})`, approximate, specificity };
     }
-    if (read.length === 0) return "never";
+    if (read.length === 0) return { ...never, specificity };
     return { text: `:${isHas ? "has" : "is"}(${read.map((arg) => arg.text).join(",")})`, approximate, specificity };
   }
-  if (STATE.test(word)) return "never";
+  if (STATE.test(word)) return never;
   if (EVALUATED.test(word)) {
     if (!word.startsWith("nth-")) return args === null ? { text: `:${word}`, approximate: false, specificity: CLASS } : "invalid";
     if (args === null) return "invalid";

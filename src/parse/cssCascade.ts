@@ -1,6 +1,6 @@
 import type * as cheerio from "cheerio";
-import { isColor } from "./cssColor.js";
-import { readSelector, type Selector } from "./cssSelector.js";
+import { parseColor } from "./cssColor.js";
+import { isPlainSelector, readSelector, type Selector } from "./cssSelector.js";
 import { cleanCss, COMMENT, hasForeignSpace, scanCss, splitCss } from "./cssSyntax.js";
 import type { DomElement } from "./dom.js";
 
@@ -11,7 +11,9 @@ import type { DomElement } from "./dom.js";
  * Covers the properties in PROPERTIES, full selectors, importance, layers,
  * specificity and order, on a few common screens. A rule that cannot be
  * evaluated (an unread pseudo-class, a container query, no work budget left)
- * may hide an element but never show one, so doubt leads to a scan.
+ * may hide an element but never show one, so doubt leads to a scan. For the
+ * same reason only plain selectors and values are trusted to undo a hiding
+ * rule: browsers may drop an unusual one, so a style is tried with and without it.
  */
 
 /** Width and height of the screens a style is tried on: phone, tablet, laptop, desktop. */
@@ -31,7 +33,9 @@ interface Declaration {
   value: string;
   important: boolean;
 }
+/** By property. An unusual value is kept beside a plain one, under the name with DOUBT after it. */
 type Declarations = Map<string, Declaration>;
+const DOUBT = "?";
 
 interface StyleRule {
   selector: Selector;
@@ -103,70 +107,90 @@ const PROPERTIES: ReadonlyMap<string, readonly string[]> = new Map([
   ["block-size", ["height"]],
   ["max-inline-size", ["max-width"]],
   ["max-block-size", ["max-height"]],
+  ["min-inline-size", ["min-width"]],
+  ["min-block-size", ["min-height"]],
+  ["flex", ["flex-grow"]],
+  ["-webkit-flex", ["flex-grow"]],
   ...[
     ...ANIMATION, "background-color", "background-image", "background-clip", "color", "display", "visibility", "content-visibility", "opacity",
     "font-size", "transform", "scale", "translate", "position", "left", "top", "right", "text-indent", "margin-left", "margin-top", "clip", "clip-path",
-    "width", "height", "max-height", "max-width", "overflow-x", "overflow-y", "filter", "fill", "fill-opacity", "stroke",
+    "width", "height", "max-height", "max-width", "min-height", "min-width", "flex-grow", "overflow-x", "overflow-y", "filter", "fill", "fill-opacity", "stroke",
   ].map((name): [string, string[]] => [name, [name]]),
 ]);
 /** SVG attributes that work like a declaration any rule overrides. */
 const PRESENTATION = ["display", "visibility", "opacity", "font-size", "fill", "fill-opacity", "stroke"];
 
+/** Browsers accept these whatever the variable holds. */
 const SUBSTITUTED = /\b(?:var\( ?--[^ ,)]+ ?[,)]|env\( ?[a-z])/;
-const MATH = /(?<![\w-])(?:calc|min|max|clamp)\(/;
-const GLOBAL_KEYWORD = /^(?:inherit|initial|unset|revert|revert-layer)$/;
-const NUMBER = "[+-]?(?:\\d+\\.?\\d*|\\.\\d+)(?:e[+-]?\\d+)?";
+const GLOBAL_KEYWORD = /^(?:inherit|initial|unset)$/;
+// Every pattern here must read a text in one way only: the page can make it long.
+const NUMBER = "[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)(?:e[+-]?\\d+)?";
+const ZERO = "[+-]?0+(?:\\.0+)?";
 const UNIT = "(?:px|r?em|r?ex|r?ch|r?cap|r?ic|r?lh|[sld]?v(?:w|h|i|b|min|max)|cq(?:w|h|i|b|min|max)|cm|mm|q|in|pt|pc|%)";
-const LENGTH = `(?:[+-]?0+(?:\\.0+)?|${NUMBER}${UNIT})`;
+const LENGTH = `(?:${NUMBER}${UNIT}|${ZERO})`;
 /** Not below zero. */
-const EXTENT = `(?:[+-]?0+(?:\\.0+)?${UNIT}?|(?!-)${NUMBER}${UNIT})`;
+const EXTENT = `(?:(?!-)${NUMBER}${UNIT}|${ZERO}${UNIT}?)`;
+const ANGLE = `(?:${NUMBER}(?:deg|turn|rad|grad)|${ZERO})`;
+const SHARE = `${NUMBER}%?`;
 const TIME = "\\+?(?:\\d+(?:\\.\\d+)?|\\.\\d+)(?:e[+-]?\\d+)?m?s";
 const only = (pattern: string) => new RegExp(`^(?:${pattern})$`);
-const OFFSET = only(`auto|anchor\\(.*\\)|${LENGTH}`);
-const SIZE = only(`auto|none|(?:min|max|fit)-content|fit-content\\(.*\\)|-webkit-fill-available|stretch|${EXTENT}`);
-const OVERFLOW = only("visible|hidden|clip|scroll|auto|overlay");
 const list = (pattern: string) => only(`(?:${pattern})(?: ?, ?(?:${pattern}))*`);
-const ANY = /^/;
+const call = (names: string, argument: string, count = 1) => `(?:${names})\\( ?${Array.from({ length: count }, () => argument).join(" ?, ?")} ?\\)`;
+const OFFSET = only(`auto|${LENGTH}`);
+const SIZE = only(`auto|none|(?:min|max|fit)-content|${EXTENT}`);
+const OVERFLOW = only("visible|hidden|clip|scroll|auto|overlay");
+const TRANSFORM = [
+  call("translate[xyz]?", LENGTH), call("translate", LENGTH, 2), call("translate3d", LENGTH, 3), call("scale[xyz]?", SHARE), call("scale", SHARE, 2),
+  call("scale3d", SHARE, 3), call("rotate[xyz]?|skew[xy]?", ANGLE), call("skew", ANGLE, 2), call("matrix", NUMBER, 6), call("matrix3d", NUMBER, 16), call("perspective", LENGTH),
+].join("|");
+const FONT = new RegExp(
+  `^(?:(?:normal|italic|oblique|small-caps|bold|bolder|lighter|[1-9]\\d{0,2}) )*((?:x{1,3}-)?(?:small|large)|medium|smaller|larger|${EXTENT})(?: ?/ ?(?:normal|(?!-)${NUMBER}${UNIT}?))? ` +
+    `(?:[a-z_-][\\w-]*|"[^"]*"|'[^']*')(?:(?: ?, ?| )(?:[a-z_-][\\w-]*|"[^"]*"|'[^']*'))*$`,
+);
 
-/** Browsers drop a declaration with an invalid value, so one must not undo a valid one before it. */
-const VALID: Readonly<Record<string, RegExp>> = {
+/** Plain values, which every browser accepts. */
+const PLAIN: Readonly<Record<string, RegExp>> = {
   display: only(
-    "none|contents|block|inline|flow-root|(?:inline-)?(?:flex|grid|table)|inline-block|(?:block |inline )?(?:list-item|flow|ruby|math)|" +
-      "table-(?:row|cell|column|caption|row-group|header-group|footer-group|column-group)|ruby-text|-webkit-(?:inline-)?(?:box|flex)|(?:block|inline) (?:flow-root|flex|grid|table)",
+    "none|contents|block|inline|flow-root|(?:inline-)?(?:flex|grid|table)|inline-block|list-item|table-(?:row|cell|column|caption|row-group|header-group|footer-group|column-group)|-webkit-(?:inline-)?(?:box|flex)",
   ),
   visibility: only("visible|hidden|collapse"),
   "content-visibility": only("visible|hidden|auto"),
-  opacity: only(`${NUMBER}%?`),
-  "font-size": only(`(?:x{1,3}-)?(?:small|large)|medium|smaller|larger|math|${EXTENT}`),
-  transform: only("none|(?:(?:matrix|matrix3d|perspective|rotate(?:3d|x|y|z)?|scale(?:3d|x|y|z)?|skew(?:x|y)?|translate(?:3d|x|y|z)?)\\( ?[+\\-.\\d][^()]*\\) ?)+"),
-  scale: only(`none|${NUMBER}%?(?: ${NUMBER}%?){0,2}`),
+  opacity: only(SHARE),
+  "font-size": only(`(?:x{1,3}-)?(?:small|large)|medium|smaller|larger|${EXTENT}`),
+  transform: only(`none|(?:${TRANSFORM})(?: ?(?:${TRANSFORM}))*`),
+  scale: only(`none|${SHARE}(?: ${SHARE}){0,2}`),
+  translate: only(`none|${LENGTH}(?: ${LENGTH}){0,2}`),
   position: only("static|relative|absolute|fixed|sticky|-webkit-sticky"),
   left: OFFSET,
   top: OFFSET,
   right: OFFSET,
   "margin-left": OFFSET,
   "margin-top": OFFSET,
-  "text-indent": only(`${LENGTH}(?: hanging| each-line)*`),
+  "text-indent": only(LENGTH),
   width: SIZE,
   height: SIZE,
   "max-height": SIZE,
   "max-width": SIZE,
-  translate: only(`none|${LENGTH}(?: ${LENGTH}){0,2}`),
-  filter: only("none|(?:(?:blur|brightness|contrast|drop-shadow|grayscale|hue-rotate|invert|opacity|saturate|sepia)\\([^()]*(?:\\([^()]*\\))?[^()]*\\) ?|url\\(.*\\) ?)+"),
+  "min-height": SIZE,
+  "min-width": SIZE,
+  "flex-grow": only(`(?!-)${NUMBER}`),
   "overflow-x": OVERFLOW,
   "overflow-y": OVERFLOW,
-  "fill-opacity": only(`${NUMBER}%?`),
-  "animation-name": list("none|(?:--|-?[a-zA-Z_\\u0080-\\uffff])[\\w\\u0080-\\uffff-]*|\"[^\"]*\"|'[^']*'"),
+  filter: only(`none|${call("opacity|brightness|contrast|grayscale|invert|saturate|sepia", SHARE)}|${call("blur", LENGTH)}`),
+  clip: only("auto"),
+  "clip-path": only(`none|${call("circle", EXTENT)}|inset\\( ?${LENGTH}(?: ${LENGTH}){0,3} ?\\)`),
+  "background-clip": only("border-box|padding-box|content-box|text"),
+  "fill-opacity": only(SHARE),
+  "animation-name": list("(?:--|-?[a-zA-Z_\\u0080-\\uffff])[\\w\\u0080-\\uffff-]*|\"[^\"]*\"|'[^']*'"),
   "animation-duration": list(TIME),
   "animation-delay": list(`-?${TIME}`),
   "animation-fill-mode": list("none|forwards|backwards|both"),
   "animation-direction": list("normal|reverse|alternate|alternate-reverse"),
   "animation-play-state": list("running|paused"),
   "animation-iteration-count": list("infinite|\\+?(?:\\d+(?:\\.\\d+)?|\\.\\d+)"),
-  clip: only("auto|rect\\([^()]*\\)"),
-  "clip-path": only("none|url\\(.*\\)|(?:[a-z]+-box ?)?(?:(?:inset|circle|ellipse|polygon|path|rect|xywh|shape)\\(.*\\))?(?: ?[a-z]+-box)?"),
-  "background-clip": /^[a-z, -]+$/,
 };
+const NEVER = /^(?!)/;
+
 /** Declarations of a style attribute, relevant properties only. */
 export function parseInlineStyle(css: string): Declarations {
   const declarations: Declarations = new Map();
@@ -202,75 +226,63 @@ function addDeclaration(into: Declarations, source: string): void {
   const whole = names.includes("animation-name") ? value : value.toLowerCase();
   if (whole === "" || whole.includes("!") || whole.length > MAX_VALUE) return;
   for (const name of names) {
-    const value = longhand(property, name, whole);
-    if (value !== null && (important || !into.get(name)?.important)) into.set(name, { value, important });
+    const plain = longhand(property, name, whole);
+    const known = into.get(name);
+    if (plain === null) {
+      into.set(name + DOUBT, { value: whole, important });
+    } else if (important || !known?.important) {
+      into.set(name, { value: plain, important });
+      if (important || !into.get(name + DOUBT)?.important) into.delete(name + DOUBT);
+    }
   }
 }
 
-/** The value a declaration gives to a property; null when browsers drop it. */
-function longhand(property: string, name: string, written: string): string | null {
-  if (SUBSTITUTED.test(written) || GLOBAL_KEYWORD.test(written)) return written;
-  const hasMath = MATH.test(written);
-  // The result is not computed, only whether it is a length or a number.
-  const value = hasMath ? withoutMath(written) : written;
-  if (value === null) return null;
-  const isValid = (part: string) => (VALID[name] ?? ANY).test(part);
-  const keep = (part: string | undefined) => (part === undefined ? null : hasMath ? written : plainNumbers(part));
+/** The value a declaration gives to a property; null for one that browsers may drop, or that is not read here. */
+function longhand(property: string, name: string, value: string): string | null {
+  if (SUBSTITUTED.test(value) || GLOBAL_KEYWORD.test(value)) return value;
+  const isPlain = (part: string) => (PLAIN[name] ?? NEVER).test(part);
   if (property.endsWith("animation")) return animationPart(name, value);
-  if (property === "font") {
-    const size = value.split(" ").slice(0, 8).map((word) => word.split("/")[0] ?? "").find(isValid);
-    return size === undefined ? (/^(?:caption|icon|menu|message-box|small-caption|status-bar)$/.test(value) ? "medium" : null) : keep(size);
+  if (property === "font") return plainNumbers(FONT.exec(value)?.[1] ?? null);
+  if (property === "flex") {
+    if (/^(?:none|auto)$/.test(value)) return value === "none" ? "0" : "1";
+    const [grow = "", ...others] = value.split(" ");
+    return isPlain(grow) && others.length < 3 && others.every((part) => /^[\d.]+$/.test(part) || SIZE.test(part)) ? plainNumbers(grow) : null;
   }
   if (/^(?:inset|margin|inset-inline|margin-(?:inline|block))$/.test(property)) {
     const sides = value.split(" ");
-    if (sides.length > (/-/.test(property) ? 2 : 4) || !sides.every(isValid)) return null;
-    if (property.includes("-")) return keep(sides[name === "right" ? 1 : 0] ?? sides[0]);
-    const [top, right = top, , left = right] = sides;
-    return keep(name.endsWith("top") ? top : name === "right" ? right : left);
+    if (sides.length > (property.includes("-") ? 2 : 4) || !sides.every(isPlain)) return null;
+    const [first = "", second = first, , fourth = second] = sides;
+    if (property.includes("-")) return plainNumbers(name === "right" ? second : first);
+    return plainNumbers(name.endsWith("top") ? first : name === "right" ? second : fourth);
   }
   if (property === "overflow") {
     const [x = "", y = x, ...others] = value.split(" ");
-    return others.length === 0 && isValid(x) && isValid(y) ? (name === "overflow-x" ? x : y) : null;
+    return others.length === 0 && isPlain(x) && isPlain(y) ? (name === "overflow-x" ? x : y) : null;
   }
   if (property === "background") {
-    if (name === "background-clip") return /(?:^| )text(?: |$)/.test(value) ? "text" : "border-box";
-    return isBackground(value) ? written : null;
+    if (!isBackground(value)) return null;
+    return name === "background-clip" ? (/(?:^| )text(?: |$)/.test(value) ? "text" : "border-box") : value;
   }
-  if (name === "fill" || name === "stroke") return isColor(value) || /^(?:none|context-(?:fill|stroke)|url\(.*)$/.test(value) ? written : null;
-  if (name === "text-fill" || name.endsWith("color")) return isColor(value) ? written : null;
-  return isValid(value) ? keep(value) : null;
-}
-
-const TERM = `${NUMBER}(?:[a-z]+|%)?|pi|e|infinity`;
-const MATH_CALL = new RegExp(`(?<![\\w-])(calc|min|max|clamp)?\\( ?((?:${TERM})(?:(?: ?, ?| [+-] | ?[*/] ?)(?:${TERM}))*) ?\\)`, "g");
-
-/** Each calc() replaced by a 1 with the unit it results in; null when one is not valid. */
-function withoutMath(value: string): string | null {
-  let result = value;
-  for (let round = 0; round < 10 && MATH.test(result); round += 1) {
-    result = result.replace(MATH_CALL, (_, name: string | undefined, terms: string) => {
-      if (name !== "min" && name !== "max" && name !== "clamp" && terms.includes(",")) return "invalid";
-      const units = terms.match(/(?<=[\d.])(?:[a-z]+|%)/g) ?? [];
-      const unit = units.find((found) => found !== "%") ?? units[0] ?? "";
-      const isSum = / [+-] |,/.test(terms) && !/[*/]/.test(terms);
-      // "1px + 1" adds a length to a number.
-      return isSum && units.length > 0 && terms.split(/ [+-] | ?, ?/).some((term) => !/(?:[a-z]|%)$/.test(term)) ? "invalid" : `1${unit}`;
-    });
-  }
-  return MATH.test(result) || result.includes("invalid") ? null : result;
+  if (name === "background-image") return isBackground(value) ? value : null;
+  if (name === "fill" || name === "stroke") return parseColor(value) !== null || /^(?:none|currentcolor|url\([^()]*\))$/.test(value) ? value : null;
+  if (name === "text-fill" || name.endsWith("color")) return parseColor(value) !== null || value === "currentcolor" ? value : null;
+  return isPlain(value) ? plainNumbers(value) : null;
 }
 
 /** "+1e1px" → "10px", "-0" → "0". */
-function plainNumbers(value: string): string {
-  return value.replace(new RegExp(`(?<![\\w.#-])${NUMBER}`, "g"), (number) => (/^\d+(?:\.\d+)?$/.test(number) ? number : String(Number(Number(number).toFixed(6)))));
+function plainNumbers(value: string): string;
+function plainNumbers(value: string | null): string | null;
+function plainNumbers(value: string | null): string | null {
+  return value?.replace(NUMBERS, (number) => (/^\d+(?:\.\d+)?$/.test(number) ? number : String(Number(Number(number).toFixed(6))))) ?? null;
 }
+const NUMBERS = new RegExp(`(?<![\\w.#-])${NUMBER}`, "g");
 
 /** Not a full check: every word must be one that a background can have. */
 function isBackground(value: string): boolean {
   const words = value.replace(/ ?([,/]) ?/g, " $1 ").match(/[a-z-]+\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)|\S+/g) ?? [];
   const isWord = (word: string) =>
-    isColor(word) || IMAGE.test(word) || BACKGROUND_WORD.test(word);
-  return words.filter((word) => isColor(word)).length <= 1 && words.every(isWord);
+    parseColor(word) !== null || IMAGE.test(word) || BACKGROUND_WORD.test(word);
+  return words.filter((word) => parseColor(word) !== null).length <= 1 && words.every(isWord);
 }
 const IMAGE = /^(?:url|image|image-set|-webkit-image-set|cross-fade|element|paint|(?:-webkit-|-moz-)?(?:repeating-)?(?:linear|radial|conic)-gradient)\(/;
 const BACKGROUND_WORD = only(
@@ -284,12 +296,12 @@ function animationPart(name: string, value: string): string | null {
     const found = new Map<string, string>();
     for (const word of source.match(/[\w-]+\((?:[^()]|\([^()]*\))*\)|"[^"]*"|\S+/g) ?? []) {
       const lower = word.toLowerCase();
-      const fits = (part: string) => !found.has(part) && (VALID[part] ?? ANY).test(lower);
+      const fits = (part: string) => !found.has(part) && (PLAIN[part] ?? NEVER).test(lower);
       if (/^(?:linear|ease(?:-in|-out|-in-out)?|step-(?:start|end)|(?:cubic-bezier|steps|linear)\(.*)$/.test(lower) && !found.has("easing")) found.set("easing", lower);
       else {
         const part = ["animation-duration", "animation-delay", "animation-iteration-count", "animation-direction", "animation-fill-mode", "animation-play-state"].find(fits);
         if (part !== undefined) found.set(part, lower);
-        else if (!found.has("animation-name") && VALID["animation-name"]?.test(word)) found.set("animation-name", word);
+        else if (!found.has("animation-name") && PLAIN["animation-name"]?.test(word)) found.set("animation-name", word);
         else return null;
       }
     }
@@ -311,10 +323,14 @@ export const ANIMATION_DEFAULTS: Readonly<Record<string, string>> = {
 };
 
 /** Could the declaration help to hide text? An uncertain rule counts only as far as it could. */
-function mayHide(name: string, value: string): boolean {
+function mayHide(written: string, value: string): boolean {
+  const name = written.replace(DOUBT, "");
   // Another animation or background can undo what kept the text visible.
   if (name.startsWith("animation")) return true;
   switch (name) {
+    case "min-width":
+    case "min-height":
+    case "flex-grow":
     case "background-image":
     case "background-clip":
     case "left":
@@ -389,6 +405,8 @@ class StyleSheets {
   private readonly layers = new Map<string, number>();
   private readonly quirks: boolean;
   private isLinked = false;
+  /** False when it depends on the screen or on an unread condition. */
+  private isLayerOrderKnown = true;
 
   constructor(sheets: readonly StyleSheet[], quirks: boolean) {
     this.quirks = quirks;
@@ -396,6 +414,12 @@ class StyleSheets {
       this.isLinked = isLinked === true;
       const { active, approximate } = evaluateMedia(media);
       if (active.includes(true)) this.read(cleanCss(css), active, approximate);
+    }
+    if (this.isLayerOrderKnown) return;
+    for (const rule of this.rules) {
+      if (rule.layer.length === 1) continue;
+      rule.declarations = hidingOnly(rule.declarations);
+      rule.approximate = true;
     }
   }
 
@@ -436,7 +460,7 @@ class StyleSheets {
   private readStatement(source: string, block: Block): void {
     const names = /^\s*@layer\s+([^]*)$/i.exec(source.slice(0, MAX_PRELUDE).replaceAll(COMMENT, " "))?.[1];
     if (names === undefined || block.skipped) return;
-    for (const name of names.split(",")) this.layerRank([block.layer, name.trim()].filter(Boolean).join("."));
+    for (const name of names.split(",")) this.registerLayer([block.layer, name.trim()].filter(Boolean).join("."), block);
   }
 
   private open(source: string, outer: Block): Block {
@@ -467,7 +491,7 @@ class StyleSheets {
       case "layer": {
         const layer = [outer.layer, condition.trim() || `(${this.layers.size})`].filter(Boolean).join(".");
         // It takes its place now, even if nothing in it matters here.
-        this.layerRank(layer);
+        this.registerLayer(layer, outer);
         return { ...block, layer };
       }
       case "scope":
@@ -503,21 +527,35 @@ class StyleSheets {
       if (!block.animation.isEnd) return;
       const end = this.animations.get(block.animation.name);
       // Browsers ignore !important here.
-      for (const [name, { value, important }] of declarations) if (!important) (mayHide(name, value) ? end?.hides : end?.shows)?.add(name);
+      for (const [name, { value, important }] of declarations) {
+        if (important || end === undefined) continue;
+        const property = name.replace(DOUBT, "");
+        end.shows.delete(property);
+        end.hides.delete(property);
+        if (property === name) (mayHide(name, value) ? end.hides : end.shows).add(name);
+      }
       return;
     }
     const sources = splitCss(block.selector, ",");
     const selectors = sources.map((source) => readSelector(source, this.quirks));
     // One invalid selector takes the whole rule with it.
     if (selectors.includes("invalid")) return;
+    const isTrusted = sources.every(isPlainSelector);
     const layer = this.layerRank(block.layer);
     for (const [index, selector] of selectors.entries()) {
-      if (typeof selector === "string") continue;
-      const approximate = block.approximate || selector.approximate;
+      if (typeof selector === "string" || selector.never) continue;
+      const approximate = !isTrusted || block.approximate || selector.approximate;
       const kept = approximate ? hidingOnly(declarations) : declarations;
       if (kept.size === 0) continue;
       this.rules.push({ selector, source: sources[index] ?? "", declarations: kept, active: block.active, approximate, layer, order: this.rules.length, isLinked: this.isLinked });
     }
+  }
+
+  private registerLayer(name: string, { active, approximate }: Block): void {
+    // Browsers do not see a layer in a block that does not apply.
+    if (!active.includes(true)) return;
+    if (!this.layers.has(name) && (approximate || active.includes(false))) this.isLayerOrderKnown = false;
+    this.layerRank(name);
   }
 
   /** Compared from the left; a layer's own rules win over its sublayers, and unlayered rules over all. */
@@ -645,7 +683,7 @@ export function resolveStyles($: cheerio.CheerioAPI, elements: DomElement[], she
     const rulesKey = matched.map((rule) => rule.order).join();
     let byRules = known.get(rulesKey);
     if (byRules === undefined) {
-      byRules = budget > 0 ? variants(matched) : [[cascade(matched, true)]];
+      byRules = budget > 0 ? variants(matched) : [[cascade(matched, { onlyHiding: true })]];
       budget -= matched.length * byRules.length * (byRules[0]?.length ?? 1);
       known.set(rulesKey, byRules);
     }
@@ -661,22 +699,32 @@ export function resolveStyles($: cheerio.CheerioAPI, elements: DomElement[], she
 }
 
 /** Screens that share their styles keep sharing them. */
-function eachDistinct(screens: readonly (readonly Style[])[], change: (style: Style) => Style): readonly (readonly Style[])[] {
+function eachDistinct(screens: readonly (readonly Style[])[], change: (style: Style) => Style[]): readonly (readonly Style[])[] {
   const changed = new Map<readonly Style[], readonly Style[]>();
   return screens.map((styles) => {
-    const result = changed.get(styles) ?? styles.map(change);
+    const result = changed.get(styles) ?? styles.flatMap(change);
     changed.set(styles, result);
     return result;
   });
 }
 
-function withOwn(style: Style, inline: Declarations, hints: Declarations): Style {
-  const winners = new Map(style);
-  for (const [name, { value }] of hints) if (!winners.has(name)) winners.set(name, { value, important: false, selector: null });
-  for (const [name, { value, important }] of inline) {
-    if (important || !winners.get(name)?.important) winners.set(name, { value, important, selector: null });
-  }
-  return winners;
+/** With the element's own declarations: unusual values once only where there is no other, and once at their place. */
+function withOwn(style: Style, inline: Declarations, hints: Declarations): Style[] {
+  const build = (withDoubt: boolean): Style => {
+    const winners = new Map(style);
+    for (const own of [hints, inline]) {
+      for (const [written, { value, important }] of own) {
+        const isDoubtful = written.endsWith(DOUBT);
+        const name = isDoubtful ? written.slice(0, -1) : written;
+        const current = winners.get(name);
+        const wins = current === undefined || (own === inline && (important || !current.important) && (withDoubt || !isDoubtful));
+        if (wins) winners.set(name, { value, important, selector: null });
+      }
+    }
+    return winners;
+  };
+  const hasDoubt = [...inline.keys()].some((name) => name.endsWith(DOUBT));
+  return hasDoubt ? [build(false), build(true)] : [build(false)];
 }
 
 function variants(matched: StyleRule[]): readonly (readonly Style[])[] {
@@ -685,6 +733,7 @@ function variants(matched: StyleRule[]): readonly (readonly Style[])[] {
     const sure = active.filter((rule) => !rule.approximate);
     const styles = [cascade(sure)];
     if (sure.some((rule) => rule.isLinked) && sure.some((rule) => !rule.isLinked)) styles.push(cascade(sure.map(asFirst)));
+    if (sure.some(({ declarations }) => [...declarations.keys()].some((name) => name.endsWith(DOUBT)))) styles.push(cascade(sure, { withDoubt: true }));
     if (sure.length === active.length) return styles;
     const doubts = active.filter((rule) => rule.approximate);
     const single = doubts.length === 1 ? [] : doubts.slice(0, MAX_DOUBTS);
@@ -700,15 +749,28 @@ function asFirst(rule: StyleRule): StyleRule {
   return rule.isLinked ? { ...rule, order: rule.order - Number.MAX_SAFE_INTEGER / 2 } : rule;
 }
 
-function cascade(rules: StyleRule[], hidingOnly = false): Style {
-  const winners = new Map<string, StyleValue & { rule: StyleRule }>();
+interface CascadeOptions {
+  /** Take unusual values at their place, not only where there is no other. */
+  withDoubt?: boolean;
+  onlyHiding?: boolean;
+}
+
+function cascade(rules: StyleRule[], { withDoubt = false, onlyHiding = false }: CascadeOptions = {}): Style {
+  const winners = new Map<string, StyleValue & { rule: StyleRule; isDoubtful: boolean }>();
   for (const rule of rules) {
-    for (const [name, { value, important }] of rule.declarations) {
-      if (hidingOnly && !mayHide(name, value)) continue;
+    for (const [written, { value, important }] of rule.declarations) {
+      if (onlyHiding && !mayHide(written, value)) continue;
+      const isDoubtful = written.endsWith(DOUBT);
+      const name = isDoubtful ? written.slice(0, -1) : written;
       const current = winners.get(name);
-      if (current === undefined || beats(rule, important, current.rule, current.important)) {
-        winners.set(name, { value, important, rule, selector: rule.source });
-      }
+      const wins =
+        current === undefined ||
+        (!withDoubt && isDoubtful !== current.isDoubtful
+          ? current.isDoubtful
+          : rule === current.rule
+            ? isDoubtful && (important || !current.important)
+            : beats(rule, important, current.rule, current.important));
+      if (wins) winners.set(name, { value, important, rule, isDoubtful, selector: rule.source });
     }
   }
   return winners;
@@ -741,15 +803,16 @@ function matchRules($: cheerio.CheerioAPI, elements: DomElement[], rules: StyleR
   };
   const index = indexElements(elements, quirks);
   // cheerio splits class names at spaces that browsers take for letters.
-  const isMisread = elements.some((el) => hasForeignSpace(el.attribs["class"] ?? ""));
+  const isMisread = elements.some((el) => hasForeignSpace(`${el.attribs["class"] ?? ""}${el.attribs["id"] ?? ""}`));
   const depths = new Map<unknown, number>();
   for (const el of elements) depths.set(el, (depths.get(el.parent) ?? 0) + 1);
   let budget = MATCH_BUDGET;
   /** How many rules counted as matching without a test, by property and kind of element. */
   const assumed = new Map<string, number>();
   for (const rule of rules) {
-    const { key, simple, text } = rule.selector;
-    const candidates = index.get(key) ?? [];
+    const { key, simple, text, customOnly } = rule.selector;
+    const known = index.get(key) ?? [];
+    const candidates = customOnly ? known.filter((el) => el.tagName.includes("-")) : known;
     if (candidates.length === 0) continue;
     if (budget > 0) budget -= simple ? candidates.length : matchCost(text, candidates, depths, elements.length, budget);
     const matched = budget <= 0 ? null : simple ? candidates : filterBySelector($, candidates, text);
@@ -804,7 +867,7 @@ function indexElements(elements: DomElement[], quirks: boolean): Map<string, Dom
   const spelled = (name: string) => (quirks ? name.toLowerCase() : name);
   for (const el of elements) {
     const names = new Set((el.attribs["class"] ?? "").split(/[ \t\n\r\f]+/).filter(Boolean).map((name) => `.${spelled(cleanName(name))}`));
-    if (el.attribs["id"]) names.add(`#${spelled(el.attribs["id"])}`);
+    if (el.attribs["id"]) names.add(`#${spelled(cleanName(el.attribs["id"]))}`);
     const tag = el.tagName.toLowerCase();
     for (const key of [tag, ...[...names].flatMap((name) => [name, `${tag}${name}`])]) {
       const known = index.get(key);

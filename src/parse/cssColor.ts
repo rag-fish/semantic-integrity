@@ -1,5 +1,3 @@
-import { splitCss } from "./cssSyntax.js";
-
 export type Rgb = readonly [number, number, number];
 /** Red, green and blue from 0 to 255, alpha from 0 to 1. */
 export type Rgba = readonly [number, number, number, number];
@@ -25,8 +23,8 @@ function readColor(value: string): Rgba | null {
   const hex = NAMED_COLORS.get(source) ?? /^#([\da-f]{3,8})$/.exec(source)?.[1];
   if (hex !== undefined) return fromHex(hex);
   if (source.startsWith("light-dark(") && source.endsWith(")")) {
-    const [light = "", dark = "", ...others] = splitCss(source.slice(11, -1), ",");
-    return others.length === 0 && isColor(dark) ? readColor(light) : null;
+    const [light = "", dark = "", ...others] = source.slice(11, -1).split(/,(?![^()]*\))/).map((part) => part.trim());
+    return others.length === 0 && !dark.includes("light-dark") && readColor(dark) !== null ? readColor(light) : null;
   }
   const [, name = "", list = ""] = /^(rgba?|hsla?|hwb|(?:ok)?lab|(?:ok)?lch|color)\(([^()]*)\)$/.exec(source) ?? [];
   const [, named = "", args = ""] = name === "color" ? (/^\s*([a-z][\w-]*)\s(.*)$/.exec(list) ?? []) : ["", name.replace(/^(rgb|hsl)a$/, "$1"), list];
@@ -60,20 +58,6 @@ function readArguments(space: string, args: string): string[] | null {
   const [first = "", second = "", third = ""] = parts.map((part) => (part === "none" ? "none" : part.endsWith("%") ? "%" : ""));
   const isValid = space === "rgb" ? first === second && second === third : space === "hsl" && second === "%" && third === "%";
   return isValid && !parts.includes("none") ? parts : null;
-}
-
-const MIX = /^color-mix\(in (?:srgb|srgb-linear|display-p3|a98-rgb|prophoto-rgb|rec2020|lab|oklab|xyz|xyz-d50|xyz-d65|(?:hsl|hwb|lch|oklch)(?: (?:shorter|longer|increasing|decreasing) hue)?)$/;
-const RELATIVE = /^(?:rgba?|hsla?|hwb|(?:ok)?lab|(?:ok)?lch)\(from (.+?)((?: (?:[a-z]|none|alpha|[+-]?[\d.]+%?)){3})(?: ?\/ ?(?:alpha|none|[\d.]+%?))?\)$/;
-const OTHER_SPACE = new RegExp(`^color\\((?:a98-rgb|prophoto-rgb|rec2020|xyz|xyz-d50|xyz-d65)(?: (?:none|${NUMBER}%?)){3}(?: ?/ ?${NUMBER}%?)?\\)$`);
-
-/** Would browsers accept it? Also true for mixes and relative colors, which are not computed here. */
-export function isColor(value: string, depth = 0): boolean {
-  if (parseColor(value) !== null || value === "currentcolor" || OTHER_SPACE.test(value)) return true;
-  if (depth > 4) return false;
-  const from = RELATIVE.exec(value)?.[1];
-  if (from !== undefined) return isColor(from, depth + 1);
-  const [mix = "", ...colors] = splitCss(value.slice(0, 1_000).replace(/^color-mix\(/, "color-mix\\(").replace(/\)$/, ""), ",");
-  return MIX.test(mix.replace("\\", "")) && value.endsWith(")") && colors.length === 2 && colors.every((color) => isColor(color.replace(/ [\d.]+%$|^[\d.]+% /, ""), depth + 1));
 }
 
 type Reader = (at: (index: number, whole: number) => number) => Rgb;

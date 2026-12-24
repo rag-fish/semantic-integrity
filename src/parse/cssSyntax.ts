@@ -37,7 +37,7 @@ export function cleanCss(css: string): string {
     if (char === "\\") {
       const hex = /^[\da-f]{1,6}/i.exec(source.slice(index + 1, index + 7))?.[0];
       const end = index + 1 + (hex?.length ?? 1);
-      const written = hex === undefined ? (source[index + 1] ?? "") : fromCodePoint(Number.parseInt(hex, 16));
+      const written = hex === undefined ? (source[index + 1] ?? "") : fromCodePoint(Number.parseInt(hex, 16)).replace(FOREIGN_SPACE, FOREIGN);
       // One space after a hex escape belongs to it.
       replace(hex !== undefined && /\s/.test(source[end] ?? "") ? end + 1 : end, WORD.test(written) ? written : written === "\n" ? "" : `\\${written}`);
     } else if (quote !== "") {

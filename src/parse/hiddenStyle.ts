@@ -45,24 +45,26 @@ export function judgeStyles(elements: DomElement[], { stylesOf, animations }: St
   const invisible = new Set<DomElement>();
   const inksOf = new Map<unknown, readonly Ink[]>();
   /** Elements with the same rules share their styles, so most verdicts are known already. */
-  const verdicts = new Map<Style, HiddenByStyle | null>();
-  const verdictOn = (style: Style): HiddenByStyle | null => {
-    let verdict = verdicts.get(style);
-    if (verdict === undefined) verdicts.set(style, (verdict = hiddenReason(style, animations)));
+  const verdicts = [new Map<Style, HiddenByStyle | null>(), new Map<Style, HiddenByStyle | null>()] as const;
+  const verdictIn = (isFlexItem: boolean) => (style: Style): HiddenByStyle | null => {
+    const known = verdicts[isFlexItem ? 1 : 0];
+    let verdict = known.get(style);
+    if (verdict === undefined) known.set(style, (verdict = hiddenReason(style, animations, isFlexItem)));
     return verdict;
   };
   for (const el of elements) {
     const screens = stylesOf(el);
-    const reason = firstOf(screens[0] ?? [], verdictOn);
-    if (reason !== null && screens.every((styles) => styles.some((style) => verdictOn(style) !== null))) hidden.set(el, reason);
-
     const outer = inksOf.get(el.parent);
+    const reasons = screens.map((styles, screen) => firstOf(styles, verdictIn(outer?.[screen]?.isFlex ?? false)));
+    const [reason = null] = reasons;
+    if (reason !== null && !reasons.includes(null)) hidden.set(el, reason);
+
     const inks = screens.map((styles, screen) => {
       const around = outer?.[screen] ?? PAGE_INK;
-      const possible = styles.map((style) => inkOf(el, style, around, lastingAnimation(style, animations).shows.has("visibility")));
+      const possible = styles.map((style) => inkOf(el, style, around, lastingAnimation(style, animations).shows));
       const ink = possible.find(isUnseen) ?? possible[0] ?? PAGE_INK;
-      if (opened.has(el)) return { ...ink, hiddenBy: null, boxHiddenBy: null };
-      const own = ink.boxHiddenBy === null ? firstOf(styles, verdictOn) : null;
+      if (opened.has(el)) return { ...ink, hiddenBy: null, boxHiddenBy: null, opacity: 1, scale: 1 };
+      const own = ink.boxHiddenBy === null ? (reasons[screen] ?? null) : null;
       return own === null ? ink : { ...ink, boxHiddenBy: own };
     });
     inksOf.set(el, inks);
@@ -88,18 +90,18 @@ function because(style: Style, name: string, kind?: StyleKind): HiddenByStyle {
   return { kind: kind ?? (selector === null ? "hidden" : "css-hidden"), selector };
 }
 
-function hiddenReason(style: Style, animations: Styles["animations"]): HiddenByStyle | null {
+function hiddenReason(style: Style, animations: Styles["animations"], isFlexItem: boolean): HiddenByStyle | null {
   if (style.size === 0) return null;
-  const get = (name: string) => style.get(name)?.value ?? "";
-  if (get("display") === "none") return because(style, "display");
-  if (get("content-visibility") === "hidden") return because(style, "content-visibility");
+  if (style.get("display")?.value === "none") return because(style, "display");
+  if (style.get("content-visibility")?.value === "hidden") return because(style, "content-visibility");
 
   const { shows, hides } = lastingAnimation(style, animations);
+  const get = (name: string) => (shows.has(name) ? "" : (style.get(name)?.value ?? ""));
   if (hides.has("opacity") || hides.has("visibility")) return because(style, "animation-name");
   if (/(?:^| )opacity\( ?(?:0(?:\.0\d*)?|\.0\d*)%? ?\)/.test(get("filter"))) return because(style, "filter");
-  if (!shows.has("opacity") && (get("opacity").startsWith("-") || fraction(get("opacity")) < MIN_OPACITY)) return because(style, "opacity");
-  if (!shows.has("transform") && isScaledAway(get("transform"))) return because(style, "transform");
-  if (!shows.has("scale") && get("scale").split(" ").some((factor) => fraction(factor) < MIN_SCALE)) return because(style, "scale");
+  if (get("opacity").startsWith("-") || fraction(get("opacity")) < MIN_OPACITY) return because(style, "opacity");
+  if (isScaledAway(get("transform"))) return because(style, "transform");
+  if (get("scale").split(" ").some((factor) => fraction(factor) < MIN_SCALE)) return because(style, "scale");
 
   const isPlaced = /^(?:absolute|fixed)$/.test(get("position"));
   const clipped = /^rect\(/.test(get("clip")) && isPlaced ? "clip" : /^inset\(/.test(get("clip-path")) ? "clip-path" : null;
@@ -108,7 +110,13 @@ function hiddenReason(style: Style, animations: Styles["animations"]): HiddenByS
   if (/^circle\( ?0(?:px|%)?[ )]/.test(get("clip-path"))) return because(style, "clip-path");
   if (/^inset\( ?(?:[5-9]\d|\d{3,})(?:\.\d+)?% ?\)/.test(get("clip-path"))) return because(style, "clip-path", "offscreen");
 
-  const collapsed = ["height", "max-height", "width", "max-width"].find((name) => /^(?:0(?:\.0+)?(?:[a-z]+|%)?|(?:0\.\d+|1)px)$/.test(get(name)));
+  // A flex item or a minimum gives the box another size than the one written.
+  const canGrow = (name: string) => {
+    if (isFlexItem && Number(get("flex-grow")) > 0) return true;
+    const least = get(name.endsWith("width") ? "min-width" : "min-height");
+    return least !== "" && !/^(?:0(?![.\d])|1px$|0?\.\d+px$|auto$|none$|initial$|unset$)/.test(least);
+  };
+  const collapsed = ["height", "max-height", "width", "max-width"].find((name) => !canGrow(name) && /^(?:0(?:\.0+)?(?:[a-z]+|%)?|(?:0\.\d+|1)px)$/.test(get(name)));
   if (collapsed !== undefined && /hidden|clip|auto|scroll/.test(`${get("overflow-x")} ${get("overflow-y")}`)) return because(style, collapsed);
 
   const isPositioned = isPlaced || get("position") === "relative";
@@ -116,8 +124,8 @@ function hiddenReason(style: Style, animations: Styles["animations"]): HiddenByS
   if (moved !== undefined) return because(style, moved, "offscreen");
   if (isFarAway(get("text-indent"))) return because(style, "text-indent", "offscreen");
   // "left: 50%; margin-left: -400px" centers a wide element.
-  if (/^\d+(?:\.\d+)?%$/.test(get("left"))) return null;
-  if (isFarAway(get("margin-left"))) return because(style, "margin-left", "offscreen");
+  const isCentered = isPositioned && /^(?:[3-6]\d|70)(?:\.\d+)?%$/.test(get("left")) && Math.abs(Number.parseFloat(get("margin-left"))) < 1_500;
+  if (!isCentered && isFarAway(get("margin-left"))) return because(style, "margin-left", "offscreen");
   // Pulling a section over the one before it is ordinary layout, up to a point.
   if (/^-\d{4}/.test(get("margin-top")) && isFarAway(get("margin-top"))) return because(style, "margin-top", "offscreen");
   if (get("translate").split(" ").some(isFarAway)) return because(style, "translate", "offscreen");
@@ -196,6 +204,12 @@ function isScaledAway(transform: string): boolean {
   return false;
 }
 
+/** How much a transform shrinks or enlarges, where it is plainly written. */
+function scaleOf(transform: string): number {
+  const factors = [...transform.matchAll(/scale(?:x|y)?\(([^()]*)\)/g)].flatMap(([, list = ""]) => Math.min(...list.split(",").map((factor) => fraction(factor.trim()))));
+  return factors.reduce((product, factor) => product * (factor || 1), 1);
+}
+
 /** The color of text and of what is behind it; null when it cannot be known. */
 interface Ink {
   text: Rgb | null;
@@ -210,6 +224,11 @@ interface Ink {
   boxHiddenBy: HiddenByStyle | null;
   /** SVG text has an outline. */
   hasStroke: boolean;
+  /** Products over the elements around the text. */
+  opacity: number;
+  scale: number;
+  /** Its children are flex items. */
+  isFlex: boolean;
   /** Font size in pixels; null when it cannot be known. */
   size: number | null;
   /** What makes the font tiny, if anything does. */
@@ -217,16 +236,21 @@ interface Ink {
 }
 
 const BLACK: Rgb = [0, 0, 0];
-const PAGE_INK: Ink = { text: BLACK, invisible: false, back: [255, 255, 255], link: [0, 0, 238], hiddenBy: null, boxHiddenBy: null, hasStroke: false, size: 16, tinyBy: null };
+const PAGE_INK: Ink = { text: BLACK, invisible: false, back: [255, 255, 255], link: [0, 0, 238], hiddenBy: null, boxHiddenBy: null, hasStroke: false, opacity: 1, scale: 1, isFlex: false, size: 16, tinyBy: null };
 /** Browser defaults that do not inherit from the page. */
 const CONTROL: Pick<Ink, "text" | "back"> = { text: BLACK, back: [239, 239, 239] };
 const CONTROL_SIZE = 13.3;
 const CONTROL_TAGS = new Set(["button", "input", "select", "textarea"]);
 
-function inkOf(el: DomElement, style: Style, outer: Ink, isRevealed: boolean): Ink {
-  let ink: Ink = outer;
+function inkOf(el: DomElement, style: Style, outer: Ink, revealed: ReadonlySet<string>): Ink {
+  let ink: Ink = outer.isFlex ? { ...outer, isFlex: false } : outer;
+  if (style.get("display")?.value.includes("flex")) ink = { ...ink, isFlex: true };
+  const share = (name: string) => (revealed.has(name) ? 1 : fraction(style.get(name)?.value ?? ""));
+  if (share("opacity") < 1) ink = { ...ink, opacity: ink.opacity * share("opacity") };
+  const scale = (revealed.has("transform") ? 1 : scaleOf(style.get("transform")?.value ?? "")) * (share("scale") || 1);
+  if (scale !== 1) ink = { ...ink, scale: ink.scale * scale };
   const visibility = declared(style.get("visibility"));
-  if (visibility !== undefined) ink = { ...ink, hiddenBy: /^(?:hidden|collapse)$/.test(visibility) && !isRevealed ? because(style, "visibility") : null };
+  if (visibility !== undefined) ink = { ...ink, hiddenBy: /^(?:hidden|collapse)$/.test(visibility) && !revealed.has("visibility") ? because(style, "visibility") : null };
   const writtenSize = style.get("font-size")?.value;
   const size = writtenSize === undefined && CONTROL_TAGS.has(el.tagName) ? CONTROL_SIZE : fontSize(writtenSize, outer.size);
   if (size !== outer.size) ink = { ...ink, size, tinyBy: size !== null && size <= 1 ? because(style, "font-size") : null };
@@ -302,7 +326,8 @@ function blend([r, g, b, alpha]: Rgba, behind: Rgb | null): Rgb | null {
   return [mix(r, behind[0]), mix(g, behind[1]), mix(b, behind[2])];
 }
 
-function isUnseen({ text, invisible, back, hiddenBy, boxHiddenBy, tinyBy }: Ink): boolean {
+function isUnseen({ text, invisible, back, hiddenBy, boxHiddenBy, tinyBy, opacity, scale }: Ink): boolean {
+  if (opacity < MIN_OPACITY || scale < MIN_SCALE) return true;
   if (invisible || boxHiddenBy !== null || hiddenBy !== null || tinyBy !== null) return true;
   if (text === null || back === null) return false;
   const [light, dark] = [luminance(text), luminance(back)].sort((a, b) => b - a) as [number, number];

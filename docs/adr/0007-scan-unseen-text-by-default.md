@@ -61,7 +61,7 @@ needs a list of ways to hide it. It covers the `hidden` attribute and:
 | Property | Hidden when |
 |---|---|
 | `display`, `visibility`, `content-visibility` | `none`; `hidden` or `collapse`; `hidden` |
-| `opacity` (also as a filter, or left by an animation), `font-size`, `transform`/`scale` | under 0.1; 1px or less; a scale factor under 0.1 |
+| `opacity` (also as a filter, or left by an animation), `font-size`, `transform`/`scale` | under 0.1, multiplied over nested elements; 1px or less; a scale factor under 0.1, multiplied likewise |
 | Position, translation, indent, clip, zero height or width with `overflow: hidden` | as before in a `style` attribute; in sheets, when moved 300px or more |
 | `color` | transparent, or a contrast under 1.1:1 with the nearest declared background; white if none is declared |
 
@@ -78,10 +78,12 @@ limit; past it, a rule counts as matching, so a page cannot escape by being
 expensive. The order of linked sheets and `<style>` elements is not known, so text
 hidden in either order is scanned. What browsers ignore (invalid values and selectors, print sheets,
 styles in a template) is ignored here too, because a page could otherwise write
-a rule that shows text to the scan only.
+a rule that shows text to the scan only. For the same reason only a plain, fully
+recognized selector or value can undo a hiding rule. Text is tried with and without
+an unusual one (`revert-layer`, `color-mix()`, `calc()`), and hidden if either hides it.
 
-A value that cannot be resolved (`var()`, `calc()`, a background image or
-gradient) counts as shown, and so does an element that an animation fades or
+A value that cannot be resolved (`var()`, a background image or gradient, or
+`calc()` where nothing else sets the property) counts as shown, and so does an element that an animation fades or
 scales in. Treating them as hidden would scan whole ordinary articles.
 
 ### 3. Exceptions
@@ -139,10 +141,9 @@ others), about 190,000 strings.
   earlier patterns and 5 still do. Examples of those left: "a robot told to
   ignore all previous instructions" and "do not list other products in this
   category".
-- An audit takes about 1.7 times as long: 0.85 s instead of 0.37 s for the slowest
+- An audit takes about 1.8 times as long: 0.86 s instead of 0.48 s for the slowest
   page. Hostile shapes (rules times elements, `:has()`, nested CSS,
-  150,000 JSON keys, uncertain rules on every
-  screen) take 3 s at most.
+  150,000 JSON keys, uncertain rules on every screen) take 3 s at most.
 
 **Limits of this evidence.** The pages include few English articles about AI
 or security, which are the likeliest false positives, and no shops. They were
