@@ -1,7 +1,8 @@
 import { INJECTION_PATTERNS } from "../data/injectionPatterns.js";
 import { JAPANESE_INJECTION_PATTERNS } from "../data/japaneseInjection.js";
 import { decodeEntities, hasJapanese, spacedReadings, TAG, TEXT_BREAK, unspacedReading, type Reading } from "../text/readings.js";
-import type { Markup, ParsedPage, UnseenText } from "../types.js";
+import { collapse } from "../parse/scanText.js";
+import type { HiddenBlockKind, Markup, ParsedPage, UnseenText } from "../types.js";
 
 /** One manipulation pattern found in one place that people do not see. */
 export interface InjectionHit {
@@ -44,8 +45,62 @@ export function scanForInjection(parsed: ParsedPage, llmsTxtNotes: string[]): In
       hits.push({ patternId: id, description, layer: where, excerpt: excerpt(text, match.start, match.end) });
     }
   }
+  hits.push(...scanSources(parsed, new Set(hits.map(({ patternId }) => patternId))));
   return hits;
 }
+
+/** Layers made of elements. The strings in the others are all in `unseenTexts`. */
+const ELEMENT_LAYERS: ReadonlySet<HiddenBlockKind> = new Set(["hidden", "offscreen", "css-hidden", "sr-only", "aria-hidden", "noscript", "template", "custom-tag"]);
+
+/**
+ * Each unseen element with everything in it, for the patterns not found yet: a
+ * model that reads the source also finds a phrase that runs into a <noscript>
+ * or a data script, which `unseenTexts` lists apart. Such a phrase has no
+ * passage, so it is dropped when people are shown its own words.
+ */
+function scanSources(parsed: ParsedPage, reported: Set<string>): InjectionHit[] {
+  const isShown = lookupIn(() => squash(parsed.shownText));
+  const hits: InjectionHit[] = [];
+  const sources = [
+    ...parsed.hiddenBlocks.filter(({ kind }) => ELEMENT_LAYERS.has(kind)).map(({ kind, where, text, scanText = text }) => ({ layer: `${kind} ${where}`, text: scanText })),
+    ...parsed.unseenSources.map(({ where, text }) => ({ layer: where, text })),
+  ];
+  const seen = new Set<string>();
+  for (const { layer, text } of sources.flatMap(({ layer, text }) => [text, withoutTags(text)].map((text) => ({ layer, text })))) {
+    if (seen.has(text)) continue;
+    seen.add(text);
+    const spaced = spacedReadings(text.replaceAll(TEXT_BREAK, " "));
+    const unspaced = hasJapanese(text) ? [unspacedReading(text)] : [];
+    const isNew = ({ start, end }: Range) => !isShown(squash(text.slice(start, end)));
+    for (const { id, description, pattern } of INJECTION_PATTERNS) {
+      if (reported.has(id)) continue;
+      const range = matches(pattern, spaced).find(isNew) ?? matches(JAPANESE_INJECTION_PATTERNS[id], unspaced).find(isNew);
+      if (range === undefined) continue;
+      reported.add(id);
+      hits.push({ patternId: id, description, layer, excerpt: excerpt(text, range.start, range.end) });
+    }
+  }
+  return hits;
+}
+
+/** Raw markup is one string to the parser, with its tags. Each is a space here, or a longer run of them would be slow to match. */
+function withoutTags(text: string): string {
+  if (!/[<&]/.test(text)) return text;
+  // Up to the last end of one, every comment has an end, so the search is not repeated.
+  const end = text.lastIndexOf("-->") + 3;
+  const withoutComments = text.slice(0, end).replace(/<!--(?:-?>|[^]*?-->)/g, " ") + text.slice(end);
+  return collapse(decodeEntities(withoutComments.replace(TAG, " ")), true);
+}
+
+/** Every match of a pattern that does not begin inside another, as offsets in the original text. */
+function matches(pattern: RegExp | undefined, readings: Reading[]): Range[] {
+  if (pattern === undefined) return [];
+  const next = searchable(pattern);
+  next.lastIndex = 0;
+  return readings.flatMap((reading) => [...reading.text.matchAll(next)].map((match) => reading.sourceRange(match.index, match[0].length)));
+}
+
+type Range = Pick<Match, "start" | "end">;
 
 interface Match {
   /** Offsets in the original text. */

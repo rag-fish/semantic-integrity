@@ -46,7 +46,7 @@ export function parsePage(html: string, options: ParseOptions = {}): ParsedPage 
   const linked = options.stylesheets ?? [];
   // Reads the page as it was sent, so it comes before every change below.
   const { sheets, hasUnread } = pageSheets($, linked, options.pageUrl);
-  const { unseen, shown } = collectPageText($, sheets, { hasUnreadSheet: hasUnread, hiddenForLayers: hiddenBySheets($, parseCssHidingRules(sheets.filter(({ media }) => canApply(media)).map(({ css }) => css))) });
+  const { unseen, shown, sources } = collectPageText($, sheets, { hasUnreadSheet: hasUnread, hiddenForLayers: hiddenBySheets($, parseCssHidingRules(sheets.filter(({ media }) => canApply(media)).map(({ css }) => css))) });
 
   addSpaceAfter($, elements.filter(BLOCK_ELEMENTS));
   const meta = extractMeta($);
@@ -76,6 +76,7 @@ export function parsePage(html: string, options: ParseOptions = {}): ParsedPage 
     hiddenBlocks,
     unseenTexts: unseen,
     shownText: shown,
+    unseenSources: sources,
     meta,
     jsonLd,
     faqVisible,

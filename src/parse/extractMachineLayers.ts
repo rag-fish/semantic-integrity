@@ -16,6 +16,7 @@ import {
 } from "./dom.js";
 import type { HiddenByStyle } from "./hiddenStyle.js";
 import { loadHtml, newCopyBudget, type CopyBudget } from "./loadHtml.js";
+import { indexForScan } from "./scanText.js";
 import { isTabPanel } from "./tabPanels.js";
 
 /**
@@ -108,7 +109,7 @@ const MAX_REPARSE_DEPTH = 500;
  */
 const MAX_NESTED_BLOCKS = 20;
 
-type TextOf = (el: DomElement) => string;
+type TextOf = (el: DomElement) => Pick<HiddenBlock, "text" | "scanText">;
 
 const NO_CSS_RULES: CssHidingRules = { rules: [], responsiveShowClasses: new Set() };
 
@@ -129,7 +130,9 @@ export function extractHiddenBlocks(
   const cssHidden = findCssHidden(inBody, cssRules);
   const collected: Collected = new Set();
   // Collecting does not change the page text, so one text index serves every step.
-  const textOf: TextOf = indexText($);
+  const collapsed = indexText($);
+  const withBreaks = indexForScan($.root()[0]);
+  const textOf: TextOf = (el) => withScanText(collapsed(el), withBreaks(el));
   const elementBlocks = [
     ...collectStyledHidden(inBody, revealableIds(elements), cssHidden, collected, textOf),
     ...collectNonRendered($, elements, "noscript", collected, textOf, copyBudget),
@@ -288,7 +291,7 @@ function collectStyledHidden(
       insideCollected.add(el);
     }
     const chrome = CHROME_CANDIDATE_KINDS.has(kind) && inUiChrome(el);
-    blocks.push({ kind, text: textOf(el), where, ...(chrome ? { uiChrome: true } : {}) });
+    blocks.push({ kind, ...textOf(el), where, ...(chrome ? { uiChrome: true } : {}) });
   }
   return blocks;
 }
@@ -321,16 +324,16 @@ function collectNonRendered(
     if (tag === "template") unwrapTemplate(el);
     if (!withinLimit(el)) return;
     // noscript/template contents may be raw markup; re-parse to get the text.
-    const text = isDeeperThan(el, MAX_REPARSE_DEPTH) ? textOf(el) : markupText($(el).html() ?? "", copyBudget);
+    const texts = isDeeperThan(el, MAX_REPARSE_DEPTH) ? textOf(el) : markupTexts($(el).html() ?? "", copyBudget);
     collected.add(el);
-    blocks.push({ kind: tag, text, where: describe(el), ...(tag === "template" ? { uiChrome: true } : {}) });
+    blocks.push({ kind: tag, ...texts, where: describe(el), ...(tag === "template" ? { uiChrome: true } : {}) });
   });
   return blocks;
 }
 
-function markupText(html: string, copyBudget: CopyBudget): string {
+function markupTexts(html: string, copyBudget: CopyBudget): ReturnType<TextOf> {
   const root = loadHtml(html, copyBudget).root()[0];
-  return root === undefined ? "" : collapse(rawText(root));
+  return withScanText(root === undefined ? "" : collapse(rawText(root)), indexForScan(root)(root));
 }
 
 function collectAiTags(inBody: DomElement[], collected: Collected, textOf: TextOf): HiddenBlock[] {
@@ -338,7 +341,7 @@ function collectAiTags(inBody: DomElement[], collected: Collected, textOf: TextO
   const withinLimit = nestingLimit(MAX_NESTED_BLOCKS);
   return inBody
     .filter((el) => el.tagName.includes("-") && AI_TAG_NAME.test(el.tagName) && !isCollected(el) && withinLimit(el))
-    .map((el) => ({ kind: "custom-tag", text: textOf(el), where: describe(el) }));
+    .map((el) => ({ kind: "custom-tag", ...textOf(el), where: describe(el) }));
 }
 
 function collectProseScripts(elements: cheerio.Cheerio<DomElement>): HiddenBlock[] {
@@ -426,6 +429,11 @@ export function describe(el: DomElement): string {
 
 function describeCssHidden(el: DomElement, source: string): string {
   return `${describe(el)} [css ${source}, heuristic]`;
+}
+
+/** Add the scan text only where it says more than `text`: breaks, or a U+FEFF inside a word. */
+function withScanText(text: string, scanText: string): ReturnType<TextOf> {
+  return scanText === text ? { text } : { text, scanText };
 }
 
 function collapse(value: string): string {

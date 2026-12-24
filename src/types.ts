@@ -161,6 +161,11 @@ export type HiddenBlockKind =
 export interface HiddenBlock {
   kind: HiddenBlockKind;
   text: string;
+  /**
+   * What the injection scan reads, where it differs from `text`: the same text
+   * with a TEXT_BREAK between block elements, and without scripts that run.
+   */
+  scanText?: string;
   /** Short locator for the report, e.g. "div#promo". */
   where: string;
   /**
@@ -249,6 +254,11 @@ export interface ParsedPage {
    * than visibleText about hiding, and with a TEXT_BREAK between blocks.
    */
   shownText: string;
+  /**
+   * The unseen elements and pages again, each with everything in it, raw markup
+   * and data scripts included. For phrases that run over an edge inside them.
+   */
+  unseenSources: UnseenText[];
   /** Lowercased <meta> name/property → content (first occurrence wins). */
   meta: Record<string, string>;
   /** Parsed JSON-LD blocks. Untyped until validated by analyzers. */

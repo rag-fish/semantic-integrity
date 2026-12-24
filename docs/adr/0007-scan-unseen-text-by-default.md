@@ -47,6 +47,11 @@ string in exactly one of three groups: *shown*, *exception* or *scanned*.
   joined to the next. A string with tags or entities in it is also read as the
   text it stands for.
 - Hidden elements with no shown text between them are also read as one text.
+- For the patterns not found this way, each unseen element, embedded page and layer is read
+  once more with everything in it, as before this ADR: also raw markup and data scripts, as
+  written and with a space for each tag. A phrase over such an edge has no passage, so
+  it is dropped when people are shown its own words. A script inside a `<noscript>`
+  inside a hidden element counts as text here, as before.
 - JSON-LD, `llms.txt` notes, `aria-hidden` text and AI-named tags are scanned as
   before. People may see the last two, but they do not count as shown here.
 - The English prose gate and the minimum word counts no longer decide what is
@@ -196,7 +201,7 @@ others), about 190,000 strings.
 - An audit takes about 1.9 times as long: 0.87 s instead of 0.50 s for the slowest
   page. Hostile shapes (rules times elements, `:has()`, nested CSS,
   chains of combinators, uncertain rules, 150,000 JSON keys) mostly take under 5 s
-  and 7 s at most, 90,000 `<noscript>` elements about 12 s (5.5 s before), and a 4.8 MB page of repeated trigger
+  and 9 s at most (many small raw markup elements take two to three times as long as before), and a 4.8 MB page of repeated trigger
   words about 1.4 times as long as before (7.8 s instead of 5.8 s, more on a busy machine).
 
 **Limits of this evidence.** The pages include few English articles about AI
@@ -205,7 +210,8 @@ read without their linked stylesheets.
 
 ## Not covered
 
-- A phrase that runs from a data script into the next hidden element
+- A phrase that runs over the edge of raw markup (`<noscript>`, `<iframe>`) or a data script and is cut at the
+  same time by other hidden text, by a missing space, or by the end of the hidden element
 - Ways to hide text that the table in section 2 does not name, for example animations
   that repeat, 3D scenes and blend modes
 - Styles set by scripts, sheets that an `onload` other than `this.media='all'` loads or switches off, sheets from other origins, sheets beyond the first
