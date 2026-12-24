@@ -2,6 +2,7 @@ import { auditSnapshot, edgeBlockAdvisoryFor } from "../index.js";
 import { FetchError, isEdgeRefusal } from "../fetch/fetchErrors.js";
 import { fetchPageOnly, fetchSite, validateUrl, type FetchOptions, type SiteResources } from "../fetch/fetchPage.js";
 import { DEFAULT_DELAY_MS, pacer, realSleep } from "../fetch/polite.js";
+import { PageLimitError } from "../parse/loadHtml.js";
 import { looksBlocked } from "../report/renderFetchError.js";
 import type { BatchItem } from "./tally.js";
 import { UsageError } from "./usageError.js";
@@ -70,6 +71,10 @@ export async function* auditUrls(urls: URL[], options: FetchOptions = {}): Async
       }
       yield { source, urlSource: "url", result: auditSnapshot({ ...page, ...site }) };
     } catch (error) {
+      if (error instanceof PageLimitError) {
+        yield { source, error: { kind: error.kind, message: error.message, advisories: [] } };
+        continue;
+      }
       if (!(error instanceof FetchError)) throw error;
       if (error.status === 429) rateLimited.add(url.origin);
       const notes = [...error.advisories];

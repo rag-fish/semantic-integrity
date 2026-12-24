@@ -169,6 +169,9 @@ deliberately simple so its verdicts are explainable.
   refused before reading, and a streamed body is aborted as soon as it
   passes the limit. Auxiliary responses are capped too (512 KiB, stylesheets
   500 KB, UCP 64 KiB).
+- **Nesting limit:** page HTML is parsed only through `parse/loadHtml.ts`,
+  which stops at 512 open elements and throws a `PageLimitError`; the page is
+  reported as not audited (ADR-0008).
 - **Errors:** page-fetch failures surface as a `FetchError` with a kind (`dns`,
   `connection-refused`, `connection-reset`, `tls`, `timeout`, `http-status`,
   `too-large`, `network`) and a message naming the cause, instead of Node's

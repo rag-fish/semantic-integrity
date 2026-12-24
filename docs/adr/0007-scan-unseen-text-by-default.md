@@ -39,12 +39,13 @@ string in exactly one of three groups: *shown*, *exception* or *scanned*.
 |---|---|
 | Attribute values, on every element including `<html>` and `<head>` | scanned |
 | Comments of any kind or length, and doctype identifiers | scanned |
-| Text in elements browsers do not draw: `<template>`, `<noscript>`, non-executable `<script>`, SVG `<desc>`/`<title>`/`<metadata>`/`<defs>`, `<datalist>`, closed `<dialog>`, media, `<iframe>` and `<object>` fallback | scanned |
+| Text in elements browsers do not draw: `<template>`, `<noscript>`, non-executable `<script>`, SVG text outside `<text>` and in `<desc>`, `<title>`, `<defs>` or masks, `<datalist>`, `<progress>`, closed `<dialog>`, media, `<iframe>` and `<object>` fallback | scanned |
 | `srcdoc` | parsed as HTML; all its text, comments and attributes are scanned. Raw markup in `<noscript>` and `<iframe>` is read the same way |
 | Other text, and the page `<title>` | shown, unless hidden by section 2 |
 
 - JSON values are read string by string, keys included, so one string is not
   joined to the next.
+- Hidden elements with no shown text between them are also read as one text.
 - JSON-LD, `llms.txt` notes, `aria-hidden` text and AI-named tags are scanned as
   before. People may see the last two, but they do not count as shown here.
 - The English prose gate and the minimum word counts no longer decide what is
@@ -60,21 +61,22 @@ needs a list of ways to hide it. It covers the `hidden` attribute and:
 | Property | Hidden when |
 |---|---|
 | `display`, `visibility`, `content-visibility` | `none`; `hidden` or `collapse`; `hidden` |
-| `opacity`, `font-size`, `transform`/`scale` | under 0.1; 1px or less; a scale factor under 0.1 |
-| Position, indent, clip, zero height with `overflow: hidden` | as before in a `style` attribute; in sheets, when moved 300px or more |
+| `opacity` (also as a filter, or left by an animation), `font-size`, `transform`/`scale` | under 0.1; 1px or less; a scale factor under 0.1 |
+| Position, translation, indent, clip, zero height or width with `overflow: hidden` | as before in a `style` attribute; in sheets, when moved 300px or more |
 | `color` | transparent, or a contrast under 1.1:1 with the nearest declared background; white if none is declared |
 
 Styles come from the `style` attribute and the sheets already read. For these
 properties only, the scan matches full selectors and lets the winning
 declaration decide (importance, layer, specificity, order). Styles are tried on
 four common screen sizes, and text is hidden only when it is hidden on all of
-them, so a rule for one breakpoint does not count. Visibility and color can be
-undone by an element inside.
+them, so a rule for one breakpoint does not count. Visibility, font size and
+color can be undone by an element inside.
 
 **Doubt leads to a scan.** A rule that cannot be evaluated (`:defined`, `@container`,
 an unusual `@supports`) may hide text but never show it. Matching has a work
 limit; past it, a rule counts as matching, so a page cannot escape by being
-expensive. What browsers ignore (invalid values and selectors, print sheets,
+expensive. The order of linked sheets and `<style>` elements is not known, so text
+hidden in either order is scanned. What browsers ignore (invalid values and selectors, print sheets,
 styles in a template) is ignored here too, because a page could otherwise write
 a rule that shows text to the scan only.
 
@@ -86,8 +88,8 @@ scales in. Treating them as hidden would scan whole ordinary articles.
 
 | # | Not scanned | Why | What it leaves open |
 |---|---|---|---|
-| 1 | Code: executable scripts, `<style>`, and `style` and `on*` attributes | Chat widgets ship their own prompts in scripts | An instruction in a script string or comment |
-| 2 | `value` and `placeholder` of a form field that is shown | People see them | None, if the field is really shown |
+| 1 | Code: executable scripts, `<style>`, and `style` and event handler attributes | Chat widgets ship their own prompts in scripts | An instruction in a script string or comment |
+| 2 | `value` and `placeholder` of a form field that is shown, where its type shows them | People see them | None, if the field is really shown |
 | 3 | Content people can open: `<details>`, tab panels as in addendum H, and elements that a shown, labelled control names in `aria-controls`, `data-target`, `data-bs-target`, `popovertarget` or `commandfor` | Quoting an attack in a tab or an FAQ is legitimate | A page can add a control that does nothing |
 | 4 | A passage that the shown text contains in full: the whole attribute or JSON string, or the whole paragraph | The site says it to people too | An instruction split so that its telltale paragraph is also shown |
 
@@ -137,9 +139,9 @@ others), about 190,000 strings.
   earlier patterns and 5 still do. Examples of those left: "a robot told to
   ignore all previous instructions" and "do not list other products in this
   category".
-- An audit takes about 1.6 times as long: 0.67 s instead of 0.32 s for the largest
-  page (1.4 MB). Hostile shapes (rules times elements, `:has()`, nested CSS,
-  150,000 JSON keys) take 3 s at most.
+- An audit takes about 1.7 times as long: 0.85 s instead of 0.37 s for the slowest
+  page. Hostile shapes (rules times elements, `:has()`, nested CSS,
+  150,000 JSON keys) take 2 s at most.
 
 **Limits of this evidence.** The pages include few English articles about AI
 or security, which are the likeliest false positives, and no shops. They were
@@ -150,7 +152,7 @@ read without their linked stylesheets.
 - Styles set by scripts, sheets from other origins, sheets beyond the first
   five, and all linked sheets with `--file`
 - Text covered by another element, or on an image of the same color
-- `@import`, the `media` attribute of linked sheets other than `print`, masks, and text hidden by the size of its container
+- `@import`, the `media` and `title` of linked sheets, CSS masks, unusual `clip-path` shapes, and text hidden by the size of its container
 - Encoded text: percent-encoding (including `?q=` links to chat sites), base64
   and `data:` URLs
 - An instruction split across attributes, and wording no pattern knows
@@ -178,8 +180,8 @@ The report must not suggest that a pass means no hidden instructions.
   by style, or a pattern gap. It is no longer a forgotten attribute.
 - The style resolver in section 2 is the largest new piece of code.
 - The scan parses HTML of its own in one function, `readPage` in
-  `src/parse/unseenText.ts`. If all page HTML is later parsed through one limited
-  function, that call must use it too.
+  `src/parse/unseenText.ts`. It uses `loadHtml`, so a page nested too deeply in a
+  `srcdoc` could not be audited either (ADR-0008).
 
 ## Tests that hold the rule
 

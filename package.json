@@ -44,7 +44,8 @@
   ],
   "dependencies": {
     "cheerio": "^1.0.0",
-    "commander": "^12.1.0"
+    "commander": "^12.1.0",
+    "parse5-htmlparser2-tree-adapter": "^7.1.0"
   },
   "devDependencies": {
     "@types/node": "^20.14.0",

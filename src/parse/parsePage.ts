@@ -1,9 +1,10 @@
-import * as cheerio from "cheerio";
+import type * as cheerio from "cheerio";
 import type { Heading, ParsedPage, RenderingHint, WebMcpSignals } from "../types.js";
 import type { StyleSheet } from "./cssCascade.js";
 import { parseCssHidingRules } from "./cssHiding.js";
 import { addSpaceAfter, allElements, BLOCK_ELEMENTS, elementsInside, indexText, rawText, removeElements, type DomElement } from "./dom.js";
 import { extractHiddenBlocks, extractMeta } from "./extractMachineLayers.js";
+import { loadHtml } from "./loadHtml.js";
 import { extractReferencePriceTexts } from "./referencePrices.js";
 import { collectPageText, withoutBreaks } from "./unseenText.js";
 
@@ -21,7 +22,7 @@ export interface ParseOptions {
 }
 
 export function parsePage(html: string, options: ParseOptions = {}): ParsedPage {
-  const $ = cheerio.load(withoutBreaks(html));
+  const $ = loadHtml(withoutBreaks(html));
   const elements = allElements($);
 
   const title = textOrNull(elements.filter("head > title").first().text());

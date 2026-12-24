@@ -1,10 +1,11 @@
-import * as cheerio from "cheerio";
+import type * as cheerio from "cheerio";
 import { TEXT_BREAK } from "../text/readings.js";
 import type { UnseenText } from "../types.js";
 import { resolveStyles, type StyleSheet } from "./cssCascade.js";
 import { BREAKING_TAGS, elementsInside, indexTextWithBreaks, isElement, isParent, rawText, type DomElement, type DomNode } from "./dom.js";
 import { AI_TAG_NAME, describe, hiddenKind } from "./extractMachineLayers.js";
 import { judgeStyles, type HiddenByStyle } from "./hiddenStyle.js";
+import { loadHtml } from "./loadHtml.js";
 import { findOpenable } from "./openable.js";
 import { isTabPanel } from "./tabPanels.js";
 
@@ -249,7 +250,7 @@ class Collector {
   private readPage(where: () => string, html: string, pageDepth: number): void {
     const text = withoutBreaks(html);
     if (text.trim().length < MIN_LENGTH) return;
-    const root = pageDepth < MAX_PAGE_DEPTH && /[<&]/.test(text) ? cheerio.load(text).root()[0] : undefined;
+    const root = pageDepth < MAX_PAGE_DEPTH && /[<&]/.test(text) ? loadHtml(text).root()[0] : undefined;
     if (root === undefined) {
       this.add(where, collapse(text));
       return;

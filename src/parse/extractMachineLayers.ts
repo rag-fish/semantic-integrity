@@ -1,4 +1,4 @@
-import * as cheerio from "cheerio";
+import type * as cheerio from "cheerio";
 import type { HiddenBlock, HiddenBlockKind } from "../types.js";
 import { isProse } from "../text/prose.js";
 import type { CssHidingRules, HidingRule } from "./cssHiding.js";
@@ -14,6 +14,7 @@ import {
   unwrapTemplate,
   type DomElement,
 } from "./dom.js";
+import { loadHtml } from "./loadHtml.js";
 import { isTabPanel } from "./tabPanels.js";
 
 /**
@@ -313,7 +314,7 @@ function collectNonRendered(
 }
 
 function markupText(html: string): string {
-  const root = cheerio.load(html).root()[0];
+  const root = loadHtml(html).root()[0];
   return root === undefined ? "" : collapse(rawText(root));
 }
 

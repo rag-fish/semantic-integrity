@@ -43,6 +43,12 @@ own `schemaVersion` (see `docs/json-output.md`).
   `content-visibility: hidden` and hiding by any but the simplest CSS selectors.
   Class names such as `menu` and links to an element's id no longer exempt it.
   Layers, claims and the machine-only ratio do not change.
+- **Nesting limit**: a small page with very deep nesting (500 KB of 100,000
+  `<div>`s) hung the audit. HTML nested more than 512 elements deep, about where
+  browsers stop too, is now reported as "could not be audited": exit 2, `ERROR`
+  in a batch, `error.kind: "too-deep"` in JSONL (`schemaVersion` 2.4.0). Library
+  callers get a `PageLimitError`. `parse5-htmlparser2-tree-adapter`, which
+  cheerio already installs, is now a direct dependency (ADR-0008).
 
 ### Fixed
 - **False injection findings** (ADR-0007): a hidden passage that the visible text

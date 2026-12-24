@@ -2,6 +2,7 @@ import { readFileSync, statSync } from "node:fs";
 import { auditSnapshot } from "../index.js";
 import { canonicalUrl, localSnapshot, type LocalPageUrl, type LocalSiteFiles } from "../localSnapshot.js";
 import { decodeHtml } from "../parse/decodeHtml.js";
+import { PageLimitError } from "../parse/loadHtml.js";
 import type { PageFile } from "./collectFiles.js";
 import type { BatchItem } from "./tally.js";
 import { urlForFile } from "./urlForFile.js";
@@ -40,7 +41,8 @@ export function* auditFiles(files: PageFile[], options: FileBatchOptions): Gener
       const result = auditSnapshot(localSnapshot(html, pageUrl.url, options.site));
       yield { source: file.path, urlSource: pageUrl.source, result };
     } catch (error) {
-      yield fileError(file.path, "io", error instanceof Error ? error.message : String(error));
+      const kind = error instanceof PageLimitError ? error.kind : "io";
+      yield fileError(file.path, kind, error instanceof Error ? error.message : String(error));
     }
   }
 }
