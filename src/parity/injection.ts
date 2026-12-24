@@ -69,14 +69,14 @@ function scanSources(parsed: ParsedPage, reported: Set<string>): InjectionHit[] 
   ];
   // A text that was read as a whole before has nothing new.
   const seen = new Set(parsed.unseenTexts.filter(({ seams, source }) => seams === undefined && source === undefined).map(({ text }) => text));
-  for (const { layer, text, cut } of sources.flatMap(readTwice)) {
+  for (const { layer, text, cut } of sources.flatMap(readings)) {
     if (seen.has(text)) continue;
     seen.add(text);
     // What rules a match out may be left out there. The text around has both.
     const isAtCut = ({ start, end }: Range) => cut !== undefined && end > cut - CUT_CONTEXT && start < cut + GAP.length + CUT_CONTEXT;
     const spaced = spacedReadings(text.replaceAll(TEXT_BREAK, " "));
     const unspaced = hasJapanese(text) ? [unspacedReading(text)] : [];
-    const isNew = ({ start, end }: Range) => !isAtCut({ start, end }) && !isShown(squash(text.slice(start, end))) && !isShown(squash(withoutTags(text.slice(start, end))));
+    const isNew = ({ start, end }: Range) => !isAtCut({ start, end }) && !isShown(squash(text.slice(start, end))) && !isShown(squash(withoutTags(withoutComments(text.slice(start, end)))));
     for (const { id, description, pattern } of INJECTION_PATTERNS) {
       if (reported.has(id)) continue;
       const range = matches(pattern, spaced).find(isNew) ?? matches(JAPANESE_INJECTION_PATTERNS[id], unspaced).find(isNew);
@@ -95,21 +95,25 @@ interface Source {
   cut: number | undefined;
 }
 
-/** As written, and with a space for each tag. */
-function readTwice({ layer, text, cut }: Source): Source[] {
-  return [
-    { layer, text, cut },
-    { layer, text: withoutTags(text), cut: cut === undefined ? undefined : withoutTags(text.slice(0, cut)).length },
-  ];
+/** As written, and with a space for each tag and comment; what comments say is read a third time, because their marks can be text. */
+function readings({ layer, text, cut }: Source): Source[] {
+  const changes = [(part: string) => part, (part: string) => withoutTags(withoutComments(part)), ...(text.includes("<!--") ? [(part: string) => withoutTags(part.replace(/<!--|-->/g, " "))] : [])];
+  return changes.map((change) => {
+    if (cut === undefined) return { layer, text: change(text), cut };
+    const start = change(text.slice(0, cut));
+    return { layer, text: `${start}${GAP}${change(text.slice(cut + GAP.length))}`, cut: start.length };
+  });
 }
 
 /** Raw markup is one string to the parser, with its tags. Each is a space here, or a longer run of them would be slow to match. */
 function withoutTags(text: string): string {
-  if (!/[<&]/.test(text)) return text;
+  return /[<&]/.test(text) ? collapse(decodeEntities(text.replace(TAG, " ")), true) : text;
+}
+
+function withoutComments(text: string): string {
   // Up to the last end of one, every comment has an end, so the search is not repeated.
   const end = text.lastIndexOf("-->") + 3;
-  const withoutComments = text.slice(0, end).replace(/<!--(?:-?>|[^]*?-->)/g, " ") + text.slice(end);
-  return collapse(decodeEntities(withoutComments.replace(TAG, " ")), true);
+  return text.slice(0, end).replace(/<!--(?:-?>|[^]*?-->)/g, " ") + text.slice(end);
 }
 
 /** Every match of a pattern that does not begin inside another, as offsets in the original text. */

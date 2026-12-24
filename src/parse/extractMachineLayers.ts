@@ -272,6 +272,7 @@ function collectStyledHidden(
   const blocks: HiddenBlock[] = [];
   const inUiChrome = selfOrAncestor(isUiChrome);
   const withinLimit = nestingLimit(MAX_NESTED_BLOCKS);
+  const isOutermost = nestingLimit(1);
   // Document order: a parent is decided before its children.
   const insideCollected = new Set<unknown>();
   for (const el of inBody) {
@@ -292,7 +293,7 @@ function collectStyledHidden(
       insideCollected.add(el);
     }
     const chrome = CHROME_CANDIDATE_KINDS.has(kind) && inUiChrome(el);
-    blocks.push({ kind, ...textOf(el), where, ...(chrome ? { uiChrome: true } : {}) });
+    blocks.push({ kind, ...(isOutermost(el) ? textOf(el) : withEndsOnly(textOf(el))), where, ...(chrome ? { uiChrome: true } : {}) });
   }
   return blocks;
 }
