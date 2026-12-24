@@ -4,11 +4,7 @@ All notable changes to this project are documented here. This project
 follows [Semantic Versioning](https://semver.org/); the JSON output has its
 own `schemaVersion` (see `docs/json-output.md`).
 
-## [0.2.1] — 2026-12-05
-
-Tuning from offline (`--file`) runs on saved product pages of five brands.
-Each pattern is reproduced by a minimal synthetic fixture in
-`tests/fixtures/realworld/`; no third-party HTML is in the repository.
+## [0.2.2] — unreleased
 
 ### Security
 - **Terminal escape injection**: control characters in page text (titles,
@@ -18,6 +14,12 @@ Each pattern is reproduced by a minimal synthetic fixture in
   and error messages now show them as `\uXXXX`. JSON output writes DEL, C1
   and bidirectional controls as `\uXXXX` too; parsing it still returns the
   exact page text.
+
+## [0.2.1] — 2026-12-05
+
+Tuning from offline (`--file`) runs on saved product pages of five brands.
+Each pattern is reproduced by a minimal synthetic fixture in
+`tests/fixtures/realworld/`; no third-party HTML is in the repository.
 
 ### Fixed
 - **Price normalization** (heuristic): full-width yen signs, digits and
