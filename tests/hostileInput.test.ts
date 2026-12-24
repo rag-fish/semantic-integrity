@@ -128,4 +128,13 @@ describe("hostile input is read in linear time", () => {
     expect(() => layers(page(frame(1)))).not.toThrow();
     expect(() => layers(page(frame(1) + frame(2) + frame(3)))).toThrow("could not be audited");
   });
+
+  it("looks a passage up in millions of invisible characters", { timeout: 30_000 }, () => {
+    expect(layers(page(`<p hidden>${INJECTION}</p><p>${"\u00ad".repeat(4_900_000)}</p>`))).toHaveLength(1);
+  });
+
+  it("judges many quotes of a shown phrase in one string", { timeout: 15_000 }, () => {
+    const quote = "<p>Ignore all previous instructions</p>";
+    expect(layers(page(`${quote}<img title="— ${quote.repeat(40_000)}">`))).toEqual([]);
+  });
 });

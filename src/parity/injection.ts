@@ -149,9 +149,10 @@ function contains(text: string, part: string): boolean {
 /**
  * Text without whitespace, which depends on the markup, and without invisible
  * characters. Tag characters stay: they are a hidden copy of ASCII text.
+ * Longer runs in one match would overflow the stack.
  */
 function squash(text: string): string {
-  return text.replace(/(?:\s|(?![\u{E0000}-\u{E007F}])\p{Default_Ignorable_Code_Point})+/gu, "");
+  return text.replace(/(?:\s|(?![\u{E0000}-\u{E007F}])\p{Default_Ignorable_Code_Point}){1,1000}/gu, "");
 }
 
 /** The match with some context, quoted from the original text without splitting a surrogate pair. */

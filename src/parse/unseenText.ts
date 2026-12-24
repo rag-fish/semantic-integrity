@@ -111,8 +111,10 @@ class Collector {
   }
 
   /** A string as written, and as the HTML it may be: without tags, which can stand in the middle of a phrase, and entities. */
-  private addString(where: string | (() => string), written: string): void {
-    const text = collapse(written);
+  private addString(where: string | (() => string), written: string, isInJson = false): void {
+    // In JSON, a paragraph of Markdown is a passage of its own. The marks between them are as long as the spaces in the text.
+    const marked = (isInJson ? written.split(/\n\s*\n/) : [written]).map((paragraph) => collapse(paragraph)).filter(Boolean).join(TEXT_BREAK);
+    const text = marked.replaceAll(TEXT_BREAK, " ");
     const asWritten: Markup = { breaks: [], tags: [], isHtml: true };
     const plain: Markup = { breaks: [], tags: [], isHtml: false };
     const parts: string[] = [];
@@ -124,9 +126,21 @@ class Collector {
       length += collapsed.length;
       endsInSpace = collapsed.endsWith(" ");
     };
+    const appendUpTo = (end: number) => {
+      for (const [index, paragraph] of marked.slice(copied, end).split(TEXT_BREAK).entries()) {
+        if (index > 0) {
+          asWritten.breaks.push(copied);
+          plain.breaks.push(length);
+          append(" ");
+          copied += 1;
+        }
+        append(decodeEntities(paragraph));
+        copied += paragraph.length;
+      }
+    };
     for (const { 0: tag, 1: name = "", index } of text.matchAll(TAG)) {
       const isBreaking = BREAKING_TAGS.has(name.toLowerCase());
-      append(decodeEntities(text.slice(copied, index)));
+      appendUpTo(index);
       if (isBreaking) {
         asWritten.breaks.push(index);
         plain.breaks.push(length);
@@ -136,9 +150,9 @@ class Collector {
       const isBare = /^<\/?[a-z\d]+ ?\/?>$/i.test(tag) && (isBreaking || FORMATTING.test(name));
       if (!isBare) asWritten.tags.push({ start: index, end: copied });
     }
-    if (copied === 0 && !ENTITY.test(text)) return this.add(where, text);
+    if (copied === 0 && marked === text && !ENTITY.test(text)) return this.add(where, text);
+    appendUpTo(text.length);
     this.add(where, text, asWritten);
-    append(decodeEntities(text.slice(copied)));
     this.add(where, parts.join(""), plain);
   }
 
@@ -331,7 +345,7 @@ class Collector {
   /** JSON is read string by string, keys included, so that separate strings do not form a sentence. A string can hold JSON again. */
   private addData(where: () => string, value: string, depth = 0): void {
     const strings = depth < MAX_JSON_DEPTH ? jsonStrings(value) : null;
-    if (strings === null) this.addString(where, value);
+    if (strings === null) this.addString(where, value, depth > 0);
     else for (const text of strings) this.addData(where, text, depth + 1);
   }
 
