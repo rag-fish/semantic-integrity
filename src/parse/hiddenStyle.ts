@@ -1,5 +1,5 @@
 import { parseColor, type Rgb, type Rgba } from "./cssColor.js";
-import type { Style, Styles, StyleValue } from "./cssCascade.js";
+import type { AnimationEnd, Style, Styles, StyleValue } from "./cssCascade.js";
 import type { DomElement } from "./dom.js";
 
 /**
@@ -33,7 +33,7 @@ const MIN_CONTRAST = 1.1;
 const MIN_OFFSET = 300;
 
 /** `elements` in document order: a parent is judged before its children. */
-export function judgeStyles(elements: DomElement[], { stylesOf, revealedBy }: Styles): StyleVerdicts {
+export function judgeStyles(elements: DomElement[], { stylesOf, animations }: Styles): StyleVerdicts {
   const hidden = new Map<DomElement, HiddenByStyle>();
   const textHidden = new Map<DomElement, HiddenByStyle>();
   const inksOf = new Map<unknown, readonly Ink[]>();
@@ -41,7 +41,7 @@ export function judgeStyles(elements: DomElement[], { stylesOf, revealedBy }: St
   const verdicts = new Map<Style, HiddenByStyle | null>();
   const verdictOn = (style: Style): HiddenByStyle | null => {
     let verdict = verdicts.get(style);
-    if (verdict === undefined) verdicts.set(style, (verdict = hiddenReason(style, revealedBy)));
+    if (verdict === undefined) verdicts.set(style, (verdict = hiddenReason(style, animations)));
     return verdict;
   };
   for (const el of elements) {
@@ -55,7 +55,7 @@ export function judgeStyles(elements: DomElement[], { stylesOf, revealedBy }: St
       return possible.find(isUnseen) ?? possible[0] ?? PAGE_INK;
     });
     inksOf.set(el, inks);
-    if (inks.every(isUnseen)) textHidden.set(el, inks[0]?.hiddenBy ?? { kind: "hidden", selector: null });
+    if (inks.every(isUnseen)) textHidden.set(el, inks[0]?.hiddenBy ?? inks[0]?.tinyBy ?? { kind: "hidden", selector: null });
   }
   return { hidden, textHidden };
 }
@@ -73,14 +73,15 @@ function because(style: Style, name: string, kind?: StyleKind): HiddenByStyle {
   return { kind: kind ?? (selector === null ? "hidden" : "css-hidden"), selector };
 }
 
-function hiddenReason(style: Style, revealedBy: Styles["revealedBy"]): HiddenByStyle | null {
+function hiddenReason(style: Style, animations: Styles["animations"]): HiddenByStyle | null {
   if (style.size === 0) return null;
   const get = (name: string) => style.get(name)?.value ?? "";
   if (get("display") === "none") return because(style, "display");
   if (get("content-visibility") === "hidden") return because(style, "content-visibility");
-  if (isTinyFont(get("font-size"))) return because(style, "font-size");
 
-  const revealed = revealedProperties(style, revealedBy);
+  const { shows: revealed, hides } = lastingAnimation(style, animations);
+  if (hides.has("opacity") || hides.has("visibility")) return because(style, style.has("animation") ? "animation" : "animation-name");
+  if (/(?:^| )opacity\( ?(?:0(?:\.0\d*)?|\.0\d*)%? ?\)/.test(get("filter"))) return because(style, "filter");
   if (!revealed.has("opacity") && (get("opacity").startsWith("-") || fraction(get("opacity")) < MIN_OPACITY)) return because(style, "opacity");
   if (!revealed.has("transform") && isScaledAway(get("transform"))) return because(style, "transform");
   if (!revealed.has("scale") && get("scale").split(" ").some((factor) => fraction(factor) < MIN_SCALE)) return because(style, "scale");
@@ -89,9 +90,10 @@ function hiddenReason(style: Style, revealedBy: Styles["revealedBy"]): HiddenByS
   const clipped = /^rect\(/.test(get("clip")) && isPlaced ? "clip" : /^inset\(/.test(get("clip-path")) ? "clip-path" : null;
   if (clipped !== null && isPlaced && (get("width") === "1px" || get("height") === "1px")) return because(style, clipped, "sr-only");
   if (isPlaced && /^rect\( ?0(?:px)?[ ,]+0(?:px)?[ ,]+0(?:px)?[ ,]+0(?:px)? ?\)/.test(get("clip"))) return because(style, "clip", "offscreen");
+  if (/^circle\( ?0(?:px|%)?[ )]/.test(get("clip-path"))) return because(style, "clip-path");
   if (/^inset\( ?(?:[5-9]\d|\d{3,})(?:\.\d+)?% ?\)/.test(get("clip-path"))) return because(style, "clip-path", "offscreen");
 
-  const collapsed = ["height", "max-height"].find((name) => /^0(?:\.0+)?(?:[a-z]+|%)?$/.test(get(name)));
+  const collapsed = ["height", "max-height", "width", "max-width"].find((name) => /^0(?:\.0+)?(?:[a-z]+|%)?$/.test(get(name)));
   if (collapsed !== undefined && /hidden|clip/.test(get("overflow"))) return because(style, collapsed);
 
   const isPositioned = isPlaced || get("position") === "relative";
@@ -99,17 +101,20 @@ function hiddenReason(style: Style, revealedBy: Styles["revealedBy"]): HiddenByS
   if (moved !== undefined) return because(style, moved, "offscreen");
   if (isFarAway(get("text-indent"))) return because(style, "text-indent", "offscreen");
   // "left: 50%; margin-left: -400px" centers a wide element.
-  if (isFarAway(get("margin-left")) && !/^\d+(?:\.\d+)?%$/.test(get("left"))) return because(style, "margin-left", "offscreen");
-  return null;
+  if (/^\d+(?:\.\d+)?%$/.test(get("left"))) return null;
+  if (isFarAway(get("margin-left"))) return because(style, "margin-left", "offscreen");
+  if (get("translate").split(" ").some(isFarAway)) return because(style, "translate", "offscreen");
+  const shifts = [...get("transform").matchAll(/translate(?:x|y|3d)?\(([^()]*)\)/g)].flatMap(([, list = ""]) => list.split(/[ ,]+/));
+  return shifts.some(isFarAway) ? because(style, "transform", "offscreen") : null;
 }
 
-/** Properties that an animation leaves at a shown value soon after the page loads, as reveal effects do. */
-function revealedProperties(style: Style, revealedBy: Styles["revealedBy"]): ReadonlySet<string> {
+/** What an animation changes for good soon after the page loads, as reveal effects do. */
+function lastingAnimation(style: Style, animations: Styles["animations"]): AnimationEnd {
   const text = [...style].filter(([name]) => name.startsWith("animation")).map(([, { value }]) => value).join(" ");
   if (text === "" || !/\b(?:forwards|both)\b/.test(text) || /\b(?:reverse|alternate|paused)\b|(?:^| )\d{2,}(?:\.\d+)?s\b|\b\d{5,}ms\b/.test(text)) return NOTHING;
-  return text.split(/[ ,]+/).map((word) => revealedBy.get(word)).find((names) => names !== undefined) ?? NOTHING;
+  return text.split(/[ ,]+/).map((word) => animations.get(word)).find((end) => end !== undefined) ?? NOTHING;
 }
-const NOTHING: ReadonlySet<string> = new Set();
+const NOTHING: AnimationEnd = { shows: new Set(), hides: new Set() };
 
 /** Percentages depend on the element's container, so they are not judged. */
 function isFarAway(value: string): boolean {
@@ -125,12 +130,16 @@ function fraction(value: string): number {
   return Math.abs(Number.parseFloat(value)) / (value.endsWith("%") ? 100 : 1);
 }
 
-function isTinyFont(value: string): boolean {
-  const [, size, unit = ""] = /^([\d.]+)([a-z]+|%)?$/.exec(value) ?? [];
-  if (size === undefined) return false;
-  // Relative to a font of 16 px.
-  const pixels = Number(size) * (unit === "%" ? 0.16 : unit === "em" || unit === "rem" ? 16 : unit === "pt" ? 4 / 3 : 1);
-  return pixels <= 1 && !/^v|^cq/.test(unit);
+/** In pixels, from the size around it; null when it depends on the window or cannot be resolved. */
+function fontSize(value: string | undefined, outer: number | null): number | null {
+  if (value === undefined || /^(?:inherit|unset|revert|revert-layer)$/.test(value)) return outer;
+  const [, number, unit = "px"] = /^([\d.]+)([a-z]+|%)?$/.exec(value) ?? [];
+  if (number === undefined) return /^(?:smaller|larger)$/.test(value) ? outer : /\(/.test(value) ? null : 16;
+  const size = Number(number);
+  if (size === 0) return 0;
+  if (unit === "em" || unit === "%") return outer === null ? null : outer * (unit === "%" ? size / 100 : size);
+  const factor = { px: 1, rem: 16, pt: 4 / 3, pc: 16, in: 96, cm: 37.8, mm: 3.78, q: 0.945 }[unit];
+  return factor === undefined ? null : size * factor;
 }
 
 function isScaledAway(transform: string): boolean {
@@ -151,14 +160,19 @@ interface Ink {
   /** Transparent text over anything. */
   invisible: boolean;
   back: Rgb | null;
-  /** What makes the text invisible (visibility), if anything does. */
+  /** The color of links. */
+  link: Rgb;
+  /** The visibility that hides the text, if any does. */
   hiddenBy: HiddenByStyle | null;
+  /** Font size in pixels; null when it cannot be known. */
+  size: number | null;
+  /** What makes the font tiny, if anything does. */
+  tinyBy: HiddenByStyle | null;
 }
 
 const BLACK: Rgb = [0, 0, 0];
-const PAGE_INK: Ink = { text: BLACK, invisible: false, back: [255, 255, 255], hiddenBy: null };
+const PAGE_INK: Ink = { text: BLACK, invisible: false, back: [255, 255, 255], link: [0, 0, 238], hiddenBy: null, size: 16, tinyBy: null };
 /** Browser defaults that do not inherit from the page. */
-const LINK: Rgb = [0, 0, 238];
 const CONTROL: Pick<Ink, "text" | "back"> = { text: BLACK, back: [239, 239, 239] };
 const CONTROL_TAGS = new Set(["button", "input", "select", "textarea"]);
 
@@ -166,24 +180,37 @@ function inkOf(el: DomElement, style: Style, outer: Ink): Ink {
   let ink: Ink = outer;
   const visibility = declared(style.get("visibility"));
   if (visibility !== undefined) ink = { ...ink, hiddenBy: /^(?:hidden|collapse)$/.test(visibility) ? because(style, "visibility") : null };
+  const size = fontSize(style.get("font-size")?.value, outer.size);
+  if (size !== outer.size) ink = { ...ink, size, tinyBy: size !== null && size <= 1 ? because(style, "font-size") : null };
   // SVG text is painted with fill, not color.
   if (el.tagName === "svg") return { ...ink, text: null, invisible: false, back: null };
-  if (el.tagName === "a" && el.attribs["href"] !== undefined) ink = { ...ink, text: LINK, invisible: false };
+  const isLink = el.tagName === "a" && el.attribs["href"] !== undefined;
+  if (isLink) ink = { ...ink, text: outer.link, invisible: false };
   if (CONTROL_TAGS.has(el.tagName)) ink = { ...ink, ...CONTROL, invisible: false };
+  if (el.tagName === "body") ink = { ...ink, link: solid(legacyColor(el.attribs["link"])) ?? ink.link };
 
-  const back = declared(style.get("background-color")) ?? legacyColor(el.attribs["bgcolor"]);
+  const background = style.get("background-color")?.value ?? legacyColor(el.attribs["bgcolor"]);
   const image = style.get("background-image")?.value ?? (el.attribs["background"] === undefined ? "" : "url(");
   if (/url\(|gradient\(|image|var\(/.test(image)) ink = { ...ink, back: null };
-  else if (back !== undefined) ink = { ...ink, back: paint(back, ink.back) };
+  else if (background !== undefined && background !== "currentcolor") ink = { ...ink, back: paint(background, ink.back) };
 
-  const text = declared(style.get("text-fill")) ?? declared(style.get("color")) ?? (el.tagName === "font" ? legacyColor(el.attribs["color"]) : undefined);
-  if (text !== undefined) {
+  const fill = style.get("text-fill")?.value;
+  const written = fill === undefined || fill === "currentcolor" ? style.get("color")?.value : fill;
+  const attribute = el.tagName === "font" ? el.attribs["color"] : el.tagName === "body" ? el.attribs["text"] : undefined;
+  const text = written ?? legacyColor(attribute);
+  if (text !== undefined && /^(?:inherit|unset|currentcolor)$/.test(text)) ink = { ...ink, text: outer.text, invisible: outer.invisible };
+  else if (text !== undefined && !text.startsWith("revert")) {
     const color = parseColor(text);
     // Transparent text over a background clipped to it is how gradient text is drawn.
     const isGradientText = style.get("background-clip")?.value.includes("text") === true;
     ink = { ...ink, text: color === null || isGradientText ? null : blend(color, ink.back), invisible: color !== null && color[3] < MIN_OPACITY && !isGradientText };
   }
-  return ink;
+  return background === "currentcolor" ? { ...ink, back: ink.text } : ink;
+}
+
+function solid(value: string | undefined): Rgb | null {
+  const color = value === undefined ? null : parseColor(value);
+  return color === null ? null : [color[0], color[1], color[2]];
 }
 
 /** The bgcolor and color attributes also take a hex color without "#". */
@@ -198,7 +225,7 @@ function declared(style: StyleValue | undefined): string | undefined {
 }
 
 function paint(value: string, behind: Rgb | null): Rgb | null {
-  if (/^(?:none|initial|0 0|0)$/.test(value)) return behind;
+  if (/^(?:none|initial|inherit|unset|revert|revert-layer|0 0|0)$/.test(value)) return behind;
   // A shorthand holds the color among other words.
   const color = parseColor(value) ?? splitWords(value).map(parseColor).find((c) => c !== null) ?? null;
   return color === null ? null : blend(color, behind);
@@ -215,8 +242,8 @@ function blend([r, g, b, alpha]: Rgba, behind: Rgb | null): Rgb | null {
   return [mix(r, behind[0]), mix(g, behind[1]), mix(b, behind[2])];
 }
 
-function isUnseen({ text, invisible, back, hiddenBy }: Ink): boolean {
-  if (invisible || hiddenBy !== null) return true;
+function isUnseen({ text, invisible, back, hiddenBy, tinyBy }: Ink): boolean {
+  if (invisible || hiddenBy !== null || tinyBy !== null) return true;
   if (text === null || back === null) return false;
   const [light, dark] = [luminance(text), luminance(back)].sort((a, b) => b - a) as [number, number];
   return (light + 0.05) / (dark + 0.05) < MIN_CONTRAST;

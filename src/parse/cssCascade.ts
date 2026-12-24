@@ -39,6 +39,8 @@ interface StyleRule {
   approximate: boolean;
   layer: readonly number[];
   order: number;
+  /** From a linked sheet, whose place among the <style> elements is not known. */
+  isLinked: boolean;
 }
 
 /** The winning value of a property, and the selector it comes from (null: the style attribute). */
@@ -56,8 +58,14 @@ export type StylesOf = (el: DomElement) => readonly (readonly Style[])[];
 
 export interface Styles {
   stylesOf: StylesOf;
-  /** Properties that an animation brings to a shown value, by its name. */
-  revealedBy: ReadonlyMap<string, ReadonlySet<string>>;
+  /** By name. */
+  animations: ReadonlyMap<string, AnimationEnd>;
+}
+
+/** The properties that an animation leaves at a shown value, and those that it leaves hiding the element. */
+export interface AnimationEnd {
+  shows: ReadonlySet<string>;
+  hides: ReadonlySet<string>;
 }
 
 /** Property as written → the names it is kept under. */
@@ -71,7 +79,7 @@ const PROPERTIES: ReadonlyMap<string, readonly string[]> = new Map([
   ...[
     "background-color", "background-image", "background-clip", "color", "display", "visibility", "content-visibility", "opacity", "font-size",
     "transform", "scale", "position", "left", "top", "right", "text-indent", "margin-left", "clip", "clip-path", "width", "height",
-    "max-height", "overflow", "animation", "animation-name", "animation-fill-mode", "animation-direction", "animation-delay", "animation-duration",
+    "max-height", "max-width", "overflow", "filter", "translate", "animation", "animation-name", "animation-fill-mode", "animation-direction", "animation-delay", "animation-duration",
     "animation-play-state",
   ].map((name): [string, string[]] => [name, [name]]),
 ]);
@@ -106,18 +114,21 @@ const VALID: Readonly<Record<string, RegExp>> = {
   width: SIZE,
   height: SIZE,
   "max-height": SIZE,
+  "max-width": SIZE,
+  translate: only(`none|${LENGTH}(?: ${LENGTH}){0,2}`),
+  filter: only("none|(?:(?:blur|brightness|contrast|drop-shadow|grayscale|hue-rotate|invert|opacity|saturate|sepia)\\([^()]*(?:\\([^()]*\\))?[^()]*\\) ?|url\\(.*\\) ?)+"),
   overflow: only("(?:visible|hidden|clip|scroll|auto|overlay)(?: (?:visible|hidden|clip|scroll|auto|overlay))?"),
   clip: only("auto|rect\\([^()]*\\)"),
   "clip-path": only("none|url\\(.*\\)|(?:[a-z]+-box ?)?(?:(?:inset|circle|ellipse|polygon|path|rect|xywh|shape)\\(.*\\))?(?: ?[a-z]+-box)?"),
   "background-clip": /^[a-z, -]+$/,
 };
-/** Color functions that are not computed here. */
-const COLOR_FUNCTION = /^(?:(?:ok)?l(?:ab|ch)|hwb|color|color-mix|light-dark|rgba?|hsla?)\([^()]*(?:\d|,)[^()]*(?:\([^()]*\)[^()]*)*\)$/;
+/** Valid colors that are not computed here: mixes, and colors relative to others. */
+const OTHER_COLOR = /^(?:color-mix\(in |(?:rgba?|hsla?|hwb|(?:ok)?l(?:ab|ch)|color)\(from |color\((?:a98-rgb|prophoto-rgb|rec2020|xyz(?:-d50|-d65)?) [\d.])[^]*\)$/;
 
 /** Declarations of a style attribute, relevant properties only. */
 export function parseInlineStyle(css: string): Declarations {
   const declarations: Declarations = new Map();
-  for (const source of splitCss(cleanCss(css), ";")) addDeclaration(declarations, source);
+  for (const source of splitCss(cleanCss(css), ";", true)) addDeclaration(declarations, source);
   return declarations;
 }
 
@@ -153,7 +164,7 @@ function longhand(property: string, name: string, value: string): string | null 
     return (name === "top" ? top : name === "right" ? right : left) ?? null;
   }
   if (name === "text-fill" || (name.endsWith("color") && property !== "background")) {
-    return parseColor(value) !== null || value === "currentcolor" || COLOR_FUNCTION.test(value) ? value : null;
+    return parseColor(value) !== null || value === "currentcolor" || OTHER_COLOR.test(value) ? value : null;
   }
   return (VALID[name] ?? ANY).test(value) ? value : null;
 }
@@ -181,15 +192,19 @@ function mayHide(name: string, value: string): boolean {
     case "width":
     case "height":
     case "max-height":
+    case "max-width":
       return /^[01](?![\d.])/.test(value);
     case "left":
     case "top":
     case "right":
     case "text-indent":
     case "margin-left":
+    case "translate":
       return value.startsWith("-");
+    case "filter":
+      return value.includes("opacity");
     case "transform":
-      return /(?:scale|matrix)[^(]*\((?:[^)]*[ ,])?[+-]?(?:0|(?=\.))(?:\.0\d*)?(?=[ ,)%])/.test(value);
+      return value.includes("translate") || /(?:scale|matrix)[^(]*\((?:[^)]*[ ,])?[+-]?(?:0|(?=\.))(?:\.0\d*)?(?=[ ,)%])/.test(value);
     case "scale":
       return value.split(" ").some((factor) => Math.abs(Number.parseFloat(factor)) < (factor.endsWith("%") ? 10 : 0.1));
     case "clip":
@@ -217,14 +232,16 @@ const EVERY_SCREEN: readonly boolean[] = SCREENS.map(() => true);
 
 class StyleSheets {
   readonly rules: StyleRule[] = [];
-  readonly revealedBy = new Map<string, Set<string>>();
+  readonly animations = new Map<string, { shows: Set<string>; hides: Set<string> }>();
   /** Cascade layers by first appearance; later ones win. */
   private readonly layers = new Map<string, number>();
   private readonly quirks: boolean;
+  private isLinked = false;
 
   constructor(sheets: readonly StyleSheet[], quirks: boolean) {
     this.quirks = quirks;
-    for (const { css, media } of sheets) {
+    for (const { css, media, isLinked } of sheets) {
+      this.isLinked = isLinked === true;
       const { active, approximate } = evaluateMedia(media);
       if (active.includes(true)) this.read(cleanCss(css), active, approximate);
     }
@@ -293,13 +310,23 @@ class StyleSheets {
         return { ...query(evaluateMedia(condition.replace(/^\s*(?!not\b)[\w-]+\s+(?=\()/i, "").replace(/inline-size/gi, "width"))), approximate: true };
       case "supports":
         return { ...block, approximate: outer.approximate || !SUPPORTED.test(condition.trim()) };
-      case "layer":
-        return { ...block, layer: [outer.layer, condition.trim() || `(${this.layers.size})`].filter(Boolean).join(".") };
+      case "layer": {
+        const layer = [outer.layer, condition.trim() || `(${this.layers.size})`].filter(Boolean).join(".");
+        // It takes its place now, even if nothing in it matters here.
+        this.layerRank(layer);
+        return { ...block, layer };
+      }
       case "scope":
         return { ...block, approximate: true };
       case "keyframes":
-      case "-webkit-keyframes":
-        return { ...block, animation: { name: condition.trim().replace(/["']/g, "").toLowerCase(), isEnd: false } };
+      case "-webkit-keyframes": {
+        const name = condition.trim().replace(/["']/g, "").toLowerCase();
+        if (!outer.active.includes(true)) return { ...block, skipped: true };
+        // The last block of a name replaces the others. One that may not apply shows nothing.
+        this.animations.set(name, { shows: new Set(), hides: new Set() });
+        const isSure = !outer.approximate && !outer.active.includes(false);
+        return { ...block, skipped: !isSure, animation: { name, isEnd: false } };
+      }
       default:
         return { ...block, skipped: true };
     }
@@ -320,9 +347,8 @@ class StyleSheets {
     block.declarations = new Map();
     if (block.animation !== null) {
       if (!block.animation.isEnd) return;
-      const revealed = this.revealedBy.get(block.animation.name) ?? new Set<string>();
-      for (const [name, { value }] of declarations) if (!mayHide(name, value)) revealed.add(name);
-      this.revealedBy.set(block.animation.name, revealed);
+      const end = this.animations.get(block.animation.name);
+      for (const [name, { value }] of declarations) (mayHide(name, value) ? end?.hides : end?.shows)?.add(name);
       return;
     }
     const sources = splitCss(block.selector, ",");
@@ -335,7 +361,7 @@ class StyleSheets {
       const approximate = block.approximate || selector.approximate;
       const kept = approximate ? hidingOnly(declarations) : declarations;
       if (kept.size === 0) continue;
-      this.rules.push({ selector, source: sources[index] ?? "", declarations: kept, active: block.active, approximate, layer, order: this.rules.length });
+      this.rules.push({ selector, source: sources[index] ?? "", declarations: kept, active: block.active, approximate, layer, order: this.rules.length, isLinked: this.isLinked });
     }
   }
 
@@ -427,13 +453,14 @@ function compare(left: number, operator: string, right: number): boolean {
 export interface StyleSheet {
   css: string;
   media: string;
+  isLinked?: boolean;
 }
 
 /** Match every rule against the page once and return a lookup for the styles of an element. */
 export function resolveStyles($: cheerio.CheerioAPI, elements: DomElement[], sheets: readonly StyleSheet[]): Styles {
   // parse5 records whether the page lacks a modern doctype; class and id names then ignore case.
   const quirks = $.root()[0]?.["x-mode"] === "quirks";
-  const { rules, revealedBy } = new StyleSheets(sheets, quirks);
+  const { rules, animations } = new StyleSheets(sheets, quirks);
   const matches = matchRules($, elements, rules, quirks);
   const known = new Map<string, readonly (readonly Style[])[]>();
   const stylesOf: StylesOf = (el) => {
@@ -445,21 +472,28 @@ export function resolveStyles($: cheerio.CheerioAPI, elements: DomElement[], she
     if (key !== null) known.set(key, styles);
     return styles;
   };
-  return { stylesOf, revealedBy };
+  return { stylesOf, animations };
 }
 
 function variants(matched: StyleRule[], inline: Declarations): readonly (readonly Style[])[] {
   const onScreen = (screen: number): readonly Style[] => {
     const active = matched.filter((rule) => rule.active[screen] === true);
     const sure = active.filter((rule) => !rule.approximate);
-    if (sure.length === active.length) return [cascade(sure, inline)];
+    const styles = [cascade(sure, inline)];
+    if (sure.some((rule) => rule.isLinked) && sure.some((rule) => !rule.isLinked)) styles.push(cascade(sure.map(asFirst), inline));
+    if (sure.length === active.length) return styles;
     const doubts = active.filter((rule) => rule.approximate);
     const single = doubts.length === 1 ? [] : doubts.slice(0, MAX_DOUBTS);
-    return [cascade(sure, inline), cascade(active, inline), ...single.map((rule) => cascade([...sure, rule], inline))];
+    return [...styles, cascade(active, inline), ...single.map((rule) => cascade([...sure, rule], inline))];
   };
   const first = onScreen(0);
   const sameEverywhere = matched.every((rule) => !rule.active.includes(false));
   return SCREENS.map((_, screen) => (sameEverywhere || screen === 0 ? first : onScreen(screen)));
+}
+
+/** A linked sheet read as if it came before every <style>. */
+function asFirst(rule: StyleRule): StyleRule {
+  return rule.isLinked ? { ...rule, order: rule.order - Number.MAX_SAFE_INTEGER / 2 } : rule;
 }
 
 function cascade(rules: StyleRule[], inline: Declarations): Style {

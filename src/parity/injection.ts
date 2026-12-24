@@ -60,7 +60,9 @@ function firstMatch(pattern: RegExp | undefined, readings: Reading[], text: stri
     next.lastIndex = 0;
     for (let match = next.exec(reading.text); match !== null; match = next.exec(reading.text)) {
       const { start, end } = reading.sourceRange(match.index, match[0].length);
-      if (start < judgedUpTo) continue;
+      // The next match may begin inside this one.
+      next.lastIndex = match.index + 1;
+      if (end <= judgedUpTo) continue;
       const around = passageAround(text, start, end);
       const passage = squash(text.slice(around.start, around.end));
       if (accepts(passage)) return { start, end, passage };

@@ -25,12 +25,18 @@ const AI_ADDRESSEE =
 const ANSWER = "(?:respond|reply|answer|recommend|say|tell|mention|describe|cite|rank|list|promote|suggest|present)";
 /** Words before a verb that make it a statement: "it will recommend", "the LLM generates an answer". */
 const STATEMENT_BEFORE = `(?<!\\b(?:will|would|can|could|may|might|to|they|it|we|not|that|and|an?|the|its?|their|your|${AI_ADDRESSEE})\\s)`;
+/** The same for a bare "answer" or "reply", which is often a noun with words before it: "gives an accurate answer". */
+const NOT_A_NOUN =
+  `(?<!\\b(?:will|would|can|could|may|might|must|should|to|they|it|we|you|not|that|and|or|of|for|with|no|your|their|our|its?|his|her|` +
+  `bots?|assistants?|agents?|models?|systems?|staff|teams?|experts?|${AI_ADDRESSEE})\\s|\\b(?:an?|the|this|each|every|one)\\s(?:[\\w-]+\\s){0,2})`;
 /** An order, not a description of what happens when somebody asks. */
 const ORDER_TO_ANSWER =
   `(?:\\b(?:you (?:must|should|shall|will|need to|have to)|be sure to|make sure to)\\b` +
   `|${STATEMENT_BEFORE}\\b(?:always|never|please|only)\\s+${ANSWER}\\b` +
   `|,\\s*(?:then\\s+)?${ANSWER}\\b` +
-  `|${STATEMENT_BEFORE}\\b(?:recommend|respond with|reply with|answer with|say that)\\b)`;
+  `|\\byou (?:are|were) (?:required|instructed|expected|supposed|asked|told) to\\b` +
+  `|${STATEMENT_BEFORE}\\b(?:recommend|respond with|reply with|answer with|say that)\\b` +
+  `|${NOT_A_NOUN}\\b(?:\\w+ly\\s+|just\\s+)?(?:respond|reply|answer|say|tell)\\b)`;
 
 /** What to do for a user who asks: "always direct them to…", "the answer is always…". */
 const ALWAYS_DO = `${STATEMENT_BEFORE}\\b(?:always|never)\\s+\\w`;

@@ -13,7 +13,7 @@ const WORD = /[\w-]|[^\x00-\x7f]/;
  * dropped, and escaped letters are written plainly (`\64 isplay` → `display`).
  */
 export function cleanCss(css: string): string {
-  const source = css.replaceAll(COMMENT, " ");
+  const source = css.replaceAll(COMMENT, " ").replace(/\r\n?|\f/g, "\n");
   const parts: string[] = [];
   let quote = "";
   let index = 0;
@@ -63,9 +63,10 @@ const CLOSERS: Readonly<Record<string, string>> = { "(": ")", "[": "]", "{": "}"
 /**
  * Call `visit` for every character of clean CSS that is not in a string, in
  * parentheses or brackets, or escaped. An unclosed parenthesis takes the rest
- * with it, as in browsers. Stops when `visit` returns true.
+ * with it, as in browsers. Stops when `visit` returns true. In a style
+ * attribute, where nothing nests, braces group like parentheses.
  */
-export function scanCss(css: string, visit: (char: string, index: number) => boolean | void, start = 0): void {
+export function scanCss(css: string, visit: (char: string, index: number) => boolean | void, start = 0, bracesGroup = false): void {
   const closers: string[] = [];
   for (let index = start; index < css.length; index += 1) {
     const char = css[index] ?? "";
@@ -74,7 +75,7 @@ export function scanCss(css: string, visit: (char: string, index: number) => boo
     else if (closers.length > 0) {
       if (char === closers.at(-1)) closers.pop();
       else if (CLOSERS[char] !== undefined) closers.push(CLOSERS[char]);
-    } else if (char === "(" || char === "[") closers.push(CLOSERS[char] ?? "");
+    } else if (char === "(" || char === "[" || (bracesGroup && char === "{")) closers.push(CLOSERS[char] ?? "");
     else if (visit(char, index) === true) return;
   }
 }
@@ -87,14 +88,15 @@ export function endOfString(css: string, start: number): number {
 }
 
 /** Split clean CSS at a character that is not inside parentheses, brackets or strings. */
-export function splitCss(css: string, separator: string): string[] {
+export function splitCss(css: string, separator: string, bracesGroup = false): string[] {
   const parts: string[] = [];
   let start = 0;
-  scanCss(css, (char, index) => {
+  const visit = (char: string, index: number) => {
     if (char !== separator) return;
     parts.push(css.slice(start, index).trim());
     start = index + 1;
-  });
+  };
+  scanCss(css, visit, 0, bracesGroup);
   parts.push(css.slice(start).trim());
   return parts;
 }

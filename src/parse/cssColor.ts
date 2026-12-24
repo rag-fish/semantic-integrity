@@ -6,7 +6,7 @@ export type Rgba = readonly [number, number, number, number];
 const MAX_KNOWN = 2_000;
 const known = new Map<string, Rgba | null>();
 
-/** Hex, rgb(), hsl() and the named colors; null for anything else. */
+/** The color as sRGB; null when it is not one, or depends on more than its text. */
 export function parseColor(value: string): Rgba | null {
   let color = known.get(value);
   if (color === undefined) {
@@ -19,21 +19,85 @@ export function parseColor(value: string): Rgba | null {
 function readColor(value: string): Rgba | null {
   const source = value.trim().toLowerCase();
   if (source === "transparent") return [0, 0, 0, 0];
-  if (source === "initial" || source === "canvastext") return [0, 0, 0, 1];
+  if (source === "initial") return [0, 0, 0, 1];
   const hex = NAMED_COLORS.get(source) ?? /^#([\da-f]{3,8})$/.exec(source)?.[1];
   if (hex !== undefined) return fromHex(hex);
-  const [, name, list = ""] = /^(rgb|hsl)a?\(([^()]*)\)$/.exec(source) ?? [];
-  if (name === undefined) return null;
-  const parts = list.split(/[\s,/]+/).filter(Boolean);
-  if (parts.length < 3 || parts.length > 4) return null;
-  const numbers = parts.map((part, index) => {
-    const number = Number.parseFloat(part);
-    if (!part.endsWith("%")) return number;
-    return name === "rgb" && index < 3 ? number * 2.55 : number / 100;
-  });
-  if (numbers.some(Number.isNaN)) return null;
-  const [a = 0, b = 0, c = 0, alpha = 1] = numbers;
-  return name === "rgb" ? [a, b, c, alpha] : [...fromHsl(a, b, c), alpha];
+  const scheme = /^light-dark\(([^()]*(?:\([^()]*\))?),/.exec(source)?.[1];
+  if (scheme !== undefined) return readColor(scheme);
+  const [, name = "", list = ""] = /^(rgba?|hsla?|hwb|(?:ok)?lab|(?:ok)?lch|color)\(([^()]*)\)$/.exec(source) ?? [];
+  const parts = list.replace("/", " ").split(/[\s,]+/).filter(Boolean);
+  const space = name === "color" ? (parts.shift() ?? "") : name.replace(/^(rgb|hsl)a$/, "$1");
+  if (parts.length < 3 || parts.length > 4 || !parts.every((part) => /^(?:none|[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:%|deg|turn|rad|grad)?)$/.test(part))) return null;
+  const read = READERS[space];
+  if (read === undefined) return null;
+  /** `whole` is what 100% stands for. */
+  const at = (index: number, whole: number) => {
+    const part = parts[index] ?? "none";
+    const number = part === "none" ? 0 : Number.parseFloat(part);
+    return part.endsWith("%") ? (number / 100) * whole : part.endsWith("turn") ? number * 360 : /[^g]rad$/.test(part) ? number * 57.3 : part.endsWith("grad") ? number * 0.9 : number;
+  };
+  const [r, g, b] = read(at).map((channel) => Math.min(255, Math.max(0, channel))) as [number, number, number];
+  return [r, g, b, parts.length === 4 ? Math.min(1, Math.max(0, at(3, 1))) : 1];
+}
+
+type Reader = (at: (index: number, whole: number) => number) => Rgb;
+
+const READERS: Readonly<Record<string, Reader>> = {
+  rgb: (at) => [at(0, 255), at(1, 255), at(2, 255)],
+  hsl: (at) => fromHsl(at(0, 360), percent(at(1, 100)), percent(at(2, 100))),
+  hwb: (at) => {
+    const [white, black] = [percent(at(1, 100)), percent(at(2, 100))];
+    if (white + black >= 1) return gray(white / (white + black));
+    return fromHsl(at(0, 360), 1, 0.5).map((channel) => channel * (1 - white - black) + white * 255) as unknown as Rgb;
+  },
+  lab: (at) => fromLab(at(0, 100), at(1, 125), at(2, 125)),
+  lch: (at) => fromLab(at(0, 100), ...polar(at(1, 150), at(2, 360))),
+  oklab: (at) => fromOklab(at(0, 1), at(1, 0.4), at(2, 0.4)),
+  oklch: (at) => fromOklab(at(0, 1), ...polar(at(1, 0.4), at(2, 360))),
+  srgb: (at) => [at(0, 1) * 255, at(1, 1) * 255, at(2, 1) * 255],
+  // Close enough to compare a text with its background.
+  "display-p3": (at) => [at(0, 1) * 255, at(1, 1) * 255, at(2, 1) * 255],
+  "srgb-linear": (at) => [toSrgb(at(0, 1)), toSrgb(at(1, 1)), toSrgb(at(2, 1))],
+};
+
+function percent(value: number): number {
+  return Math.min(1, Math.max(0, value / 100));
+}
+
+function gray(share: number): Rgb {
+  return [share * 255, share * 255, share * 255];
+}
+
+function polar(chroma: number, hue: number): [number, number] {
+  return [chroma * Math.cos((hue * Math.PI) / 180), chroma * Math.sin((hue * Math.PI) / 180)];
+}
+
+function toSrgb(linear: number): number {
+  return 255 * (linear <= 0.0031308 ? 12.92 * linear : 1.055 * linear ** (1 / 2.4) - 0.055);
+}
+
+/** CIE Lab (D50) to sRGB, by the matrices of CSS Color 4. */
+function fromLab(lightness: number, a: number, b: number): Rgb {
+  const fy = (Math.min(100, Math.max(0, lightness)) + 16) / 116;
+  const cube = (f: number) => (f ** 3 > 216 / 24389 ? f ** 3 : (116 * f - 16) / (24389 / 27));
+  const [x, y, z] = [0.96422 * cube(fy + a / 500), cube(fy), 0.82521 * cube(fy - b / 200)];
+  return [
+    toSrgb(3.1341 * x - 1.6174 * y - 0.4906 * z),
+    toSrgb(-0.9788 * x + 1.9163 * y + 0.0335 * z),
+    toSrgb(0.0719 * x - 0.229 * y + 1.4052 * z),
+  ];
+}
+
+function fromOklab(lightness: number, a: number, b: number): Rgb {
+  const light = Math.min(1, Math.max(0, lightness));
+  const l = (light + 0.3963377774 * a + 0.2158037573 * b) ** 3;
+  const m = (light - 0.1055613458 * a - 0.0638541728 * b) ** 3;
+  const s = (light - 0.0894841775 * a - 1.291485548 * b) ** 3;
+  return [
+    toSrgb(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s),
+    toSrgb(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s),
+    toSrgb(-0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s),
+  ];
 }
 
 function fromHex(digits: string): Rgba | null {
@@ -73,7 +137,11 @@ const NAMED_COLORS: ReadonlyMap<string, string> = new Map(
     "royalblue 4169e1 saddlebrown 8b4513 salmon fa8072 sandybrown f4a460 seagreen 2e8b57 seashell fff5ee sienna a0522d silver c0c0c0 " +
     "skyblue 87ceeb slateblue 6a5acd slategray 708090 slategrey 708090 snow fffafa springgreen 00ff7f steelblue 4682b4 tan d2b48c " +
     "teal 008080 thistle d8bfd8 tomato ff6347 turquoise 40e0d0 violet ee82ee wheat f5deb3 white ffffff whitesmoke f5f5f5 " +
-    "yellow ffff00 yellowgreen 9acd32"
+    "yellow ffff00 yellowgreen 9acd32 " +
+    // System colors, in a light color scheme.
+    "canvas ffffff canvastext 000000 linktext 0000ee visitedtext 551a8b activetext ff0000 buttonface efefef buttontext 000000 " +
+    "buttonborder 000000 field ffffff fieldtext 000000 highlight b5d5ff highlighttext 000000 mark ffff00 marktext 000000 graytext 808080 " +
+    "window ffffff windowtext 000000"
   )
     .match(/[a-z]+ [\da-f]{6}/g)
     ?.map((entry) => entry.split(" ") as [string, string]),

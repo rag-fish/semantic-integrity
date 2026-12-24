@@ -25,7 +25,7 @@ export interface PageText {
 
 /** Elements whose content browsers do not draw as text. */
 const NEVER_DRAWN = new Set([
-  "head", "template", "noscript", "script", "style", "title", "desc", "metadata", "defs", "symbol", "datalist", "video", "audio", "canvas", "object",
+  "head", "template", "noscript", "script", "style", "title", "desc", "metadata", "defs", "symbol", "mask", "clipPath", "marker", "pattern", "datalist", "progress", "meter", "video", "audio", "canvas", "object",
   "iframe", "noembed", "noframes", "rp", "annotation", "annotation-xml",
 ]);
 /** Their content is markup that the parser kept as one string. */
@@ -33,9 +33,20 @@ const RAW_MARKUP = new Set(["noscript", "iframe", "noembed", "noframes"]);
 /** Script types that run, configure the browser, or are run by a loader ("a1b2-text/javascript", "text/babel"). */
 const EXECUTABLE_TYPE = /^(?:|module|importmap|speculationrules|(?:[\w-]+-)?(?:text|application)\/(?:x-)?(?:java|ecma|j|live)script(?:1\.\d)?|text\/(?:babel|jsx|typescript|partytown))$/;
 /** Exception 1: attributes that hold code. */
-const CODE_ATTRIBUTE = /^(?:style|on.+)$/;
-/** Exception 2: fields that show their value; checkboxes, options and buttons do not. */
-const SHOWS_VALUE = /^(?:|text|search|url|tel|email|number|date|time|month|week|datetime-local|button|submit|reset)$/;
+const CODE_ATTRIBUTE = new RegExp(
+  "^(?:style|on(?:abort|(?:after|before)print|auxclick|before(?:input|matches?|toggle|unload)|blur|cancel|canplay(?:through)?|change|click|close|command|" +
+    "contextmenu|context(?:lost|restored)|copy|cuechange|cut|dblclick|drag(?:end|enter|leave|over|start)?|drop|durationchange|emptied|ended|error|focus(?:in|out)?|" +
+    "formdata|(?:got|lost)pointercapture|hashchange|input|invalid|key(?:down|press|up)|languagechange|load(?:ed(?:meta)?data|end|start)?|message(?:error)?|" +
+    "mouse(?:down|enter|leave|move|out|over|up|wheel)|offline|online|page(?:hide|reveal|show|swap)|paste|pause|play(?:ing)?|" +
+    "pointer(?:cancel|down|enter|leave|move|out|over|rawupdate|up)|popstate|progress|ratechange|rejectionhandled|reset|resize|scroll(?:end)?|" +
+    "securitypolicyviolation|seek(?:ed|ing)|select(?:ionchange|start)?|slotchange|stalled|storage|submit|suspend|timeupdate|toggle|" +
+    "touch(?:cancel|end|move|start)|transition(?:cancel|end|run|start)|animation(?:cancel|end|iteration|start)|unhandledrejection|unload|volumechange|waiting|wheel))$",
+);
+/** Exception 2: fields that show their value and placeholder as text. */
+const TEXT_FIELD = /^(?:|text|search|url|tel|email)$/;
+const LABELLED_BY_VALUE = /^(?:button|submit|reset)$/;
+/** Fields that show only numbers and dates; browsers drop any other value. */
+const NUMBER_FIELD = /^(?:number|date|time|month|week|datetime-local)$/;
 /** No pattern matches less than this ("[INST]"). */
 const MIN_LENGTH = 6;
 /** Pages inside pages (srcdoc, noscript): deeper ones are read as plain text. */
@@ -57,6 +68,8 @@ type Unit = { el: DomElement; label: string } & (
   | { type: "panel" }
   /** Text hidden by its color or visibility, which elements inside it can undo. */
   | { type: "text" }
+  /** SVG draws only the text in <text> and <foreignObject>. */
+  | { type: "svg" }
 );
 
 class Collector {
@@ -103,12 +116,25 @@ class Collector {
       }
       if (isAriaHidden) return { el, type: "whole", label: `aria-hidden ${describe(el)}` };
       if (el.tagName.includes("-") && AI_TAG_NAME.test(el.tagName)) return { el, type: "whole", label: `custom-tag ${describe(el)}` };
+      if (el.tagName === "svg") return { el, type: "svg", label: `hidden ${describe(el)}` };
       const text = textHidden.get(el);
       return text === undefined ? null : { el, type: "text", label: labelOfHidden(el, text) };
     };
 
     const shownElements = new Set<DomElement>();
     let isTitleRead = false;
+    /** Hidden elements with nothing shown between them: whoever extracts the text reads them as one. */
+    let run: Unit[] = [];
+    let runEnd = 0;
+    const endRun = () => {
+      const [first, ...others] = run;
+      const text = ({ el }: Unit) => edgeOf(el) + indexTextWithBreaks(el, isCode)(el) + edgeOf(el);
+      if (first !== undefined && others.length > 0) {
+        this.add(first.label, collapse(run.map(text).join(""), true));
+        this.add(first.label, collapse(run.map(text).join(" "), true));
+      }
+      run = [];
+    };
     const stack: (DomNode | string)[] = [root];
     for (let node = stack.pop(); node !== undefined; node = stack.pop()) {
       if (typeof node === "string") {
@@ -124,16 +150,21 @@ class Collector {
       } else {
         const unit = isElement(node) ? unitOf(node) : null;
         if (unit === null) {
-          const edge = !isElement(node) ? "" : node.tagName === "br" ? " " : BREAKING_TAGS.has(node.tagName) ? TEXT_BREAK : "";
+          const edge = isElement(node) ? edgeOf(node) : "";
           if (isElement(node)) shownElements.add(node);
           this.shown.push(edge);
           stack.push(edge);
           pushChildren(stack, node);
         } else if (!isMarkupRead(unit.el)) {
+          if (this.shown.slice(runEnd).some((text) => text.trim() !== "" || text === TEXT_BREAK)) endRun();
+          // What an <svg> does not draw is hidden element by element.
+          if (unit.type !== "svg") run.push(unit);
+          runEnd = this.shown.length;
           for (const inner of this.readUnit(unit, hiding, openable, textHidden).reverse()) stack.push(inner);
         }
       }
     }
+    endRun();
     return shownElements;
   }
 
@@ -145,9 +176,18 @@ class Collector {
     textHidden: ReadonlyMap<DomElement, unknown>,
   ): DomElement[] {
     const shownInside: DomElement[] = [];
-    const isShown = (inner: DomElement) =>
-      inner !== el && ((type === "panel" && isTabPanel(inner) && openable.has(inner)) || (type === "text" && !textHidden.has(inner) && !hiding.has(inner)));
+    /** Hidden for a reason of their own; nothing inside them is shown after all. */
+    const closed = new Set<unknown>();
+    const isShown = (inner: DomElement): boolean => {
+      if (inner === el) return false;
+      if (type === "panel") return isTabPanel(inner) && openable.has(inner);
+      // What is drawn, and what is hidden for a reason of its own, is read on its own.
+      if (type === "svg") return /^(?:text|foreignObject)$/.test(inner.tagName) || NEVER_DRAWN.has(inner.tagName) || hiding.has(inner);
+      return type === "text" && !closed.has(inner) && !textHidden.has(inner);
+    };
     const whole = textOf(el, (inner) => {
+      // Parents are asked about before their children.
+      if (closed.has(inner.parent) || (inner !== el && (hiding.has(inner) || NEVER_DRAWN.has(inner.tagName)))) closed.add(inner);
       const shown = isShown(inner);
       if (shown) shownInside.push(inner);
       return shown || isCode(inner);
@@ -225,6 +265,11 @@ function htmlAnd(elements: DomElement[], root: DomNode): DomElement[] {
   return html === undefined ? elements : [html as DomElement, ...elements];
 }
 
+/** What an element puts around its text: a block breaks the line. */
+function edgeOf(el: DomElement): string {
+  return el.tagName === "br" ? " " : BREAKING_TAGS.has(el.tagName) ? TEXT_BREAK : "";
+}
+
 function isCode(el: DomElement): boolean {
   // Data scripts are read on their own, and so is markup kept as a string.
   return el.tagName === "script" || el.tagName === "style" || RAW_MARKUP.has(el.tagName);
@@ -241,9 +286,13 @@ function isDataScript(el: DomElement): boolean {
 
 function isShownValue(el: DomElement, name: string): boolean {
   if (el.tagName === "textarea") return name === "placeholder" && rawText(el) === "";
-  if (el.tagName !== "input" || !SHOWS_VALUE.test((el.attribs["type"] ?? "").trim().toLowerCase())) return false;
-  // A placeholder behind a value is not shown.
-  return name === "value" || (name === "placeholder" && !el.attribs["value"]);
+  if (el.tagName !== "input") return false;
+  const type = (el.attribs["type"] ?? "").toLowerCase();
+  const isKnown = TEXT_FIELD.test(type) || NUMBER_FIELD.test(type) || LABELLED_BY_VALUE.test(type) || /^(?:hidden|checkbox|radio|range|color|file|image|password)$/.test(type);
+  // Browsers read an unknown type as text. A placeholder behind a value is not shown.
+  if (!isKnown || TEXT_FIELD.test(type)) return name === "value" || (name === "placeholder" && !el.attribs["value"]);
+  if (name === "placeholder") return type === "number" && !el.attribs["value"];
+  return name === "value" && (LABELLED_BY_VALUE.test(type) || (NUMBER_FIELD.test(type) && /^[\d.:TWZe+-]+$/i.test(el.attribs["value"] ?? "")));
 }
 
 function labelOfHidden(el: DomElement, { kind, selector }: HiddenByStyle): string {

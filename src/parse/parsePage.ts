@@ -40,7 +40,7 @@ export function parsePage(html: string, options: ParseOptions = {}): ParsedPage 
 
   const linked = options.stylesheets ?? [];
   // Reads the page as it was sent, so it comes before every change below.
-  const { unseen, shown } = collectPageText($, [...appliedStyles($), ...linked.map((css) => ({ css, media: "" }))]);
+  const { unseen, shown } = collectPageText($, [...appliedStyles($), ...linked.map((css) => ({ css, media: "", isLinked: true }))]);
 
   addSpaceAfter($, elements.filter(BLOCK_ELEMENTS));
   const meta = extractMeta($);
@@ -75,10 +75,15 @@ export function parsePage(html: string, options: ParseOptions = {}): ParsedPage 
   };
 }
 
-/** The <style> elements a browser applies: not in a <template>, and of type CSS. */
+/** The <style> elements a browser applies: not in a <template>, of type CSS, and not of an alternate style set. */
 function appliedStyles($: cheerio.CheerioAPI): StyleSheet[] {
-  return elementsInside($, "html")
+  const inPage = elementsInside($, "html");
+  // The first title names the set in use.
+  const isSheet = (el: DomElement) => el.tagName === "style" || (el.tagName === "link" && /^\s*stylesheet\s*$/i.test(el.attribs["rel"] ?? ""));
+  const preferred = inPage.find((el) => isSheet(el) && el.attribs["title"])?.attribs["title"];
+  return inPage
     .filter((el) => el.tagName === "style" && /^(?:|text\/css)$/i.test(el.attribs["type"] ?? ""))
+    .filter((el) => !el.attribs["title"] || el.attribs["title"] === preferred)
     .map((el) => ({ css: rawText(el), media: el.attribs["media"] ?? "" }));
 }
 

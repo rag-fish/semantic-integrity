@@ -22,6 +22,9 @@ export type ReadSelector = Selector | "never" | "invalid";
 
 const ID = 1e6;
 const CLASS = 1e3;
+/** cheerio accepts more: "[a!=b]" and unquoted numbers. */
+const ATTRIBUTE =
+  /^\[\s*(?:\\[^]|[\w-]|[^\x00-\x7f])+\s*(?:[~|^$*]?=\s*(?:"(?:\\[^]|[^"\\])*"|'(?:\\[^]|[^'\\])*'|-?(?:\\[^]|[a-z_]|[^\x00-\x7f])(?:\\[^]|[\w-]|[^\x00-\x7f])*)\s*(?:\s[is]\s*)?)?\]$/i;
 /** Deeper parentheses are not evaluated. */
 const MAX_DEPTH = 8;
 
@@ -109,7 +112,8 @@ export function readSelector(source: string, quirks: boolean, depth = 0): ReadSe
     } else if (char === "[") {
       let end = index + 1;
       while (end < css.length && css[end] !== "]") end = /["']/.test(css[end] ?? "") ? endOfString(css, end) + 1 : end + (css[end] === "\\" ? 2 : 1);
-      if (!addPart(css.slice(index, end + 1))) return "invalid";
+      const attribute = css.slice(index, end + 1);
+      if (!ATTRIBUTE.test(attribute) || !addPart(attribute)) return "invalid";
       isSimple = false;
       specificity += CLASS;
       index = end + 1;
