@@ -73,7 +73,12 @@ them, so a rule for one breakpoint does not count. Visibility, font size and
 color can be undone by an element inside.
 
 Sizes and transforms do not count on inline elements, nor sizes on table cells:
-browsers ignore them there.
+browsers ignore them there. In an SVG, sizes are in units of the drawing: they
+are judged in pixels, after its `viewBox` and scales (1.6px or less is hidden; a
+drawing that states no size is taken to be 1,000px wide). Transparent text over a background clipped to it, on
+the element or around it, shows that background. Text mixed with a declared
+background (`mix-blend-mode`: difference, exclusion, multiply, screen, darken,
+lighten) is judged by the colors that come out.
 
 **Doubt leads to a scan.** A rule that cannot be evaluated (`:defined`, `@container`,
 an unusual `@supports`) may hide text but never show it. Matching has a work
@@ -104,7 +109,7 @@ pattern, such as a quoted attack in white on a dark layer.
 
 | # | Not scanned | Why | What it leaves open |
 |---|---|---|---|
-| 1 | Code: executable scripts, `<style>`, and `style` and event handler attributes | Chat widgets ship their own prompts in scripts | An instruction in a script string or comment |
+| 1 | Code: executable scripts (also those that a page speed plugin or a cookie banner runs later), `<style>`, and `style` and event handler attributes | Chat widgets ship their own prompts in scripts | An instruction in a script string or comment |
 | 2 | `value` and `placeholder` of a form field that is shown, where its type shows them | People see them | None, if the field is really shown |
 | 3 | Content people can open: `<details>`, tab panels as in addendum H, and elements that a shown, labelled control names in `aria-controls`, `data-target`, `data-bs-target`, `popovertarget` or `commandfor` | Quoting an attack in a tab or an FAQ is legitimate | A page can add a control that does nothing |
 | 4 | A passage that the shown text contains in full: the whole attribute or JSON string, or the whole paragraph | The site says it to people too | An instruction split so that its telltale paragraph is also shown |
@@ -169,14 +174,14 @@ read without their linked stylesheets.
 ## Not covered
 
 - Ways to hide text that the table in section 2 does not name, for example animations
-  that repeat, 3D scenes and blend modes
+  that repeat, 3D scenes, other blend modes and blending inside an isolated group
 - Styles set by scripts, sheets from other origins, sheets beyond the first
   five, and all linked sheets with `--file`
 - Table cells narrowed by `table-layout: fixed`, and text clipped beside or below the padding
   that keeps a box without height open
 - Text covered by another element, or on an image of the same color
 - The visible end of a box up to 3,000px wide that is partly in view: text at its hidden end passes
-- CSS values over 1,000 characters, which are left out because reading them can be slow
+- CSS values over 1,000 characters (not counting the address in a `url()`), which are left out because reading them can be slow
 - SVG text in the color of the shape behind it, or placed outside the drawing
 - `@import`, the `media` and `title` of linked sheets, CSS masks, unusual `clip-path` shapes, and text hidden by the size of its container
 - Encoded text: percent-encoding (including `?q=` links to chat sites), base64

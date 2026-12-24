@@ -17,7 +17,7 @@ export function hasForeignSpace(text: string): boolean {
 
 /**
  * CSS without what would confuse a reader looking for structure: comments become
- * COMMENT, the address in an unquoted url() is dropped, and escaped letters are
+ * COMMENT, the address in a url() is dropped, and escaped letters are
  * written plainly (`\64 isplay` → `display`). Other escapes stay: an escaped
  * digit is not a number.
  */
@@ -27,6 +27,7 @@ export function cleanCss(css: string): string {
   let quote = "";
   let index = 0;
   let copied = 0;
+  let urlEnd: number | null = null;
   const replace = (end: number, text: string) => {
     parts.push(source.slice(copied, index), text);
     index = end;
@@ -51,14 +52,29 @@ export function cleanCss(css: string): string {
     } else if (char === "/" && source[index + 1] === "*") {
       const end = source.indexOf("*/", index + 2);
       replace(end === -1 ? source.length : end + 2, COMMENT);
-    } else if (char === "(" && /(?:^|[^\w-])url$/i.test(source.slice(Math.max(0, index - 4), index)) && !/^\(\s*["']/.test(source.slice(index, index + 50))) {
-      let end = index + 1;
-      while (end < source.length && source[end] !== ")") end += source[end] === "\\" ? 2 : 1;
-      replace(Math.min(end + 1, source.length), "(x)");
+    } else if (char === "(" && /(?:^|[^\w-])url$/i.test(source.slice(Math.max(0, index - 4), index)) && (urlEnd = endOfUrl(source, index)) !== null) {
+      replace(urlEnd, "(x)");
     } else index += 1;
   }
   parts.push(source.slice(copied), quote);
   return parts.join("");
+}
+
+/** Index after a url() that opens at `start`; null when a string in it is not all there is, or is not closed. */
+function endOfUrl(source: string, start: number): number | null {
+  let end = start + 1;
+  while (/[ \t\n]/.test(source[end] ?? "")) end += 1;
+  const quote = source[end];
+  const isQuoted = quote === '"' || quote === "'";
+  if (isQuoted) end += 1;
+  while (end < source.length && source[end] !== (isQuoted ? quote : ")")) {
+    if (isQuoted && source[end] === "\n") return null;
+    end += source[end] === "\\" ? 2 : 1;
+  }
+  if (!isQuoted) return Math.min(end + 1, source.length);
+  end += 1;
+  while (/[ \t\n]/.test(source[end] ?? "")) end += 1;
+  return source[end] === ")" ? end + 1 : null;
 }
 
 function fromCodePoint(code: number): string {

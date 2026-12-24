@@ -31,8 +31,11 @@ const NEVER_DRAWN = new Set([
 ]);
 /** Their content is markup that the parser kept as one string. */
 const RAW_MARKUP = new Set(["noscript", "iframe", "noembed", "noframes"]);
-/** Script types that run, configure the browser, or are run by a loader ("a1b2-text/javascript", "text/babel"). */
-const EXECUTABLE_TYPE = /^(?:|module|importmap|speculationrules|(?:[\w-]+-)?(?:text|application)\/(?:x-)?(?:java|ecma|j|live)script(?:1\.\d)?|text\/(?:babel|jsx|typescript|partytown))$/;
+/** Script types that run, configure the browser, or are run by a loader ("a1b2-text/javascript", "text/babel", those of page speed plugins). */
+const EXECUTABLE_TYPE = /^(?:|module|importmap|speculationrules|(?:[\w-]+-)?(?:text|application)\/(?:x-)?(?:java|ecma|j|live)script(?:1\.\d)?|text\/(?:babel|jsx|typescript|partytown|psajs|rocketscript)|(?:litespeed|nitropack)\/(?:java|inline)script|rocketlazyloadscript|pmdelayedscript)$/;
+/** Marks of cookie banners on a "text/plain" script that they run once people agree. */
+const CONSENT_ATTRIBUTE = /^data-(?:cookie-?consent|cookie-?category|category|usercentrics)$/;
+const CONSENT_CLASS = /(?:^|\s)(?:optanon-category-|_iub_cs_activate|cmplz-)/;
 /** Exception 1: attributes that hold code. */
 const CODE_ATTRIBUTE = new RegExp(
   "^(?:style|on(?:abort|(?:after|before)print|auxclick|before(?:input|matches?|toggle|unload)|blur|cancel|canplay(?:through)?|change|click|close|command|" +
@@ -72,6 +75,12 @@ type Unit = { el: DomElement; label: string } & (
   /** SVG draws only the text in <text> and <foreignObject>. */
   | { type: "svg" }
 );
+
+/** Hidden text up to the next element that is shown. */
+interface Piece {
+  label: string;
+  text: string;
+}
 
 class Collector {
   readonly unseen: UnseenText[] = [];
@@ -157,21 +166,28 @@ class Collector {
     const shownElements = new Set<DomElement>();
     let isTitleRead = false;
     /** Hidden elements with nothing shown between them: whoever extracts the text reads them as one. */
-    let run: Unit[] = [];
+    let run: Piece[] = [];
     let runEnd = 0;
     const endRun = () => {
       const [first, ...others] = run;
       if (first !== undefined && others.length > 0) {
-        const texts = run.map(({ el }) => edgeOf(el) + indexTextWithBreaks(el, isCode)(el) + edgeOf(el));
+        const texts = run.map(({ text }) => text);
         this.addJoined(first.label, texts);
         this.addJoined(first.label, texts.map((text) => `${text} `));
       }
       run = [];
     };
-    const stack: (DomNode | string)[] = [root];
+    const addToRun = (piece: Piece) => {
+      if (this.shown.slice(runEnd).some((text) => text.trim() !== "" || text === TEXT_BREAK)) endRun();
+      run.push(piece);
+      runEnd = this.shown.length;
+    };
+    const stack: (DomNode | string | Piece)[] = [root];
     for (let node = stack.pop(); node !== undefined; node = stack.pop()) {
       if (typeof node === "string") {
         this.shown.push(node);
+      } else if ("label" in node) {
+        addToRun(node);
       } else if (!isParent(node)) {
         if (node.type === "text") this.shown.push(node.data);
       } else if (isElement(node) && node.tagName === "head") {
@@ -189,11 +205,10 @@ class Collector {
           stack.push(edge);
           pushChildren(stack, node);
         } else if (!isMarkupRead(unit.el)) {
-          if (this.shown.slice(runEnd).some((text) => text.trim() !== "" || text === TEXT_BREAK)) endRun();
+          const shownInside = this.readUnit(unit, hiding, openable, textHidden);
           // What an <svg> does not draw is hidden element by element.
-          if (unit.type !== "svg") run.push(unit);
-          runEnd = this.shown.length;
-          for (const inner of this.readUnit(unit, hiding, openable, textHidden).reverse()) stack.push(inner);
+          const pieces = unit.type === "svg" ? shownInside : piecesOf(unit, new Set(shownInside));
+          for (const piece of pieces.reverse()) stack.push(piece);
         }
       }
     }
@@ -299,6 +314,32 @@ function htmlAnd(elements: DomElement[], root: DomNode): DomElement[] {
   return html === undefined ? elements : [html as DomElement, ...elements];
 }
 
+/** The text of an unseen element, and in their places the elements inside it that are shown after all. */
+function piecesOf({ el, label }: Unit, shownInside: ReadonlySet<DomElement>): (DomElement | Piece)[] {
+  const pieces: (DomElement | Piece)[] = [];
+  let texts: string[] = [];
+  const endPiece = () => {
+    if (texts.length > 0) pieces.push({ label, text: texts.join("") });
+    texts = [];
+  };
+  const stack: (DomNode | string)[] = [el];
+  for (let node = stack.pop(); node !== undefined; node = stack.pop()) {
+    if (typeof node === "string") texts.push(node);
+    else if (node.type === "text") texts.push(node.data);
+    else if (isElement(node) && shownInside.has(node)) {
+      endPiece();
+      pieces.push(node);
+    } else if (isElement(node)) {
+      const edge = edgeOf(node);
+      if (edge !== "") texts.push(edge);
+      if (edge !== "") stack.push(edge);
+      if (!isCode(node)) pushChildren(stack, node);
+    }
+  }
+  endPiece();
+  return pieces;
+}
+
 /** What an element puts around its text: a block breaks the line. */
 function edgeOf(el: DomElement): string {
   return el.tagName === "br" ? " " : BREAKING_TAGS.has(el.tagName) ? TEXT_BREAK : "";
@@ -315,7 +356,9 @@ function isMarkupRead(el: DomElement): boolean {
 
 function isDataScript(el: DomElement): boolean {
   const { type, language } = el.attribs;
-  return !EXECUTABLE_TYPE.test((type ?? (language ? `text/${language}` : "")).trim().toLowerCase());
+  const written = (type ?? (language ? `text/${language}` : "")).trim().toLowerCase();
+  if (written === "text/plain" && (CONSENT_CLASS.test(el.attribs["class"] ?? "") || Object.keys(el.attribs).some((name) => CONSENT_ATTRIBUTE.test(name)))) return false;
+  return !EXECUTABLE_TYPE.test(written);
 }
 
 function isShownValue(el: DomElement, name: string): boolean {
@@ -397,7 +440,7 @@ export function withoutBreaks(html: string): string {
   return html.replace(/\u2029|&#(?:0*8233(?!\d)|x0*2029(?![\da-f]));?/gi, "\u2028");
 }
 
-function pushChildren(stack: (DomNode | string)[], node: DomNode): void {
+function pushChildren(stack: unknown[], node: DomNode): void {
   if (!isParent(node)) return;
-  for (let index = node.children.length - 1; index >= 0; index -= 1) stack.push(node.children[index] as DomNode);
+  for (let index = node.children.length - 1; index >= 0; index -= 1) stack.push(node.children[index]);
 }

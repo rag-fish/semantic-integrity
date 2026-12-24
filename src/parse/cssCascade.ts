@@ -135,7 +135,7 @@ const PROPERTIES: ReadonlyMap<string, readonly string[]> = new Map([
     ...ANIMATION, "background-color", "background-image", "background-clip", "color", "display", "visibility", "content-visibility", "opacity",
     "font-size", "transform", "scale", "translate", "position", "left", "top", "right", "bottom", "zoom", "flex-direction", "text-indent", "margin-left", "margin-right", "margin-top", "clip", "clip-path",
     "padding-top", "padding-right", "padding-bottom", "padding-left", "float",
-    "width", "height", "max-height", "max-width", "min-height", "min-width", "flex-grow", "flex-basis", "overflow-x", "overflow-y", "filter", "fill", "fill-opacity", "stroke", "text-shadow", "color-scheme",
+    "width", "height", "max-height", "max-width", "min-height", "min-width", "flex-grow", "flex-basis", "overflow-x", "overflow-y", "filter", "fill", "fill-opacity", "stroke", "text-shadow", "color-scheme", "mix-blend-mode",
   ].map((name): [string, string[]] => [name, [name]]),
 ]);
 /** SVG attributes that work like a declaration any rule overrides. */
@@ -214,6 +214,7 @@ const PLAIN: Readonly<Record<string, RegExp>> = {
   "background-clip": only("border-box|padding-box|content-box|text"),
   "fill-opacity": only(SHARE),
   "text-stroke-width": only(`thin|medium|thick|${EXTENT}`),
+  "mix-blend-mode": only("normal|multiply|screen|overlay|darken|lighten|color-(?:dodge|burn)|(?:hard|soft)-light|difference|exclusion|hue|saturation|color|luminosity|plus-(?:lighter|darker)"),
   "color-scheme": only("normal|(?:only )?(?:light|dark)(?: only)?|light dark|dark light"),
   "animation-name": list("(?:--|-?[a-zA-Z_\\u0080-\\uffff])[\\w\\u0080-\\uffff-]*|\"[^\"]*\"|'[^']*'"),
   "animation-duration": list(TIME),
