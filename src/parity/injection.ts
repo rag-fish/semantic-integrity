@@ -122,8 +122,8 @@ function passageAround(text: string, start: number, end: number, breaks: readonl
   return { start: start === 0 ? 0 : text.lastIndexOf(TEXT_BREAK, start - 1) + 1, end: next === -1 ? text.length : next };
 }
 
-/** Marks of quotes, headings, lists, emphasis, tables and code in Markdown, with the language of the code. */
-const MARKDOWN_MARKS = /(?<!\S)(?:```[a-z]{1,20}|\d{1,9}[.)]|\[[ x]\])(?!\S)|[>#*_`~+|\u2013\u2014-]/gi;
+/** Marks of quotes, headings, lists, emphasis, tables and code in Markdown. Languages of code are named, so that no word of an instruction is taken for one. */
+const MARKDOWN_MARKS = /(?<!\S)(?:```(?:text|txt|plaintext|plain|markdown|md|bash|sh|shell|console|json|ya?ml|html|xml|css|jsx?|tsx?|javascript|typescript|python|py|http)|\d{1,9}[.)]|\[[ x]\])(?!\S)|[>#*_`~+|\u2013\u2014-]/gi;
 
 function unmarked(text: string): string {
   return squash(text.replace(MARKDOWN_MARKS, ""));

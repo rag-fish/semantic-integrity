@@ -284,10 +284,10 @@ function hiddenReason(style: Style, box: Box): HiddenByStyle | null {
   };
   // "clip" leaves the other direction visible; the other values do not.
   const cutsOff = (name: string) =>
-    /hidden|auto|scroll/.test(`${get("overflow-x")} ${get("overflow-y")}`) || get(name.endsWith("width") ? "overflow-x" : "overflow-y").includes("clip");
+    /hidden|auto|scroll|overlay/.test(`${get("overflow-x")} ${get("overflow-y")}`) || get(name.endsWith("width") ? "overflow-x" : "overflow-y").includes("clip");
   const sizes = layout === "block" ? ["height", "max-height", "width", "max-width"] : [];
-  const collapsed = sizes.find((name) => !canGrow(name) && !showsPadding(name) && /^(?:0(?:\.0+)?(?:[a-z]+|%)?|(?:0\.\d+|1)px)$/.test(get(name)));
-  if (collapsed !== undefined && (isField || cutsOff(collapsed))) return because(style, collapsed);
+  const collapsed = sizes.find((name) => (isField || cutsOff(name)) && !canGrow(name) && !showsPadding(name) && /^(?:0(?:\.0+)?(?:[a-z]+|%)?|(?:0\.\d+|1)px)$/.test(get(name)));
+  if (collapsed !== undefined) return because(style, collapsed);
 
   const least = isPlaced ? MIN_OFFSET : MIN_FLOW_OFFSET;
   // "left: -9999px; right: -9999px; margin: 0 auto" centers a box, too.
@@ -649,19 +649,39 @@ function paintSvg(ink: Ink, style: Style): Ink {
 const MIN_STROKE = 0.5;
 const MAX_SHADOWS = 10;
 
+const VARIABLE = /\bvar\(/;
+
+/** The lengths in a value whose other parts are in variables. */
+function lengthsBesideVariables(value: string): string[] {
+  return value.replace(/\bvar\(.*\)/s, " ").match(/(?<!\S)(?:thin|medium|thick|-?[\d.]+[a-z]*)(?!\S)/g) ?? [];
+}
+
+function isNear(offset: string): boolean {
+  return Math.abs(toPixels(offset)) < MIN_OFFSET;
+}
+
+function isStroke(width: string): boolean {
+  const known = VARIABLE.test(width) ? lengthsBesideVariables(width)[0] ?? "medium" : width;
+  return /^[a-z]+$/.test(known) || toPixels(known) >= MIN_STROKE;
+}
+
 /** Colors of the shadows that are near the text. */
 const nearShadows = remembered((shadows: string): (string | undefined)[] =>
-  splitCss(shadows, ",").slice(0, MAX_SHADOWS).map((shadow) => readShadow(shadow.trim())).filter((shadow) => (shadow?.offsets ?? []).every((offset) => Math.abs(toPixels(offset)) < MIN_OFFSET)).map((shadow) => shadow?.color),
+  splitCss(shadows, ",")
+    .slice(0, MAX_SHADOWS)
+    .map((shadow) => (VARIABLE.test(shadow) ? { offsets: lengthsBesideVariables(shadow), color: shadow } : readShadow(shadow.trim())))
+    .filter((shadow) => (shadow?.offsets ?? []).every(isNear))
+    .map((shadow) => shadow?.color),
 );
 
 function outlinesOf(style: Style, outer: Ink): readonly Rgb[] {
   const [width, shadow] = [declared(style.get("text-stroke-width")), declared(style.get("text-shadow"))];
   if (width === undefined && shadow === undefined) return outer.outlines;
   const colors: (string | undefined)[] = [];
-  if (width !== undefined && (/^[a-z]+$/.test(width) || toPixels(width) >= MIN_STROKE)) colors.push(style.get("text-stroke-color")?.value);
+  if (width !== undefined && isStroke(width)) colors.push(style.get("text-stroke-color")?.value);
   colors.push(...nearShadows(shadow ?? ""));
   // An unknown color counts as one that can be seen on any background.
-  if (/\bvar\(/.test(`${width} ${style.get("text-stroke-color")?.value} ${shadow}`)) colors.push("#000", "#fff");
+  if (colors.some((color) => color !== undefined && VARIABLE.test(color))) colors.push("#000", "#fff");
   return colors.map((color) => (color === undefined ? null : parseColor(color, outer.isDark))).flatMap((color) => (color === null || color[3] < 0.5 ? [] : [[color[0], color[1], color[2]] as Rgb]));
 }
 
