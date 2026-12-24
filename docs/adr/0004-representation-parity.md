@@ -230,3 +230,42 @@ For UI chrome:
 **Guard.** A chrome block with 80 or more words of prose is not treated as
 chrome: menus and carts are short or list-like, and hidden essays in
 footers are a classic cloaking pattern.
+
+## Addendum G (0.2.2): disguised and Japanese injections
+
+The injection scan matched English patterns against the text as written. The
+same instruction in Japanese, in full-width letters or with zero-width
+characters between the letters passed with 100 points.
+
+**Decision (heuristic).** The scan matches *readings* of a text
+(`src/text/readings.ts`), not only the text itself:
+
+- Unicode NFKC is applied, and invisible characters (Unicode
+  `Default_Ignorable_Code_Point`) are dropped. Another reading takes them as
+  spaces, since they can also stand between words. Tag characters (invisible
+  copies of ASCII) are decoded. The text as written is always tried first.
+- Japanese patterns (`src/data/japaneseInjection.ts`) reuse the English
+  pattern ids and run on a reading without spaces. The end of a block element
+  or JSON string is kept as a break, so separate UI strings are not joined
+  into a sentence.
+- Every reading maps back to the source, so the evidence quotes the page's
+  own characters.
+
+The prose gate for comments and `data-*` values only recognizes plain English
+words, so it dropped Japanese and disguised text before the scan. That text is
+now kept as `scanOnlyBlocks` (English patterns skip those kept only for being
+Japanese): scanned for injection, but not a layer, a claim
+or part of the ratio. Scores change only when an injection is found.
+
+**Precision.** A Japanese pattern needs an imperative, plus an AI system as
+the addressee or the site's own product as the thing to push (for "when a user
+asks", also "always recommend"). Ordinary
+sentences about chatbots, competitors, review rules, staff manuals and "the
+instructions above" are negative tests. As in English, "ignore the previous
+instructions" is flagged without either; "rules" and "guidelines" also need a
+following order.
+
+**Not covered.** Look-alike letters from other alphabets, other languages,
+invisible characters used both inside and between words of one phrase, a
+block element inside a Japanese phrase, and
+polite requests without an imperative.

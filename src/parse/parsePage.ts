@@ -1,17 +1,9 @@
 import * as cheerio from "cheerio";
 import type { Heading, ParsedPage, RenderingHint, WebMcpSignals } from "../types.js";
 import { parseCssHidingRules } from "./cssHiding.js";
-import { addSpaceAfter, allElements, indexText, rawText, removeElements, type DomElement } from "./dom.js";
+import { addSpaceAfter, allElements, BLOCK_ELEMENTS, indexText, rawText, removeElements, type DomElement } from "./dom.js";
 import { extractHiddenBlocks, extractMeta } from "./extractMachineLayers.js";
 import { extractReferencePriceTexts } from "./referencePrices.js";
-
-/**
- * Elements that break a line when rendered. cheerio's .text() concatenates
- * adjacent elements with no whitespace ("€290</p><p>In stock" → "€290In stock"),
- * which hides word boundaries from every text heuristic downstream.
- */
-const BLOCK_ELEMENTS =
-  "p, div, li, dt, dd, h1, h2, h3, h4, h5, h6, td, th, tr, br, section, article, aside, header, footer, nav, main, summary, details, blockquote, figcaption, button, label, option";
 
 /** Below this visible word count, body text is considered "thin". */
 const THIN_CONTENT_WORDS = 50;
@@ -27,7 +19,8 @@ export interface ParseOptions {
 }
 
 export function parsePage(html: string, options: ParseOptions = {}): ParsedPage {
-  const $ = cheerio.load(html);
+  // TEXT_BREAK is this parser's own marker, so a page must not be able to write it.
+  const $ = cheerio.load(html.replace(/\u2029|&#(?:0*8233(?!\d)|x0*2029(?![\da-f]));?/gi, " "));
   const elements = allElements($);
 
   const title = textOrNull(elements.filter("head > title").first().text());
@@ -50,7 +43,7 @@ export function parsePage(html: string, options: ParseOptions = {}): ParsedPage 
   // so the visible text below is what a person actually sees.
   const inlineCss = elements.filter("style").toArray().map(rawText);
   const cssRules = parseCssHidingRules([...inlineCss, ...(options.stylesheets ?? [])]);
-  const hiddenBlocks = extractHiddenBlocks($, cssRules);
+  const { hiddenBlocks, scanOnlyBlocks } = extractHiddenBlocks($, cssRules);
 
   removeElements(allElements($).filter("script, style, noscript, template"));
   const visibleElements = allElements($);
@@ -69,6 +62,7 @@ export function parsePage(html: string, options: ParseOptions = {}): ParsedPage 
     visibleText,
     referencePriceTexts,
     hiddenBlocks,
+    scanOnlyBlocks,
     meta,
     jsonLd,
     faqVisible,

@@ -154,6 +154,11 @@ export type HiddenBlockKind =
 export interface HiddenBlock {
   kind: HiddenBlockKind;
   text: string;
+  /**
+   * What the injection scan reads, where it differs from `text`: the same text
+   * with a TEXT_BREAK between block elements or JSON strings.
+   */
+  scanText?: string;
   /** Short locator for the report, e.g. "div#promo". */
   where: string;
   /**
@@ -168,6 +173,14 @@ export interface HiddenBlock {
    * in it are info at most; still scanned for injection.
    */
   uiChrome?: boolean;
+}
+
+export interface ScanOnlyBlock extends HiddenBlock {
+  /**
+   * Kept only because it contains Japanese. The English patterns skip it: they
+   * assume prose, and UI strings such as "You are now chatting with AI" are not.
+   */
+  japaneseOnly?: boolean;
 }
 
 /**
@@ -201,6 +214,12 @@ export interface ParsedPage {
    */
   referencePriceTexts: string[];
   hiddenBlocks: HiddenBlock[];
+  /**
+   * Comments and data-* values that do not pass the prose gate as written but
+   * may be readable text in disguise (full-width, zero-width) or Japanese.
+   * Scanned for injection only: never a layer, a claim or part of the ratio.
+   */
+  scanOnlyBlocks: ScanOnlyBlock[];
   /** Lowercased <meta> name/property → content (first occurrence wins). */
   meta: Record<string, string>;
   /** Parsed JSON-LD blocks. Untyped until validated by analyzers. */

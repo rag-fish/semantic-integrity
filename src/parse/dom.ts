@@ -1,4 +1,5 @@
 import type * as cheerio from "cheerio";
+import { TEXT_BREAK } from "../text/readings.js";
 
 /**
  * DOM access that stays linear in page size and never recurses (SECURITY.md:
@@ -13,6 +14,17 @@ type ChildNode = Document["children"][number];
 export type DomElement = Extract<ChildNode, { attribs: unknown }>;
 type ParentNode = Document | DomElement;
 type DomNode = Document | ChildNode;
+
+/**
+ * Elements that break a line when rendered. cheerio's .text() concatenates
+ * adjacent elements with no whitespace ("€290</p><p>In stock" → "€290In stock"),
+ * which hides word boundaries from every text heuristic downstream.
+ */
+export const BLOCK_ELEMENTS =
+  "p, div, li, dt, dd, h1, h2, h3, h4, h5, h6, td, th, tr, br, section, article, aside, header, footer, nav, main, summary, details, blockquote, figcaption, button, label, option";
+
+/** The same elements for the injection scan, where a <br> inside a phrase is a space, not a break. */
+const BREAKING_TAGS = new Set(BLOCK_ELEMENTS.split(", ").filter((tag) => tag !== "br"));
 
 /** Every element in document order, including the contents of <template>. */
 export function allElements($: cheerio.CheerioAPI): cheerio.Cheerio<DomElement> {
@@ -81,6 +93,41 @@ export function indexText($: cheerio.CheerioAPI): (node: DomNode | undefined) =>
   return (node) => {
     const range = node === undefined ? undefined : ranges.get(node);
     return range === undefined ? "" : all.slice(range.start, range.end).trim();
+  };
+}
+
+/**
+ * Like indexText for the nodes below `root`, but as written and with a
+ * TEXT_BREAK around every block element, for the injection scan.
+ */
+export function indexTextWithBreaks(root: DomNode | undefined): (node: DomNode | undefined) => string {
+  const ranges = new Map<DomNode, { start: number; end: number }>();
+  const parts: string[] = [];
+  let length = 0;
+  const add = (text: string) => {
+    parts.push(text);
+    length += text.length;
+  };
+  const stack: (DomNode | { closes: { end: number }; edge: string })[] = root === undefined ? [] : [root];
+  for (let node = stack.pop(); node !== undefined; node = stack.pop()) {
+    if ("closes" in node) {
+      add(node.edge);
+      node.closes.end = length;
+    } else if (isParent(node)) {
+      const edge = !isElement(node) ? "" : node.tagName === "br" ? " " : BREAKING_TAGS.has(node.tagName) ? TEXT_BREAK : "";
+      const range = { start: length, end: length };
+      ranges.set(node, range);
+      add(edge);
+      stack.push({ closes: range, edge });
+      pushReversed(stack, node.children);
+    } else if (node.type === "text") {
+      add(node.data);
+    }
+  }
+  const all = parts.join("");
+  return (node) => {
+    const range = node === undefined ? undefined : ranges.get(node);
+    return range === undefined ? "" : all.slice(range.start, range.end);
   };
 }
 

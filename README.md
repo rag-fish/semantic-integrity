@@ -358,8 +358,10 @@ be refused too. Check the bot manager's settings for verified AI crawlers.
   phrases, dates and units are matched by regular expressions. Precision is
   favored over recall, so unusual formats are missed rather than guessed:
   `2L` and `5V` (unspaced) are not read as quantities; `2 L` in a sentence is.
-- **Injection patterns are a curated list.** They catch common phrasings
-  addressed to AI systems, not every possible attack. Only non-visible layers
+- **Injection patterns are a curated list, in English and Japanese.** They
+  catch common phrasings addressed to AI systems, not every possible attack.
+  Full-width letters and zero-width characters are seen through; look-alike
+  letters from other alphabets and other languages are not. Only non-visible layers
   are scanned, so an article *about* prompt injection is never flagged.
 - **Only the root `/llms.txt` is probed.** The spec also allows subpath
   files. At most 10 listed links are checked for reachability.
