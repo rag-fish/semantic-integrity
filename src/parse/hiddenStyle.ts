@@ -37,6 +37,8 @@ const MIN_CONTRAST = 1.1;
 const MIN_OFFSET = 300;
 /** The same for one in the flow, which columns and wide margins move back into view. */
 const MIN_FLOW_OFFSET = 1_000;
+/** Pixels between the page and a box in the flow that ends to the left of it. */
+const MIN_GAP = 500;
 /** A box without a height or a width shows its content on this much padding. */
 const MIN_PADDING = 10;
 /** Uncertain styles judged, before elements that have some count as hidden. */
@@ -128,10 +130,10 @@ const UNREAD_STYLES: readonly Style[] = [new Map([["display", { value: "none", i
 /** What a verdict reads of an element beside its styles; null when that is long. */
 function kindOf(el: DomElement, isOpened: boolean): string | null {
   const { attribs } = el;
-  const colors = ["bgcolor", "background", "color", "text", "link"].map((name) => attribs[name] ?? "-").join("|");
-  if (colors.length > 100) return null;
+  const colors = ["bgcolor", "background", "color", "text", "link"].map((name) => attribs[name] ?? null);
+  if (colors.some((color) => color !== null && color.length > 30)) return null;
   const isButton = /^(?:button|submit|reset)$/i.test(attribs["type"] ?? "");
-  return `${el.tagName} ${el.namespace ?? ""} ${attribs["href"] !== undefined} ${attribs["popover"] !== undefined} ${isButton} ${isOpened} ${colors}`;
+  return JSON.stringify([el.tagName, el.namespace, attribs["href"] !== undefined, attribs["popover"] !== undefined, isButton, isOpened, ...colors]);
 }
 
 /** On <html>: a page that also supports light colors is drawn in those. */
@@ -228,19 +230,20 @@ function hiddenReason(style: Style, box: Box): HiddenByStyle | null {
   if (collapsed !== undefined && (isField || /hidden|clip|auto|scroll/.test(`${get("overflow-x")} ${get("overflow-y")}`))) return because(style, collapsed);
 
   const least = isPlaced ? MIN_OFFSET : MIN_FLOW_OFFSET;
-  const moved = ["left", "top", "right", "bottom"].find((name) => isPositioned && isFarAway(get(name), least));
+  const moved = ["left", "top", "right", "bottom"].find((name) => isPositioned && (isFarAway(get(name), least) || (name === "left" && endsLeftOf(style, name))));
   if (moved !== undefined) return because(style, moved, "offscreen");
   // Above the window, where nobody can scroll.
   if (get("position") === "fixed" && toPixels(get("bottom")) > 3_000) return because(style, "bottom", "offscreen");
-  if (!isInline && isFarAway(get("text-indent"))) return because(style, "text-indent", "offscreen");
+  // Inherited by the blocks inside.
+  if (isFarAway(get("text-indent"))) return because(style, "text-indent", "offscreen");
   // "left: 50%; margin-left: -400px" centers a wide element.
   const isCentered = isPositioned && /^(?:[3-6]\d|70)(?:\.\d+)?%$/.test(get("left")) && isOnScreen(style);
-  if (!isCentered && isFarAway(get("margin-left"), least)) return because(style, "margin-left", "offscreen");
+  if (!isCentered && (isFarAway(get("margin-left"), least) || endsLeftOf(style, "margin-left"))) return because(style, "margin-left", "offscreen");
   // Pulling a section over the one before it is ordinary layout, up to a point.
   if (isInline) return null;
   if (/^-\d{4}/.test(get("margin-top")) && isFarAway(get("margin-top"))) return because(style, "margin-top", "offscreen");
   if (get("translate").split(" ").some((offset) => isFarAway(offset))) return because(style, "translate", "offscreen");
-  const shifts = transformParts(get("transform")).flatMap(([name, list]) => (name.startsWith("translate") ? list.split(/[ ,]+/) : []));
+  const shifts = transformParts(get("transform")).flatMap(([name, list]) => (/^translate(?:x|y|3d)?$/.test(name) ? list.split(/[ ,]+/).slice(0, 2) : []));
   return shifts.some((offset) => isFarAway(offset)) ? because(style, "transform", "offscreen") : null;
 }
 
@@ -292,6 +295,11 @@ function toPixels(value: string): number {
   const factor = PIXELS.get(unit);
   // Units of the window are at most 19.2px on the screens tried here; the others are about a letter.
   return Number(size) * (factor ?? (/^(?:[sld]?v|cq)/.test(unit) ? 19.2 : 16));
+}
+
+/** Is a box of known width moved so far that it ends out of view, wherever ordinary columns begin? */
+function endsLeftOf(style: Style, name: string): boolean {
+  return toPixels(style.get(name)?.value ?? "") + toPixels(style.get("width")?.value ?? "") <= -MIN_GAP;
 }
 
 /** Percentages are of a container taken to be 1,000 pixels wide. */
@@ -407,8 +415,9 @@ const CONTROL_SIZE = 13.3;
 const CONTROL_TAGS = new Set(["button", "input", "select", "textarea"]);
 
 function inkOf(el: DomElement, style: Style, outer: Ink): Ink {
-  let ink: Ink = outer.isItem ? { ...outer, flex: null, isItem: false } : outer;
   const get = (name: string) => style.get(name)?.value ?? "";
+  // The children of an element without a box are items of the container around it.
+  let ink: Ink = outer.isItem && get("display") !== "contents" ? { ...outer, flex: null, isItem: false } : outer;
   if (/flex|grid|box/.test(get("display"))) ink = { ...ink, isItem: true };
   if (get("display").includes("flex")) ink = { ...ink, flex: get("flex-direction").startsWith("column") ? "height" : "width" };
   const opacity = (fraction(get("opacity")) || 1) * filterOpacity(get("filter"));

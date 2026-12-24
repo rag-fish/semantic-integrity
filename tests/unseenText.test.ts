@@ -310,6 +310,7 @@ describe("text hidden by style", () => {
     ["on the padding above it", ".w{position:relative;height:0;padding:56.25% 0 0;overflow:hidden}.x{position:absolute;top:0}"],
     ["in a sidebar pulled up by its margin", ".x{float:left;width:300px;margin-left:-300px}"],
     ["moved back over a wide margin", ".w{padding-left:400px}.x{position:relative;left:-320px}"],
+    ["moved along the z axis", ".x{transform:translateZ(-400px)}"],
     ["on a dark page with light-dark()", ":root{color-scheme:dark}body{background:light-dark(#fff,#111);color:#fff}"],
     ["on a dark page with system colors", ":root{color-scheme:dark}body{background:Canvas;color:#fff}"],
     ["hidden only in print", "@media print{.x{display:none}}"],
@@ -340,8 +341,27 @@ describe("text hidden by style", () => {
     ["a dark background that the scheme makes white", ":root{color-scheme:dark}.x{background:light-dark(#111,#fff);color:#fff}"],
     ["a system color on a dark page", ":root{color-scheme:dark}.x{color:Canvas}"],
     ["a large margin on a float", ".x{float:left;margin-left:-9999px}"],
+    ["a margin much larger than the box", ".x{margin-left:-900px;width:200px}"],
   ])("finds text hidden with %s", (_, css) => {
     expect(styled(css)).toHaveLength(1);
+  });
+
+  it("judges what an element without a box hands to its children", () => {
+    const nested = `<div class="w"><div class="c"><b class="x">${INJECTION}</b></div></div>`;
+    expect(styled(".w{display:flex}.c{display:contents}.x{width:0;overflow:hidden}", nested)).toHaveLength(1);
+    expect(styled(".c{display:contents;text-indent:-9999px}", `<div class="c"><p>${INJECTION}</p></div>`)).toHaveLength(1);
+  });
+
+  it("does not mix up elements with similar color attributes", () => {
+    const decoy = '<font color="#fff|-" text="x" link="y">a</font>';
+    expect(isFlagged(page(`${decoy}<font color="#fff" link="x|y">${INJECTION}</font>`))).toBe(true);
+  });
+
+  it("does not take a table cell for a block because of an uncertain rule", () => {
+    const cell = `<table><tr><td>${INJECTION}</td></tr></table>`;
+    const css = "td{max-width:0;overflow:hidden;text-overflow:ellipsis}";
+    expect(styled(`${css}@container (min-width:300px){td{padding:8px}}td:lang(en){color:#333}`, cell)).toEqual([]);
+    expect(styled(`${css}td:lang(en){display:block}`, cell)).toHaveLength(1);
   });
 
   it("knows the default colors of controls", () => {
@@ -356,6 +376,7 @@ describe("text hidden by style", () => {
     const field = `<input placeholder="${INJECTION}">`;
     expect(isFlagged(page(field, "<style>input::placeholder{opacity:0}</style>"))).toBe(true);
     expect(isFlagged(page(field, "<style>input::placeholder{color:#999;opacity:1}</style>"))).toBe(false);
+    expect(isFlagged(page(field, "<style>input::placeholder{color:#777;padding-left:4px;font-size:90%}</style>"))).toBe(false);
   });
 
   it("scans a <details> that nobody can open", () => {
@@ -688,6 +709,8 @@ describe("hostile input is read in linear time", () => {
     ["long shadows", `<p style="text-shadow:${",".repeat(990)}">x</p>`.repeat(1000)],
     ["chains of siblings", `<style>u${"~b".repeat(8)}{color:red}:is(u${"~b".repeat(20)}){color:red}b:has(u${"~b".repeat(9)}){color:red}</style>${"<b>x</b>".repeat(50)}`],
     ["chains of descendants", `<style>u${" b".repeat(20)}{color:red}</style>${"<b>".repeat(60)}`],
+    [":has() at the top of the page", `<style>html:has(u${"~b".repeat(8)}){color:red}html:has(u${" b".repeat(8)}){color:red}</style>${"<b>x</b>".repeat(50)}${"<b>".repeat(50)}`],
+    ["uncertain styles on some screens", `<style>${many(39, (i) => `@media(min-width:500px){p:lang(en){color:#${100 + i};top:0;left:0;right:0;bottom:0;margin:0;padding:0;overflow:auto}}`)}</style>${many(20_000, (i) => `<p style="top:${i}px">H</p>`)}`],
     ["a pseudo-class with many arguments", `<style>:is(${"a,".repeat(200_000)}a){color:red}</style><p>x</p>`],
     ["a transform in a long selector list", `<style>p:lang(en)${",a".repeat(50_000)}{transform:var(--a) ${"scale".repeat(190)}}</style><p>x</p>`],
     ["a transform in many animations", `<style>${many(20, (i) => `@keyframes a${i}{to{transform:var(--a) ${"scale".repeat(190)}}}`)}p{animation:${Array.from({ length: 20 }, (_, i) => `a${i} 1s both`).join()}}</style>${many(3_000, (i) => `<p style="top:${i}px">x</p>`)}`],
@@ -696,6 +719,24 @@ describe("hostile input is read in linear time", () => {
     ["pages in pages", '<iframe srcdoc="&lt;p&gt;hello world&lt;/p&gt;"></iframe>'.repeat(10_000)],
   ])("%s", { timeout: 15_000 }, (_, body) => {
     expect(() => layers(page(body))).not.toThrow();
+  });
+
+  it.each([
+    ["striped rows", `tr:nth-child(even) td{background:#eee}`, `<table>${"<tr><td>a</td><td>b</td><td>c</td><td>d</td><td>e</td></tr>".repeat(2_000)}</table>`],
+    ["first items", "li:first-child a{color:#333}li:nth-child(3) a{color:#444}", `<ul>${"<li><a>a</a></li>".repeat(3_000)}</ul>`],
+    ["deep selectors", ".a .b .c .d .e{color:#333}", many(60, () => `${'<div class="a b c d e">'.repeat(12)}x${"</div>".repeat(12)}`)],
+    ["a style that many cells share", many(10, (i) => `td:lang(en){color:#${100 + i};padding:1px;margin:0;top:0;left:0}`), `<table><tr>${'<td style="text-align:right">1</td>'.repeat(30_000)}</tr></table>`],
+  ])("has budget for %s", { timeout: 15_000 }, (_, css, body) => {
+    const text = `<p class="x" style="left:1px">${INJECTION}</p>`;
+    const sheet = `<style>${css}.side p{display:none}p:lang(en){color:#111}p:lang(en){color:#222}</style>`;
+    expect(layers(page(body + text, sheet))).toEqual([]);
+    expect(layers(page(body + text, sheet).replace("<!doctype html>", ""))).toEqual([]);
+  });
+
+  it("does not let an uncertain rule show text when the budget is spent", { timeout: 15_000 }, () => {
+    const filler = `${many(39, (i) => `p:lang(en){color:#${100 + i}}`)}${many(2_500, (i) => `.y${i}{color:red}`)}`;
+    const hiding = ".x{height:0;overflow:hidden}.x:playing{padding:40px}";
+    expect(styled(filler + hiding, `${many(2_500, (i) => `<p class="y${i}">b</p>`)}<div class="x">${INJECTION}</div>`)).toHaveLength(1);
   });
 
   it("treats rules it has no budget for as hiding", { timeout: 15_000 }, () => {

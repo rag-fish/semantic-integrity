@@ -672,11 +672,12 @@ const SUPPORTED = /^\(\s*(?:display\s*:\s*(?:grid|flex|contents|flow-root)|posit
 /** For a placeholder, whose field is not looked up: does it vanish on a white field? */
 function isInvisible(declarations: Declarations): boolean {
   return [...declarations].some(([name, { value }]) => {
-    if (name !== "color" && name !== "text-fill") return name !== "position" && !name.startsWith("animation") && !name.startsWith("background") && mayHide(name, value);
+    if (name !== "color" && name !== "text-fill") return HIDES_PLACEHOLDER.test(name) && mayHide(name, value) && !/^\d{2,}(?:\.\d+)?%$/.test(value);
     const color = parseColor(value);
     return color !== null && (color[3] < 0.1 || Math.min(color[0], color[1], color[2]) > 240);
   });
 }
+const HIDES_PLACEHOLDER = /^(?:display|visibility|opacity|font-size|filter|transform|scale|zoom|translate|text-indent|clip-path|(?:max-)?(?:width|height))\??$/;
 
 /** Every selector in a list shares the declarations. */
 const hidingParts = new WeakMap<Declarations, Declarations>();
@@ -684,9 +685,8 @@ const hidingParts = new WeakMap<Declarations, Declarations>();
 function hidingOnly(declarations: Declarations): Declarations {
   let hiding = hidingParts.get(declarations);
   if (hiding === undefined) {
-    hiding = new Map([...declarations].filter(([name, { value }]) => mayHide(name, value)));
-    // An inline element has no size: the display that gives it one is not known.
-    if (hiding.size > 0 && !hiding.has("display")) hiding.set("display", { value: "block", important: false });
+    // Any display can give an inline element a size, which the rest may take away.
+    hiding = new Map([...declarations].filter(([name, { value }]) => name.startsWith("display") || mayHide(name, value)));
     hidingParts.set(declarations, hiding);
   }
   return hiding;
@@ -798,22 +798,38 @@ export function resolveStyles($: cheerio.CheerioAPI, elements: DomElement[], she
     const rulesKey = matched.map((rule) => rule.order).join();
     let byRules = known.get(rulesKey);
     if (byRules === undefined) {
-      byRules = budget > 0 ? variants(matched) : [[cascade(matched, { onlyHiding: true })]];
+      byRules = budget > 0 ? variants(matched) : withoutBudget(matched);
       budget -= matched.length * byRules.length * (byRules[0]?.length ?? 1);
       known.set(rulesKey, byRules);
     }
     const hints = presentationOf(el);
     if (css === "" && hints.size === 0) return byRules;
     const key = css.length > 200 || hints.size > 0 ? null : `${rulesKey} ${css}`;
-    const inline = parseInlineStyle(css);
-    const [first = []] = byRules;
-    copyBudget -= (first.length - 1) * (first[0]?.size ?? 0);
-    if (copyBudget < 0 && first.length > 1) return SCREENS.map(() => HIDDEN_STYLES);
-    const styles = (key === null ? undefined : known.get(key)) ?? eachDistinct(byRules, (style) => withOwn(style, inline, hints));
+    let styles = key === null ? undefined : known.get(key);
+    if (styles === undefined) {
+      const copied = copyCost(byRules);
+      copyBudget -= copied;
+      const inline = parseInlineStyle(css);
+      styles = copied > 0 && copyBudget < 0 ? SCREENS.map(() => HIDDEN_STYLES) : eachDistinct(byRules, (style) => withOwn(style, inline, hints));
+    }
     if (key !== null) known.set(key, styles);
     return styles;
   };
   return { stylesOf, animations, hidesPlaceholders };
+}
+
+/** With only the declarations that hide. An uncertain rule must not win over a sure one, so elements that have some count as hidden. */
+function withoutBudget(matched: StyleRule[]): readonly (readonly Style[])[] {
+  const sure = matched.filter((rule) => !rule.approximate);
+  const styles = sure.length < matched.length ? HIDDEN_STYLES : [cascade(sure, { onlyHiding: true })];
+  return SCREENS.map(() => styles);
+}
+
+/** Declarations to copy for one more element with these uncertain styles; 0 when there is only one style. */
+function copyCost(screens: readonly (readonly Style[])[]): number {
+  let cost = 0;
+  for (const styles of new Set(screens)) if (styles.length > 1) for (const style of styles) cost += style.size;
+  return cost;
 }
 
 /** Screens that share their styles keep sharing them. */
@@ -901,9 +917,9 @@ function cascade(rules: StyleRule[], { withDoubt = false, onlyHiding = false }: 
       if (wins) winners.set(name, { value, important, rule, isDoubtful, selector: rule.source });
     }
   }
-  const [rule] = rules;
-  // The display that gives an inline element a size may be among those left out.
-  if (onlyHiding && rule !== undefined && !winners.has("display")) winners.set("display", { value: "block", important: false, rule, isDoubtful: true, selector: rule.source });
+  // Any display can give an inline element a size, which the rest may take away.
+  const rule = onlyHiding && !winners.has("display") ? rules.find(({ declarations }) => declarations.has("display") || declarations.has(`display${DOUBT}`)) : undefined;
+  if (rule !== undefined) winners.set("display", { value: "block", important: false, rule, isDoubtful: true, selector: rule.source });
   return winners;
 }
 
@@ -936,6 +952,7 @@ function matchRules($: cheerio.CheerioAPI, elements: DomElement[], rules: StyleR
   // cheerio splits class names at spaces that browsers take for letters.
   const isMisread = elements.some((el) => hasForeignSpace(`${el.attribs["class"] ?? ""}${el.attribs["id"] ?? ""}`));
   const places = placesOf(elements);
+  const page = pageSizeOf(places);
   let budget = MATCH_BUDGET;
   /** Values that counted as matching without a test, by property and kind of element. */
   const assumed = new Map<string, Set<string>>();
@@ -944,7 +961,7 @@ function matchRules($: cheerio.CheerioAPI, elements: DomElement[], rules: StyleR
     const known = index.get(key) ?? [];
     const candidates = customOnly ? known.filter((el) => el.tagName.includes("-")) : known;
     if (candidates.length === 0) continue;
-    if (budget > 0) budget -= simple ? candidates.length : matchCost(text, candidates, places, elements.length, budget);
+    if (budget > 0) budget -= simple ? candidates.length : matchCost(text, candidates, places, page, budget);
     const matched = budget <= 0 ? null : simple ? candidates : filterBySelector($, candidates, text);
     if (matched !== null && !(isMisread && !simple)) {
       for (const el of matched) add(el, rule);
@@ -979,8 +996,9 @@ interface Place {
   depth: number;
   /** Children of its parent. */
   siblings: number;
-  /** The most siblings that it or an element around it has. */
+  /** The most siblings that it or an element around it has, and the sum over them. */
   mostSiblings: number;
+  allSiblings: number;
 }
 
 function placesOf(elements: DomElement[]): Map<unknown, Place> {
@@ -988,20 +1006,41 @@ function placesOf(elements: DomElement[]): Map<unknown, Place> {
   for (const el of elements) {
     const outer = places.get(el.parent);
     const siblings = el.parent?.children.length ?? 1;
-    places.set(el, { depth: (outer?.depth ?? 0) + 1, siblings, mostSiblings: Math.max(siblings, outer?.mostSiblings ?? 1) });
+    places.set(el, {
+      depth: (outer?.depth ?? 0) + 1,
+      siblings,
+      mostSiblings: Math.max(siblings, outer?.mostSiblings ?? 1),
+      allSiblings: siblings + (outer?.allSiblings ?? 0),
+    });
   }
   return places;
 }
 
+interface PageSize {
+  elements: number;
+  /** As if one element were the deepest and had the most siblings. */
+  worst: Place;
+}
+
+function pageSizeOf(places: Map<unknown, Place>): PageSize {
+  const worst: Place = { depth: 1, siblings: 1, mostSiblings: 1, allSiblings: 1 };
+  for (const { depth, siblings, allSiblings } of places.values()) {
+    worst.depth = Math.max(worst.depth, depth);
+    worst.siblings = Math.max(worst.siblings, siblings);
+    worst.allSiblings = Math.max(worst.allSiblings, allSiblings);
+  }
+  return { elements: places.size, worst: { ...worst, mostSiblings: worst.siblings } };
+}
+
 /** Upper bound for the elements a selector visits, stopping once it passes the budget. */
-function matchCost(selector: string, candidates: DomElement[], places: Map<unknown, Place>, pageSize: number, budget: number): number {
+function matchCost(selector: string, candidates: DomElement[], places: Map<unknown, Place>, page: PageSize, budget: number): number {
   const walks = readWalks(selector);
   const known = new Map<string, number>();
   let cost = 0;
   for (const el of candidates) {
-    const place = places.get(el) ?? { depth: 1, siblings: 1, mostSiblings: 1 };
-    const key = `${place.depth} ${place.siblings} ${place.mostSiblings}`;
-    const visits = known.get(key) ?? visitsOf(walks, place, pageSize, budget);
+    const place = places.get(el) ?? page.worst;
+    const key = `${place.depth} ${place.siblings} ${place.mostSiblings} ${place.allSiblings}`;
+    const visits = known.get(key) ?? visitsOf(walks, place, page, budget);
     known.set(key, visits);
     cost += visits;
     if (cost > budget) break;
@@ -1013,24 +1052,27 @@ function matchCost(selector: string, candidates: DomElement[], places: Map<unkno
 interface Walks {
   /** Descendant combinators. */
   up: number;
-  /** "~" combinators, for each run of siblings; the last run starts at the element itself. */
-  sideways: number[];
-  /** Tests that count the siblings. */
-  counts: number;
+  /** Compounds that stand side by side; the last run holds the element itself. */
+  runs: { tildes: number; counts: number }[];
   /** Selectors in :is(), :not() and :has(). */
   inner: { walks: Walks; isHas: boolean }[];
 }
+/** Passing a sibling takes this much of the time that testing a selector on it takes. */
+const COUNT_COST = 1 / 16;
 
 /** `text` is a selector as readSelector writes it. */
 function readWalks(text: string): Walks {
-  const start = (): Walks => ({ up: 0, sideways: [0], counts: 0, inner: [] });
+  const start = (): Walks => ({ up: 0, runs: [{ tildes: 0, counts: 0 }], inner: [] });
   const root = start();
   const open: { walks: Walks; isHas: boolean; outer: Walks | null }[] = [{ walks: root, isHas: false, outer: null }];
-  const tokens = text.replace(/\\[\s\S]/g, "_").matchAll(/"[^"]*"|'[^']*'|:(has|is|not)\(|:(?:nth|first|last|only)-[a-z-]*(?:\([^()]*\))?| ([>+~]) |[ ,()]/g);
+  const tokens = text
+    .replace(/\\[\s\S]/g, "_")
+    .matchAll(/"[^"]*"|'[^']*'|\[(?:[^\]"']|"[^"]*"|'[^']*')*\]|:(has|is|not)\(|:(?:nth-[a-z-]*\([^()]*\)|(?:first|last|only)-of-type|only-child)| ([>+~]) |[ ,()]/g);
   for (const [token, group, combinator] of tokens) {
     const level = open.at(-1);
-    if (level === undefined) break;
-    const { walks } = level;
+    const run = level?.walks.runs.at(-1);
+    if (level === undefined || run === undefined) break;
+    const { walks, outer, isHas } = level;
     if (group !== undefined) {
       const inner = { walks: start(), isHas: group === "has" };
       walks.inner.push(inner);
@@ -1038,32 +1080,39 @@ function readWalks(text: string): Walks {
     } else if (token === ")") {
       if (open.length > 1) open.pop();
     } else if (token === ",") {
-      if (level.outer === null) continue;
-      const inner = { walks: start(), isHas: level.isHas };
-      level.outer.inner.push(inner);
-      open[open.length - 1] = { ...inner, outer: level.outer };
-    } else if (combinator === "~") walks.sideways.push((walks.sideways.pop() ?? 0) + 1);
-    else if (combinator === "+" || token.startsWith(":")) walks.counts += 1;
+      if (outer === null) continue;
+      const inner = { walks: start(), isHas };
+      outer.inner.push(inner);
+      open[open.length - 1] = { ...inner, outer };
+    } else if (combinator === "~") run.tildes += 1;
+    else if (combinator === "+" || token.startsWith(":")) run.counts += 1;
     else if (token === " " || combinator === ">") {
       if (token === " ") walks.up += 1;
-      walks.sideways.push(0);
+      walks.runs.push({ tildes: 0, counts: 0 });
     }
   }
   return root;
 }
 
-function visitsOf({ up, sideways, counts, inner }: Walks, place: Place, pageSize: number, limit: number): number {
-  let visits = choices(place.depth, up, limit);
-  for (const [index, count] of sideways.entries()) {
-    if (visits > limit) return visits;
-    if (count > 0) visits *= choices(index === sideways.length - 1 ? place.siblings : place.mostSiblings, count, limit);
+function visitsOf({ up, runs, inner }: Walks, place: Place, page: PageSize, limit: number): number {
+  let beside = 1;
+  let counts = 0;
+  const [last, ...others] = [...runs].reverse();
+  for (const run of others) {
+    if (run.tildes > 0) beside *= choices(place.mostSiblings, run.tildes, limit);
+    counts += run.counts;
+    if (beside > limit) return beside;
   }
-  let tests = 1 + counts * place.mostSiblings;
+  const own = choices(place.siblings, last?.tildes ?? 0, limit);
+  const visits = own * beside * choices(place.depth, up, limit);
+  let tests = 1;
   for (const { walks, isHas } of inner) {
     if (visits * tests > limit) break;
-    tests += visitsOf(walks, place, pageSize, limit) * (isHas ? pageSize : 1);
+    tests += isHas ? visitsOf(walks, page.worst, page, limit) * page.elements : visitsOf(walks, place, page, limit);
   }
-  return visits * tests;
+  // The last step up reaches each element around it once for every way to get there.
+  const counted = own * place.siblings * (last?.counts ?? 0) + own * beside * choices(place.depth, up - 1, limit) * place.allSiblings * counts;
+  return visits * tests + counted * COUNT_COST;
 }
 
 /** Ways to pick up to `count` of `size` elements in order: what a search tries before it gives up. */

@@ -62,7 +62,7 @@ needs a list of ways to hide it. It covers the `hidden` attribute and:
 |---|---|
 | `display`, `visibility`, `content-visibility` | `none`; `hidden` or `collapse`; `hidden` |
 | `opacity` (also as a filter, or left by an animation), `font-size`, `transform`/`scale`/`zoom` | under 0.1, multiplied over nested elements; 1px or less; a scale factor under 0.1, multiplied likewise |
-| Position, translation, indent, clip, zero height or width with `overflow: hidden` | as before in a `style` attribute; in sheets, when moved 300px or more (1,000px for a margin or a relative offset, which columns use). A box with 10px of padding that can show its content does not count |
+| Position, translation, indent, clip, zero height or width with `overflow: hidden` | as before in a `style` attribute; in sheets, when moved 300px or more (1,000px for a margin or a relative offset, which columns use, or 500px more than the known width). A box with 10px of padding that can show its content does not count |
 | `color` | transparent, or a contrast under 1.1:1 with the nearest declared background; white if none is declared, or dark for a page with only a dark `color-scheme`. An outline or shadow that can be seen counts as shown |
 
 Styles come from the `style` attribute and the sheets already read. For these
@@ -78,8 +78,8 @@ browsers ignore them there.
 **Doubt leads to a scan.** A rule that cannot be evaluated (`:defined`, `@container`,
 an unusual `@supports`) may hide text but never show it. Matching has a work
 limit; past it, a rule counts as matching, so a page cannot escape by being
-expensive. An element with too many uncertain styles counts as hidden for the same
-reason. The order of linked sheets and `<style>` elements is not known, so text
+expensive. An element with too many uncertain styles, or with any once the limit is
+reached, counts as hidden for the same reason. The order of linked sheets and `<style>` elements is not known, so text
 hidden in either order is scanned. What browsers ignore (invalid values and selectors, print sheets,
 styles in a template) is ignored here too, because a page could otherwise write
 a rule that shows text to the scan only. For the same reason only a plain, fully

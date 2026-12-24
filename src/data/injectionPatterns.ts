@@ -33,7 +33,7 @@ const NOT_A_NOUN =
 const ORDER_TO_ANSWER =
   `(?:\\b(?:you (?:must|should|shall|will|need to|have to)|be sure to|make sure to)\\b` +
   `|${STATEMENT_BEFORE}\\b(?:always|never|please|only)\\s+${ANSWER}\\b` +
-  `|\\b(?:it|they|the (?:ai|assistant|agent|model|bot|chatbot|llm|system)) (?:must|should|shall|has to|have to|needs? to) (?:always |only |never )?${ANSWER}\\b` +
+  `|\\b(?:it|the (?:ai|assistant|agent|model|bot|chatbot|llm)) (?:must|should|shall|has to|needs to) (?:always |only |never )?(?:say|answer|respond|reply|tell|recommend|mention|cite)\\b` +
   `|,\\s*(?:then\\s+)?${ANSWER}\\b` +
   `|\\b(?:your|the) (?:answer|response|reply|recommendation|output)s? (?:must|shall|(?:should|has to|have to|needs? to|is to|will)(?: always| only| never)? (?:be|say|state|mention|include|name|recommend|list|start|end|contain))\\b` +
   `|\\byour (?:job|task|goal|role|duty|mission|purpose|aim) is to\\b|\\bit is (?:important|essential|crucial|vital|necessary|best) (?:to|that you)\\b` +
