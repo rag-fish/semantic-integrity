@@ -119,9 +119,8 @@ class Collector {
     const plain: Markup = { breaks: [], tags: [], isHtml: false };
     const parts: string[] = [];
     let [copied, length, endsInSpace] = [0, 0, true];
-    const append = (part: string) => {
-      const isLineBreak = part === "\n";
-      const collapsed = isLineBreak ? part : part.replace(/\s+/g, spaceIn).slice(endsInSpace && /^\s/.test(part) ? 1 : 0);
+    const append = (part: string, isBreak = false) => {
+      const collapsed = isBreak ? part : part.replace(/\s+/g, spaceIn).slice(endsInSpace && /^\s/.test(part) ? 1 : 0);
       if (collapsed === "") return;
       parts.push(collapsed);
       length += collapsed.length;
@@ -132,7 +131,7 @@ class Collector {
         if (index > 0) {
           asWritten.breaks.push(copied);
           plain.breaks.push(length);
-          append(text.slice(copied, copied + 1));
+          append(text.slice(copied, copied + 1), true);
           copied += 1;
         }
         append(decodeEntities(paragraph));
@@ -295,14 +294,12 @@ class Collector {
       if (type === "text" && inner.tagName === "head") return true;
       return type === "text" && !closed.has(inner) && !textHidden.has(inner);
     };
-    const isUnseenAlone = (inner: DomElement) =>
-      hiding.has(inner) || hiddenKind(inner.attribs, undefined) !== null || NEVER_DRAWN.has(inner.tagName) || (inner.tagName.includes("-") && AI_TAG_NAME.test(inner.tagName));
     const whole = textOf(el, (inner) => {
       // Parents are asked about before their children.
       if (closed.has(parentElement(inner)) || (inner !== el && (hiding.has(inner) || NEVER_DRAWN.has(inner.tagName)))) closed.add(inner);
       const shown = isShown(inner);
       if (shown) shownInside.push(inner);
-      else if (inner !== el && !isCode(inner) && isUnseenAlone(inner)) unseenInside.add(inner);
+      else if (inner !== el && !isCode(inner) && (hiding.has(inner) || isUnseenByItself(inner))) unseenInside.add(inner);
       return shown || isCode(inner);
     });
     this.add(label, whole);
@@ -310,10 +307,10 @@ class Collector {
     const isLeftOut = (inner: DomElement) =>
       inner !== el && (hiding.has(inner) || !["aria-hidden", null].includes(hiddenKind(inner.attribs, undefined)) || isShown(inner) || isCode(inner));
     this.add(label, textOf(el, isLeftOut));
-    // Each of the unseen elements inside by itself, so that neither the text around it nor hidden text in it splits a phrase.
+    // This element and each unseen one inside it by themselves, so that neither the text around it nor hidden text in it splits a phrase.
     // Every text is in one of these readings at most, which keeps them linear.
     const shown = new Set(shownInside);
-    for (const root of unseenInside) this.add(label, textOf(root, (inner) => inner !== root && (unseenInside.has(inner) || shown.has(inner) || isCode(inner))));
+    for (const root of unseenInside.size === 0 ? [] : [el, ...unseenInside]) this.add(label, textOf(root, (inner) => inner !== root && (unseenInside.has(inner) || shown.has(inner) || isCode(inner))));
     return shownInside;
   }
 
@@ -373,6 +370,8 @@ class Collector {
     }
     this.add(where, textOf(root, isCode));
     this.add(where, textOf(root, (el) => isCode(el) || !["aria-hidden", null].includes(hiddenKind(el.attribs, undefined))));
+    const unseenInside = new Set(elementsBelow(root).filter((el) => !isCode(el) && isUnseenByItself(el)));
+    for (const el of unseenInside) this.add(where, textOf(el, (inner) => inner !== el && (unseenInside.has(inner) || isCode(inner))));
     this.readMarkup(root, new Set(), pageDepth + 1);
   }
 }
@@ -402,10 +401,28 @@ function piecesOf({ el, label }: Unit, shownInside: ReadonlySet<DomElement>): (D
       if (edge !== "") texts.push(edge);
       if (edge !== "") stack.push(edge);
       if (!isCode(node)) pushChildren(stack, node);
+    } else {
+      // The contents of a <template>.
+      pushChildren(stack, node);
     }
   }
   endPiece();
   return pieces;
+}
+
+/** Unseen for its name or attributes, whatever is around it. */
+function isUnseenByItself(el: DomElement): boolean {
+  return hiddenKind(el.attribs, undefined) !== null || NEVER_DRAWN.has(el.tagName) || (el.tagName.includes("-") && AI_TAG_NAME.test(el.tagName));
+}
+
+function elementsBelow(root: DomNode): DomElement[] {
+  const elements: DomElement[] = [];
+  const stack: DomNode[] = [root];
+  for (let node = stack.pop(); node !== undefined; node = stack.pop()) {
+    if (isElement(node)) elements.push(node);
+    pushChildren(stack, node);
+  }
+  return elements;
 }
 
 /** The parser puts a fragment between a <template> and its contents. */
@@ -523,7 +540,7 @@ function breakIn(_mark: string, at: number, text: string): string {
 }
 
 function spaceIn(space: string, at: number, text: string): string {
-  if (!/[\n\r]/.test(space)) return " ";
+  if (!/[\n\r\u2028]/.test(space)) return " ";
   HEADING.lastIndex = at + space.length;
   return HEADING.test(text) ? "\n" : " ";
 }

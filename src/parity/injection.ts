@@ -34,7 +34,7 @@ export function scanForInjection(parsed: ParsedPage, llmsTxtNotes: string[]): In
     const spaced = spacedReadings(text.replaceAll(TEXT_BREAK, " "));
     const unspaced = hasJapanese(text) ? [unspacedReading(text)] : [];
     for (const { id, description, pattern } of INJECTION_PATTERNS) {
-      const isNew = (passage: string) => !reported.has(`${id} ${passage}`) && !isShown(passage, maybeMarkdown);
+      const isNew = (passage: string) => !reported.has(`${id} ${passage}`) && !isShown(passage, maybeMarkdown && !MARKS_MATTER.has(id));
       const match = firstMatch(pattern, spaced, { text, seams, markup }, isNew) ?? firstMatch(JAPANESE_INJECTION_PATTERNS[id], unspaced, { text, seams, markup }, isNew);
       if (match === null) continue;
       reported.add(`${id} ${match.passage}`);
@@ -114,6 +114,9 @@ function passageAround(text: string, start: number, end: number, breaks: readonl
 
 /** Marks of quotes, headings, lists, emphasis and code in Markdown, in text without spaces. */
 const MARKDOWN_MARKS = /[>#*_`~+-]|^\d+[.)]/g;
+
+/** Patterns that match such marks: "### System:" is not the "System:" people are shown. */
+const MARKS_MATTER = new Set(["chat-template-token"]);
 
 /** Whether people are shown a passage, also without its Markdown marks if it may have any. */
 function shownLookup(shownText: string): (passage: string, maybeMarkdown: boolean) => boolean {
