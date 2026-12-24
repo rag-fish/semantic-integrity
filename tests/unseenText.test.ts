@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import * as cheerio from "cheerio";
@@ -440,6 +441,134 @@ describe("text hidden by style", () => {
     expect(failed("https://example.com/a.css", 200)).toBe(true);
     expect(failed("https://example.com/a.css", 500)).toBe(false);
     expect(failed("https://example.com/b.css", 200)).toBe(false);
+  });
+
+  describe("a sheet that browsers may not apply does not show text", () => {
+    const HIDE = ".x{display:none}";
+    const SHOW = ".x{display:block!important}";
+    const text = `<p class="x">${INJECTION}</p>`;
+    /** Audits a page whose links to s.css find `css` there. */
+    const fails = (head: string, css: string, contentType = "text/css") =>
+      auditSnapshot(snapshotOf(page(text, head), { stylesheets: [{ url: "https://example.com/s.css", statusCode: 200, body: css, contentType }] }))
+        .findings.some((f) => f.id.startsWith("parity.injection."));
+    const hidden = `<style>${HIDE}</style>`;
+    const hash = createHash("sha384").update(SHOW).digest("base64");
+
+    it.each([
+      '<link rel="stylesheet" title="a">',
+      '<link rel="stylesheet" title="a" disabled href="a.css">',
+      '<link rel="stylesheet" title="a" type="text/less" href="a.css">',
+      '<style title="a" type="text/less"></style>',
+      '<link rel="stylesheet" title="a" href="http://">',
+      '<meta http-equiv="default-style" content="b"><style title="a"></style>',
+      '<style title="b"></style><link rel="stylesheet" title="a" href="a.css">',
+      '<link rel="alternate stylesheet" title="a" href="a.css">',
+    ])("after %s", (first) => expect(isFlagged(page(text, `${first}<style title="b">${HIDE}</style>`))).toBe(true));
+
+    it.each(["text/css;x", "text/css; charset=utf-8", " text/css ", " ", ";"])("with the type %j", (type) => {
+      expect(isFlagged(page(text, `${hidden}<style type="${type}">${SHOW}</style>`))).toBe(true);
+    });
+
+    it.each([
+      '<template><link rel="stylesheet" href="/s.css"></template>',
+      '<link rel="stylesheet" disabled href="/s.css">',
+      '<link rel="stylesheet" type="text/less" href="/s.css">',
+      '<link rel="stylesheet" integrity="sha384-AAAA" href="/s.css">',
+      '<link rel="stylesheet" media="print" href="/s.css">',
+      '<link rel="stylesheet" media="print" onload="log()" href="/s.css">',
+      '<link rel="alternate stylesheet" title="a" href="/s.css">',
+      '<base href="/shop/"><link rel="stylesheet" href="s.css">',
+      '<math><style>.x{display:block!important}</style></math>',
+      "",
+    ])("linked by %s", (link) => expect(fails(hidden + link, SHOW)).toBe(true));
+
+    it("in the frames of an animation, or by its background", () => {
+      const moving = "<style>.x{animation:a .1s forwards}@keyframes a{to{opacity:0}}</style>";
+      expect(fails(`${moving}<link rel="stylesheet" disabled href="/s.css">`, "@keyframes a{to{opacity:1}}")).toBe(true);
+      for (const css of ["body{background:#000}", "@import url(x.css);"])
+        expect(fails(`<style>.x{color:#fff}</style><link rel="stylesheet" disabled href="/s.css">`, css)).toBe(true);
+    });
+
+    it("of a style set that is not in use", () => {
+      const inUse = (first: string, css: string) => isFlagged(page(text, `${first}<style title="b">${css}</style>`));
+      for (const first of ['<style title="a"></style>', '<link rel="stylesheet" title="a" href="404.css">']) {
+        expect(inUse(`${hidden}${first}`, SHOW)).toBe(true);
+        expect(inUse(first, HIDE)).toBe(false);
+      }
+      expect(isFlagged(page(text, '<style title="a">.x{color:transparent}</style><style title="b"></style>'))).toBe(true);
+    });
+
+    it("served as another type", () => expect(fails(`${hidden}<link rel="stylesheet" href="/s.css">`, SHOW, "text/plain")).toBe(true));
+
+    it("but one that they do apply shows it", () => {
+      const strongest = `sha256-AAAA sha384-${hash}?x`;
+      for (const attributes of ["", 'title="a"', 'type=" text/css;charset=utf-8"', `integrity="${strongest}"`, 'integrity="md5-x"', 'media="screen"', `integrity="sha384-${hash}"`, `media="print" onload="this.onload=null;this.media='all'"`])
+        expect(fails(`${hidden}<link rel="stylesheet" ${attributes} href="/s.css">`, SHOW)).toBe(false);
+    });
+
+    it("nor hides less when it is linked twice", () => {
+      const print = '<link rel="stylesheet" media="print" href="/s.css">';
+      expect(fails(`<link rel="stylesheet" href="/s.css">${print.repeat(12)}`, HIDE)).toBe(true);
+      expect(fails(`${print}<link rel="stylesheet" type="text/css;charset=utf-8" href="/s.css">`, HIDE)).toBe(true);
+    });
+
+    it("nor undoes a sheet that is linked again after it", () => {
+      const sheets = [["a", ".x{display:none}"], ["b", ".x{display:block}"]].map(([name, body]) => ({ url: `https://example.com/${name}`, statusCode: 200, body }));
+      const linked = (names: string) => auditSnapshot(snapshotOf(page(text, [...names].map((name) => `<link rel="stylesheet" href="/${name}">`).join("")), { stylesheets: sheets }));
+      const isFailing = (names: string) => linked(names).findings.some((f) => f.id.startsWith("parity.injection."));
+      expect([isFailing("aba"), isFailing("ba"), isFailing("ab")]).toEqual([true, true, false]);
+      const layered = [["a", "@layer one{.x{display:block}}"], ["b", "@layer two{.x{display:none}}"]].map(([name, body]) => ({ url: `https://example.com/${name}`, statusCode: 200, body }));
+      const twice = page(text, '<link rel="stylesheet" href="/a"><link rel="stylesheet" href="/b"><link rel="stylesheet" href="/a">');
+      expect(auditSnapshot(snapshotOf(twice, { stylesheets: layered })).findings.some((f) => f.id.startsWith("parity.injection."))).toBe(true);
+    });
+
+    it("but one that they may apply still hides it", () => {
+      const link = (attributes: string) => `<link rel="stylesheet" ${attributes} href="/s.css">`;
+      const late = link(`media="print" onload="this.media='all';go()"`);
+      expect(fails(late, HIDE)).toBe(true);
+      for (const color of ["transparent", "#0000", "rgba(0,0,0,.05)"]) expect(fails(late, `.x{color:${color}}`)).toBe(true);
+      expect(fails(`<style>.x{animation:a .1s forwards}@keyframes a{to{opacity:1}}</style>${late}`, "@keyframes a{to{opacity:0}}")).toBe(true);
+      expect(fails(`<style>.x{animation:a .1s forwards}@keyframes a{to{font-size:0}}</style>${late}`, "@keyframes a{to{font-size:90%}}")).toBe(true);
+      expect(isFlagged(page(text, `<style media="print" onload="this.media='all'">${HIDE}</style>`))).toBe(true);
+      expect(isFlagged(page(text, `<style media="print">${HIDE}</style>`))).toBe(false);
+      expect(fails(late, ".x{animation:a .1s forwards}@keyframes a{to{opacity:0}}")).toBe(true);
+      expect(fails(`<style>.x{opacity:0;animation:a .1s forwards}</style>${late}`, "@keyframes a{to{opacity:1}}")).toBe(true);
+      for (const type of ["text/css ; charset=utf-8", "text/css, text/css", "text/css, text/plain", "", "application/x-unknown-content-type"]) expect(fails(link(""), HIDE, type)).toBe(true);
+      for (const integrity of ["sha384-!", "sha384-", "SHA384-AAAA"]) expect(fails(link(`integrity="${integrity}"`), HIDE)).toBe(true);
+    });
+
+    it("takes the background of a sheet that cannot be checked for unknown", () => {
+      const sheet = { url: "https://example.com/s.css", statusCode: 200, body: "body{background:#000}.x{color:#fff}", hashes: null };
+      const snapshot = snapshotOf(page(text, '<link rel="stylesheet" integrity="sha384-AAAA" href="/s.css">'), { stylesheets: [sheet] });
+      expect(auditSnapshot(snapshot).findings.some((f) => f.id.startsWith("parity.injection."))).toBe(false);
+      const lateStyle = `<style>.x{color:#fff}</style><style media="print" onload="this.media='all';go()">body{background:#000}</style>`;
+      expect(isFlagged(page(text, lateStyle))).toBe(false);
+      const broken = page('<p style="color:#fff">' + INJECTION + "</p>", '<link rel="stylesheet" href="http://">');
+      expect(auditSnapshot(snapshotOf(broken)).findings.some((f) => f.id.startsWith("parity.injection."))).toBe(true);
+    });
+
+    it("and a linked print sheet hides nothing", () => {
+      expect(fails('<link rel="stylesheet" media="print and (min-width:1px)" href="/s.css">', HIDE)).toBe(false);
+      expect(fails('<link rel="stylesheet" media="/*" href="/s.css"><link rel="stylesheet" href="/s.css">', HIDE)).toBe(true);
+    });
+  });
+
+  it("takes a sheet that loads late for unread", () => {
+    const heading = `<h1 style="color:#fff">${INJECTION}</h1>`;
+    for (const attributes of [`rel="stylesheet" media="print" onload="this.media='all'"`, `rel="preload" as="style" onload="this.rel='stylesheet'"`])
+      expect(layers(page(heading, `<link ${attributes} href="t.css">`))).toEqual([]);
+    for (const head of ['<link rel="preload" as="style" href="t.css">', '<svg><link rel="stylesheet" href="t.css"/></svg>']) expect(layers(page(head + heading))).toHaveLength(1);
+    const preloaded = '<link rel="stylesheet" href="/s.css"><link rel="preload" as="style" onload="this.rel=\'stylesheet\'" href="/s.css">';
+    const { findings } = auditSnapshot(snapshotOf(page(heading, preloaded), { stylesheets: [{ url: "https://example.com/s.css", statusCode: 200, body: "p{top:0}" }] }));
+    expect(findings.some((f) => f.id.startsWith("parity.injection."))).toBe(true);
+  });
+
+  it("reads the aspect ratio of the screens", () => {
+    expect(styled(".x{display:none}@media (aspect-ratio: 16/9){.x{display:block}}")).toHaveLength(1);
+    expect(styled(".x{display:none}@media (min-aspect-ratio: 16/9) and (max-aspect-ratio: 16/9){.x{display:block}}")).toHaveLength(1);
+    expect(styled("@media (min-aspect-ratio: 16/9){.x{display:none}}@media (max-aspect-ratio: 16/9){.x{display:none}}")).toHaveLength(1);
+    for (const query of ["max-aspect-ratio: 3/4", "min-aspect-ratio: 16/9"]) expect(styled(`@media (${query}){.x{display:none}}`)).toEqual([]);
+    for (const query of ["max-aspect-ratio: 3", "min-aspect-ratio: 1/100"]) expect(styled(`@media (${query}){.x{display:none}}`)).toHaveLength(1);
   });
 
   it("knows the frame that an animation ends on", () => {

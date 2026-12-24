@@ -1,4 +1,6 @@
+import { createHash } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { stylesheetUrls } from "../src/parse/stylesheetLinks.js";
 import { fetchPage } from "../src/fetch/fetchPage.js";
 import { checkLinks, MAX_LINK_CHECKS } from "../src/fetch/checkLinks.js";
 import { loadFixture } from "./helpers.js";
@@ -93,8 +95,34 @@ describe("stylesheet fetching (CSS-hidden detection)", () => {
       "https://example.com/s.css": text(".llm{display:none}"),
     });
     const snapshot = await fetchPage(new URL("https://example.com/p"), FAST);
-    expect(snapshot.stylesheets).toEqual([{ url: "https://example.com/s.css", statusCode: 200, body: ".llm{display:none}" }]);
+    const [sheet] = snapshot.stylesheets ?? [];
+    expect(snapshot.stylesheets).toHaveLength(1);
+    expect(sheet).toMatchObject({ url: "https://example.com/s.css", statusCode: 200, body: ".llm{display:none}", contentType: "text/plain;charset=UTF-8" });
+    expect(sheet?.hashes?.sha256).toBe(createHash("sha256").update(".llm{display:none}").digest("base64"));
     expect(calls.some((c) => c.url.startsWith("https://cdn.example.net"))).toBe(false);
+  });
+
+  it("resolves stylesheets against <base>", () => {
+    expect(stylesheetUrls('<base href="/shop/"><link rel="stylesheet" href="s.css">', "https://example.com/p")).toEqual(["https://example.com/shop/s.css"]);
+    for (const base of ['<svg><base href="/n/"/></svg>', '<base href="data:text/plain,x">'])
+      expect(stylesheetUrls(`${base}<link rel="stylesheet" href="s.css">`, "https://example.com/p")).toEqual(["https://example.com/s.css"]);
+    expect(stylesheetUrls(`<base href="/shop/?${"a".repeat(20_000)}"><link rel="stylesheet" href="s.css">`, "https://example.com/p")).toEqual(["https://example.com/shop/s.css"]);
+    expect(stylesheetUrls('<link rel="stylesheet" href="s.css#1"><link rel="stylesheet" href="s.css#2">', "https://example.com/p")).toEqual(["https://example.com/s.css"]);
+    expect(stylesheetUrls('<base href="https://cdn.example.net/"><link rel="stylesheet" href="s.css">', "https://example.com/p")).toEqual([]);
+  });
+
+  it("decodes a stylesheet by its byte order mark or charset", async () => {
+    const utf16 = Buffer.from("\ufeff.llm{display:none}", "utf16le");
+    stubFetch({ "https://example.com/p": text(page), "https://example.com/s.css": () => new Response(utf16, { headers: { "content-type": "text/css" } }) });
+    const snapshot = await fetchPage(new URL("https://example.com/p"), FAST);
+    expect(snapshot.stylesheets?.[0]?.body).toBe(".llm{display:none}");
+  });
+
+  it("does not spend the limit on links that load nothing", () => {
+    const link = (attributes: string) => `<link rel="stylesheet" ${attributes}>`;
+    const decoys = [0, 1, 2, 3, 4].map((i) => (i % 2 ? link(`disabled href="${i}.css"`) : `<template>${link(`href="${i}.css"`)}</template>`)).join("") + '<style title="a"></style>' + link('title="b" href="set.css"');
+    const urls = stylesheetUrls(`${decoys}${link('href="p.css" media="print and (min-width:1px)"')}${link('href="s.css"')}${link(`href="late.css" media="print" onload="this.media='all'"`)}${link('href="print.css" media="print" onload="log()"')}`, "https://example.com/p");
+    expect(urls.map((url) => new URL(url).pathname)).toEqual(["/s.css", "/late.css", "/0.css", "/1.css", "/2.css"]);
   });
 
   it("gives stylesheets only what is left of the page's time budget", async () => {

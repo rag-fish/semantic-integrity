@@ -1,10 +1,10 @@
 import type * as cheerio from "cheerio";
-import type { Heading, ParsedPage, RenderingHint, WebMcpSignals } from "../types.js";
-import { canApply, type StyleSheet } from "./cssCascade.js";
+import type { FetchedResource, Heading, ParsedPage, RenderingHint, WebMcpSignals } from "../types.js";
 import { parseCssHidingRules } from "./cssHiding.js";
 import { addSpaceAfter, allElements, BLOCK_ELEMENTS, elementsInside, indexText, rawText, removeElements, type DomElement } from "./dom.js";
 import { extractHiddenBlocks, extractMeta } from "./extractMachineLayers.js";
 import { loadHtml } from "./loadHtml.js";
+import { pageSheets } from "./pageSheets.js";
 import { extractReferencePriceTexts } from "./referencePrices.js";
 import { collectPageText, withoutBreaks } from "./unseenText.js";
 
@@ -17,10 +17,10 @@ const THIN_CONTENT_WORDS = 50;
  * makes every downstream analyzer trivially unit-testable without the network.
  */
 export interface ParseOptions {
-  /** Bodies of linked stylesheets; inline <style> blocks are always read. */
-  stylesheets?: string[];
-  /** Is the sheet a <link> names among them? By default, all are or none is. */
-  isRead?: (href: string) => boolean;
+  /** Linked stylesheets that were read; inline <style> blocks always are. A bare string applies to the page as it is. */
+  stylesheets?: (string | FetchedResource)[];
+  /** Where the page is from, to find the <link> of each sheet. */
+  pageUrl?: string;
 }
 
 export function parsePage(html: string, options: ParseOptions = {}): ParsedPage {
@@ -43,13 +43,14 @@ export function parsePage(html: string, options: ParseOptions = {}): ParsedPage 
 
   const linked = options.stylesheets ?? [];
   // Reads the page as it was sent, so it comes before every change below.
-  const { unseen, shown } = collectPageText($, [...appliedStyles($), ...linked.map((css) => ({ css, media: "", isLinked: true }))], hasUnreadSheet($, options.isRead ?? (() => linked.length > 0)));
+  const { sheets, hasUnread } = pageSheets($, linked, options.pageUrl);
+  const { unseen, shown } = collectPageText($, sheets, hasUnread);
 
   addSpaceAfter($, elements.filter(BLOCK_ELEMENTS));
   const meta = extractMeta($);
   // Collects machine-facing blocks and removes the hidden ones from the DOM,
   // so the visible text below is what a person actually sees.
-  const hiddenBlocks = extractHiddenBlocks($, parseCssHidingRules([...elements.filter("style").toArray().map(rawText), ...linked]));
+  const hiddenBlocks = extractHiddenBlocks($, parseCssHidingRules([...elements.filter("style").toArray().map(rawText), ...linked.map((sheet) => (typeof sheet === "string" ? sheet : (sheet.body ?? "")))]));
 
   removeElements(allElements($).filter("script, style, noscript, template"));
   const visibleElements = allElements($);
@@ -76,29 +77,6 @@ export function parsePage(html: string, options: ParseOptions = {}): ParsedPage 
     renderingHint,
     webMcp,
   };
-}
-
-/** Does a linked sheet that the tool did not read apply to the page? */
-function hasUnreadSheet($: cheerio.CheerioAPI, isRead: (href: string) => boolean): boolean {
-  return appliedSheets($).some((el) => {
-    const href = (el.attribs["href"] ?? "").trim();
-    return el.tagName === "link" && href !== "" && el.attribs["disabled"] === undefined && !FONTS_ONLY.test(href) && canApply(el.attribs["media"] ?? "") && !isRead(href);
-  });
-}
-/** These hosts serve nothing but fonts. */
-const FONTS_ONLY = /^(?:https?:)?\/\/(?:fonts\.googleapis\.com|fonts\.bunny\.net|use\.typekit\.net)\//i;
-
-/** The <style> and <link> elements a browser applies: not in a <template>, of type CSS, and not of an alternate style set. */
-function appliedSheets($: cheerio.CheerioAPI): DomElement[] {
-  // The first title names the set in use.
-  const sheets = elementsInside($, "html").filter((el) => el.tagName === "style" || (el.tagName === "link" && /(?:^|\s)stylesheet(?:\s|$)/i.test(el.attribs["rel"] ?? "")));
-  const isAlternate = (el: DomElement) => /(?:^|\s)alternate(?:\s|$)/i.test(el.attribs["rel"] ?? "");
-  const preferred = sheets.find((el) => el.attribs["title"] && !isAlternate(el))?.attribs["title"];
-  return sheets.filter((el) => /^\s*(?:|text\/css)\s*(?:;.*)?$/i.test(el.attribs["type"] ?? "") && (!el.attribs["title"] ? true : el.attribs["title"] === preferred && !isAlternate(el)));
-}
-
-function appliedStyles($: cheerio.CheerioAPI): StyleSheet[] {
-  return appliedSheets($).filter((el) => el.tagName === "style").map((el) => ({ css: rawText(el), media: el.attribs["media"] ?? "" }));
 }
 
 /**

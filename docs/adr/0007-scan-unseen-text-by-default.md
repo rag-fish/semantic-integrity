@@ -64,7 +64,7 @@ needs a list of ways to hide it. It covers the `hidden` attribute and:
 | `display`, `visibility`, `content-visibility` | `none`; `hidden` or `collapse`; `hidden` |
 | `opacity` (also as a filter, or left by an animation), `font-size`, `transform`/`scale`/`zoom` | under 0.1, multiplied over nested elements; 1px or less; a scale factor under 0.1, multiplied likewise |
 | Position, translation, indent, clip, zero height or width with `overflow: hidden` | as before in a `style` attribute; in sheets, when moved 300px or more (1,000px for a margin or a relative offset, which columns use, or 500px more than the known width). A box with 10px of padding that can show its content does not count |
-| `color` | transparent, or a contrast under 1.1:1 with the nearest declared background; white if none is declared, or dark for a page with only a dark `color-scheme`. Not compared when none is declared and a linked or imported sheet was not read, because it may hold the background. An outline or shadow that can be seen counts as shown |
+| `color` | transparent, or a contrast under 1.1:1 with the nearest declared background; white if none is declared, or dark for a page with only a dark `color-scheme`. Not compared when none is declared and a linked or imported sheet was not read (or loads late, with `onload`), because it may hold the background. An outline or shadow that can be seen counts as shown |
 
 Styles come from the `style` attribute and the sheets already read. For these
 properties only, the scan matches full selectors and lets the winning
@@ -86,7 +86,9 @@ expensive. An element with too many uncertain styles, or with any once the limit
 reached, counts as hidden for the same reason. The order of linked sheets and `<style>` elements is not known, so text
 hidden in either order is scanned. What browsers ignore (invalid values and selectors, print sheets,
 styles in a template) is ignored here too, because a page could otherwise write
-a rule that shows text to the scan only. For the same reason only a plain, fully
+a rule that shows text to the scan only. The scan follows Chromium in which sheets it skips: those that are disabled, of another
+`type`, not served as CSS, with an `integrity` that does not match, or of another style set. When that
+cannot be told, a sheet can hide text but not show it, and only its transparent colors are read. For the same reason only a plain, fully
 recognized selector or value can undo a hiding rule. Text is tried with and without
 an unusual one (`revert-layer`, `color-mix()`, `calc()`), and hidden if either hides it.
 
@@ -104,11 +106,13 @@ Some readings go wrong the other way and scan text that people do see:
   edges with its text in the middle, or with a width in percent
 - text that a repeating animation shows from time to time
 - text that `all: unset` makes visible: the property is not read
+- light text whose dark background is in a sheet that was not read, when an element around it declares a
+  light one: ignoring that background would pass white text on any white page with a sheet from another origin
 - text in an SVG that is cropped to its box (`slice`) and much larger than it
 - white text that a blend mode (`mix-blend-mode: difference`) draws in black: it depends on
   which elements around it form a group
 
-They depend on the layout, such as the width of a container, or on time. If the scan trusted them, a page could use
+They depend on the layout, such as the width of a container, on time, or on what was not read. If the scan trusted them, a page could use
 them to hide text that then passes. A false finding needs text that also matches a
 pattern, such as a quoted attack in white on a dark layer.
 
@@ -182,8 +186,8 @@ read without their linked stylesheets.
 
 - Ways to hide text that the table in section 2 does not name, for example animations
   that repeat, 3D scenes and blend modes
-- Styles set by scripts, sheets from other origins, sheets beyond the first
-  five, and all linked sheets with `--file`
+- Styles set by scripts, sheets that an `onload` other than `this.media='all'` loads or switches off, sheets from other origins, sheets beyond the first
+  five or past 500 KB, sheets in a legacy encoding that the server does not name, and all linked sheets with `--file`
 - Table cells narrowed by `table-layout: fixed`, and text clipped beside or below the padding
   that keeps a box without height open
 - Text that `all` hides by undoing what showed it
@@ -192,7 +196,7 @@ read without their linked stylesheets.
 - The visible end of a box up to 3,000px wide that is partly in view: text at its hidden end passes
 - CSS values over 1,000 characters (not counting the address in a `url()`), which are left out because reading them can be slow
 - SVG text in the color of the shape behind it, or placed outside the drawing
-- `@import`, the `media` and `title` of linked sheets, CSS masks, unusual `clip-path` shapes, and text hidden by the size of its container
+- `@import`, a content security policy that blocks styles, CSS masks, unusual `clip-path` shapes, and text hidden by the size of its container
 - Encoded text: percent-encoding (including `?q=` links to chat sites), base64
   and `data:` URLs
 - An instruction split across attributes, and wording no pattern knows

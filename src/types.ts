@@ -72,7 +72,14 @@ export interface FetchedResource {
   url: string;
   statusCode?: number;
   body?: string;
+  /** The Content-Type header, if the server sent one. */
+  contentType?: string;
+  /** Of the bytes that were sent; null when they were not all read. Only for stylesheets. */
+  hashes?: SheetHashes | null;
 }
+
+/** In base64, as an `integrity` attribute writes them. */
+export type SheetHashes = Record<"sha256" | "sha384" | "sha512", string>;
 
 /** Reachability of one link listed in llms.txt. */
 export interface LinkCheck {

@@ -186,7 +186,7 @@ async function fetchStylesheets(
     await pace();
     const remainingMs = deadline - Date.now();
     if (remainingMs <= 0) break;
-    sheets.push(await fetchResource(url, { ...request, timeoutMs: remainingMs, maxBytes: STYLESHEET_MAX_BYTES }));
+    sheets.push(await fetchResource(url, { ...request, timeoutMs: remainingMs, maxBytes: STYLESHEET_MAX_BYTES, isStylesheet: true }));
   }
   return sheets;
 }

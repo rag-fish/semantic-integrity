@@ -538,17 +538,19 @@ class StyleSheets {
   private readonly ranks = new Map<string, readonly number[]>();
   private readonly quirks: boolean;
   private isLinked = false;
+  private isUnsure = false;
   private nestingBudget = NESTING_BUDGET;
   /** False when it depends on the screen or on an unread condition. */
   private isLayerOrderKnown = true;
 
   constructor(sheets: readonly StyleSheet[], quirks: boolean) {
     this.quirks = quirks;
-    for (const { css, media, isLinked } of sheets) {
+    for (const { css, media, isLinked, isUnsure = false } of sheets) {
       this.isLinked = isLinked === true;
+      this.isUnsure = isUnsure;
       this.canImport = true;
       const { active, approximate } = evaluateMedia(media);
-      if (active.includes(true)) this.read(cleanCss(css), active, approximate);
+      if (active.includes(true)) this.read(cleanCss(css), active, approximate || isUnsure);
     }
     if (this.isLayerOrderKnown) return;
     for (const rule of this.rules) {
@@ -595,7 +597,7 @@ class StyleSheets {
 
   /** "@layer a, b;" only sets the order. */
   private readStatement(source: string, block: Block): void {
-    if (this.canImport && /^\s*@import\s*(?:url\(|["'])/i.test(source.slice(0, 100).replaceAll(COMMENT, " "))) this.hasImport = true;
+    if (this.canImport && !this.isUnsure && /^\s*@import\s*(?:url\(|["'])/i.test(source.slice(0, 100).replaceAll(COMMENT, " "))) this.hasImport = true;
     const names = /^\s*@layer\s+([^]*)$/i.exec(source.slice(0, MAX_PRELUDE).replaceAll(COMMENT, " "))?.[1];
     if (names === undefined || block.skipped) return;
     for (const name of names.split(",")) this.registerLayer([block.layer, name.trim()].filter(Boolean).join("."), block);
@@ -655,6 +657,11 @@ class StyleSheets {
         // Browsers prefer the standard form, wherever it stands.
         if (atRule.startsWith("-") && this.standardAnimations.has(name)) return { ...block, skipped: true };
         if (!atRule.startsWith("-") && isSure) this.standardAnimations.add(name);
+        // An unsure sheet only adds what hides.
+        if (this.isUnsure) {
+          if (!this.animations.has(name)) this.animations.set(name, { first: new Map(), last: new Map() });
+          return { ...block, animation: { name, frames: [] } };
+        }
         // The last block of a name replaces the others. One that may not apply shows nothing.
         this.animations.set(name, { first: new Map(), last: new Map() });
         return { ...block, skipped: !isSure, animation: { name, frames: [] } };
@@ -688,6 +695,8 @@ class StyleSheets {
         // Browsers ignore !important here.
         for (const [name, { value, important }] of declarations) {
           if (important || known === undefined) continue;
+          // An unsure sheet may only take the place of a known value with one that surely hides.
+          if (this.isUnsure && !(known[frame].has(name) ? /^(?:opacity|visibility|display)$/.test(name) && mayHide(name, value) : canOnlyHide(name, value))) continue;
           const property = name.replace(DOUBT, "");
           if (property === name) known[frame].set(name, value);
           else known[frame].delete(property);
@@ -705,7 +714,7 @@ class StyleSheets {
     for (const [index, selector] of selectors.entries()) {
       if (typeof selector === "string" || selector.never) continue;
       const approximate = !isTrusted || block.approximate || selector.approximate;
-      const kept = approximate ? hidingOnly(declarations) : declarations;
+      const kept = approximate ? hidingOnly(declarations, this.isUnsure) : declarations;
       if (kept.size === 0) continue;
       this.rules.push({ selector, source: sources[index] ?? "", declarations: kept, active: block.active, approximate, layer, order: this.rules.length, isLinked: this.isLinked });
     }
@@ -755,11 +764,19 @@ const HIDES_PLACEHOLDER = /^(?:display|visibility|opacity|font-size|filter|trans
 /** Every selector in a list shares the declarations. */
 const hidingParts = new WeakMap<Declarations, Declarations>();
 
-function hidingOnly(declarations: Declarations): Declarations {
+/** One color says nothing without the others: an unsure sheet leaves the background unknown instead. */
+const INK = /^(?:color|fill|stroke|text-(?!indent)|background-)/;
+
+function canOnlyHide(name: string, value: string): boolean {
+  if (INK.test(name)) return /^(?:color|text-fill)/.test(name) && (parseColor(value)?.[3] ?? 1) < 0.1;
+  return name.startsWith("display") || mayHide(name, value);
+}
+
+function hidingOnly(declarations: Declarations, isUnsure = false): Declarations {
   let hiding = hidingParts.get(declarations);
   if (hiding === undefined) {
     // Any display can give an inline element a size, which the rest may take away.
-    hiding = new Map([...declarations].filter(([name, { value }]) => name.startsWith("display") || mayHide(name, value)));
+    hiding = new Map([...declarations].filter(([name, { value }]) => isUnsure ? canOnlyHide(name, value) : name.startsWith("display") || mayHide(name, value)));
     hidingParts.set(declarations, hiding);
   }
   return hiding;
@@ -815,6 +832,7 @@ function readChoice(query: string, width: number, height: number): boolean | nul
 const SIZE_IN_QUERY = "(\\d+(?:\\.\\d+)?|\\.\\d+)(px|r?em)?";
 const LIMIT = new RegExp(`^(min|max)-(?:device-)?(width|height) ?: ?${SIZE_IN_QUERY}$`);
 const RANGE = new RegExp(`^(?:${SIZE_IN_QUERY} ?(<=?|>=?) ?)?(width|height)(?: ?(<=?|>=?) ?${SIZE_IN_QUERY})?$`);
+const ASPECT_RATIO = /^(?:(min|max)-)?(?:device-)?aspect-ratio ?: ?(\d+(?:\.\d+)?|\.\d+)(?: ?\/ ?(\d+(?:\.\d+)?|\.\d+))?$/;
 /** Features with the values that a visitor's browser has, then its other valid values. */
 const FEATURES: Readonly<Record<string, readonly [RegExp, RegExp]>> = {
   "prefers-color-scheme": [/^light$/, /^dark$/],
@@ -856,6 +874,14 @@ function mediaFeature(part: string, isFirst: boolean, width: number, height: num
     return before && (range[5] === undefined || compare(size, range[5], high));
   }
   if (/^orientation ?: ?(?:portrait|landscape)$/.test(feature)) return feature.endsWith("portrait") === height >= width;
+  const ratio = ASPECT_RATIO.exec(feature);
+  if (ratio) {
+    // Hardly any window has exactly the shape of a screen.
+    if (ratio[1] === undefined) return null;
+    const [actual, wanted] = [width / height, Number(ratio[2]) / Number(ratio[3] ?? 1)];
+    if (Number.isNaN(wanted)) return null;
+    return actual === wanted ? null : ratio[1] === "min" ? actual > wanted : actual < wanted;
+  }
   const [name = "", value = ""] = feature.split(/ ?: ?/);
   // The name is the page's: it can be "constructor".
   const [holds, others] = Object.hasOwn(FEATURES, name) ? (FEATURES[name] ?? []) : [];
@@ -879,6 +905,8 @@ export interface StyleSheet {
   css: string;
   media: string;
   isLinked?: boolean;
+  /** Browsers may not apply it: it can hide text but not show it. */
+  isUnsure?: boolean;
 }
 
 /** Match every rule against the page once and return a lookup for the styles of an element. */

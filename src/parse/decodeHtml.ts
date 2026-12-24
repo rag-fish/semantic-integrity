@@ -19,6 +19,11 @@ export function decodeHtml(bytes: Uint8Array, contentType?: string | null): stri
   return decoder.decode(bytes);
 }
 
+/** The same for a stylesheet, which has no <meta>. */
+export function decodeCss(bytes: Uint8Array, contentType?: string | null): string {
+  return (bomDecoder(bytes) ?? headerDecoder(contentType) ?? new TextDecoder("utf-8")).decode(bytes);
+}
+
 function bomDecoder(bytes: Uint8Array): Decoder | undefined {
   const [a, b, c] = bytes;
   if (a === 0xef && b === 0xbb && c === 0xbf) return new TextDecoder("utf-8");

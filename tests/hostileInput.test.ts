@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { stylesheetUrls } from "../src/parse/stylesheetLinks.js";
 import { analyzeParity } from "../src/analyze/analyzeParity.js";
 import { parsePage } from "../src/parse/parsePage.js";
 
@@ -109,5 +110,16 @@ describe("hostile input is read in linear time", () => {
   it("treats rules it has no budget for as hiding", { timeout: 15_000 }, () => {
     const filler = many(2_000, (i) => `i ~ i.x${i} ~ .x{opacity:0}`);
     expect(styled(`${filler}.w .late{display:none}`, `${items}<div class="w"><p class="late">${INJECTION}</p></div>`)).toHaveLength(1);
+  });
+
+  it("does not join a long base to every link", { timeout: 15_000 }, () => {
+    const html = `<base href="/${"a".repeat(1_000_000)}">${'<link rel="stylesheet" href="s.css">'.repeat(20_000)}`;
+    expect(stylesheetUrls(html, "https://example.com/")).toEqual(["https://example.com/s.css"]);
+  });
+
+  it("reads long attributes of sheets once", { timeout: 15_000 }, () => {
+    const long = `${" ".repeat(300_000)}x`;
+    const head = `<style type="${long}"></style><link rel="stylesheet" href="a.css" type="${long}" media="print" onload="${long}" integrity="${long}">`;
+    expect(layers(page(`<p style="display:none">${INJECTION}</p>`, head))).toHaveLength(1);
   });
 });
