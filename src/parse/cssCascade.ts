@@ -74,18 +74,12 @@ export type StylesOf = (el: DomElement) => readonly (readonly Style[])[];
 export interface Styles {
   stylesOf: StylesOf;
   /** By name. */
-  animations: ReadonlyMap<string, Animation>;
+  animations: ReadonlyMap<string, AnimationValues>;
   /** A rule makes the placeholder of some field invisible. */
   hidesPlaceholders: boolean;
 }
 
-/** What the frames of an animation set. */
-export interface Animation {
-  /** The values in the last frame. */
-  end: AnimationValues;
-  /** Values in any frame that do not hide. */
-  seen: AnimationValues;
-}
+/** The values in the last frame of an animation. */
 export type AnimationValues = ReadonlyMap<string, string>;
 
 const ANIMATION = ["name", "duration", "delay", "fill-mode", "direction", "play-state", "iteration-count", "timeline"].map((name) => `animation-${name}`);
@@ -107,8 +101,9 @@ const PROPERTIES: ReadonlyMap<string, readonly string[]> = new Map([
   ["inset-inline-end", ["right"]],
   ["inset-block-start", ["top"]],
   ["inset-block-end", ["bottom"]],
-  ["margin", ["margin-top", "margin-left"]],
-  ["margin-inline", ["margin-left"]],
+  ["margin", ["margin-top", "margin-right", "margin-left"]],
+  ["margin-inline", ["margin-left", "margin-right"]],
+  ["margin-inline-end", ["margin-right"]],
   ["margin-inline-start", ["margin-left"]],
   ["margin-block", ["margin-top"]],
   ["margin-block-start", ["margin-top"]],
@@ -136,7 +131,7 @@ const PROPERTIES: ReadonlyMap<string, readonly string[]> = new Map([
   ["-webkit-flex", ["flex-grow", "flex-basis"]],
   ...[
     ...ANIMATION, "background-color", "background-image", "background-clip", "color", "display", "visibility", "content-visibility", "opacity",
-    "font-size", "transform", "scale", "translate", "position", "left", "top", "right", "bottom", "zoom", "flex-direction", "text-indent", "margin-left", "margin-top", "clip", "clip-path",
+    "font-size", "transform", "scale", "translate", "position", "left", "top", "right", "bottom", "zoom", "flex-direction", "text-indent", "margin-left", "margin-right", "margin-top", "clip", "clip-path",
     "padding-top", "padding-right", "padding-bottom", "padding-left", "float",
     "width", "height", "max-height", "max-width", "min-height", "min-width", "flex-grow", "flex-basis", "overflow-x", "overflow-y", "filter", "fill", "fill-opacity", "stroke", "text-shadow", "color-scheme",
   ].map((name): [string, string[]] => [name, [name]]),
@@ -193,6 +188,7 @@ const PLAIN: Readonly<Record<string, RegExp>> = {
   zoom: only(`normal|${SHARE}`),
   "flex-direction": only("(?:row|column)(?:-reverse)?"),
   "margin-left": OFFSET,
+  "margin-right": OFFSET,
   "margin-top": OFFSET,
   "padding-top": PADDING,
   "padding-right": PADDING,
@@ -416,6 +412,7 @@ export function mayHide(written: string, value: string): boolean {
     case "color":
     case "text-fill":
     case "background-color":
+    case "margin-right":
     case "padding-top":
     case "padding-right":
     case "padding-bottom":
@@ -493,7 +490,7 @@ const EVERY_SCREEN: readonly boolean[] = SCREENS.map(() => true);
 
 class StyleSheets {
   readonly rules: StyleRule[] = [];
-  readonly animations = new Map<string, { end: Map<string, string>; seen: Map<string, string> }>();
+  readonly animations = new Map<string, Map<string, string>>();
   hidesPlaceholders = false;
   /** Cascade layers by first appearance; later ones win. */
   private readonly layers = new Map<string, number>();
@@ -600,7 +597,7 @@ class StyleSheets {
         const name = condition.trim().replace(/["']/g, "");
         if (!outer.active.includes(true)) return { ...block, skipped: true };
         // The last block of a name replaces the others. One that may not apply shows nothing.
-        this.animations.set(name, { end: new Map(), seen: new Map() });
+        this.animations.set(name, new Map());
         const isSure = !outer.approximate && !outer.active.includes(false);
         return { ...block, skipped: !isSure, animation: { name, isEnd: false } };
       }
@@ -628,12 +625,11 @@ class StyleSheets {
     if (block.skipped || block.selector === null || declarations.size === 0) return;
     block.declarations = new Map();
     if (block.animation !== null) {
-      const { end, seen } = this.animations.get(block.animation.name) ?? {};
+      if (!block.animation.isEnd) return;
+      const end = this.animations.get(block.animation.name);
       // Browsers ignore !important here.
       for (const [name, { value, important }] of declarations) {
-        if (important || end === undefined || seen === undefined) continue;
-        if (!name.endsWith(DOUBT) && !mayHide(name, value)) seen.set(name, value);
-        if (!block.animation.isEnd) continue;
+        if (important || end === undefined) continue;
         const property = name.replace(DOUBT, "");
         if (property === name) end.set(name, value);
         else end.delete(property);
@@ -1034,7 +1030,7 @@ function placesOf(elements: DomElement[]): Map<unknown, Place> {
 
 interface PageSize {
   elements: number;
-  /** The length of the longest value of an attribute; 0 when all are short. */
+  /** The length of the longest value of an attribute, or of any for an escaped name; 0 when all are short. */
   longest: (attribute: string) => number;
   /** As if one element were the deepest and had the most siblings. */
   worst: Place;
@@ -1051,7 +1047,7 @@ function pageSizeOf(elements: DomElement[], places: Map<unknown, Place>): PageSi
   for (const { attribs } of elements) {
     for (const [name, value] of Object.entries(attribs)) if (value.length > (lengths.get(name) ?? SHORT_ATTRIBUTE)) lengths.set(name, value.length);
   }
-  return { elements: elements.length, longest: (name) => lengths.get(name) ?? 0, worst: { ...worst, mostSiblings: worst.siblings } };
+  return { elements: elements.length, longest: (name) => (name.includes(ESCAPED) ? [...lengths.values()].reduce((most, length) => Math.max(most, length), 0) : (lengths.get(name) ?? 0)), worst: { ...worst, mostSiblings: worst.siblings } };
 }
 
 /** Upper bound for the elements a selector visits, stopping once it passes the budget. */
@@ -1087,13 +1083,16 @@ const SEARCH_SPEED = 200;
 /** Passing a sibling takes this much of the time that testing a selector on it takes. */
 const COUNT_COST = 1 / 16;
 
+/** Stands for an escaped character. */
+const ESCAPED = "\u0001";
+
 /** `text` is a selector as readSelector writes it. */
 function readWalks(text: string, longest: PageSize["longest"]): Walks {
   const start = (): Walks => ({ up: 0, runs: [{ tildes: 0, counts: 0 }], searches: 0, inner: [] });
   const root = start();
   const open: { walks: Walks; isHas: boolean; outer: Walks | null }[] = [{ walks: root, isHas: false, outer: null }];
   const tokens = text
-    .replace(/\\[\s\S]/g, "_")
+    .replace(/\\[\s\S]/g, ESCAPED)
     .matchAll(/"[^"]*"|'[^']*'|\[(?:[^\]"']|"[^"]*"|'[^']*')*\]|\.[^\s.#:,()[\]>+~]+|:(has|is|not)\(|:(?:nth-[a-z-]*\([^()]*\)|(?:first|last|only)-of-type|only-child)| ([>+~]) |[ ,()]/g);
   for (const [token, group, combinator] of tokens) {
     const level = open.at(-1);

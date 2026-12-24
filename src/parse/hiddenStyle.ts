@@ -14,8 +14,6 @@ export interface HiddenByStyle {
   kind: StyleKind;
   /** The CSS selector that hides the element; null for its own style attribute. */
   selector: string | null;
-  /** A box without a size hides what it clips: everything in it, or not the placed elements. */
-  clips?: "flow" | "placed";
 }
 
 export interface StyleVerdicts {
@@ -27,7 +25,7 @@ export interface StyleVerdicts {
    * may still be seen.
    */
   textHidden: Map<DomElement, HiddenByStyle>;
-  /** Elements whose own visibility hides them. */
+  /** Elements that their own visibility or an indent hides. */
   invisible: Set<DomElement>;
 }
 
@@ -41,6 +39,8 @@ const MIN_OFFSET = 300;
 const MIN_FLOW_OFFSET = 1_000;
 /** Pixels between the page and a box in the flow that ends to the left of it. */
 const MIN_GAP = 500;
+/** No window here is higher or wider. */
+const MAX_SCREEN = 1_920;
 /** Pixels of a wide box that count as in view with it, as in a carousel. */
 const MAX_BOX = 3_000;
 /** A box without a height or a width shows its content on this much padding. */
@@ -83,16 +83,13 @@ export function judgeStyles(elements: DomElement[], { stylesOf, animations }: St
     budget -= written.length - 1;
     const styles = budget < 0 && written.length > 1 ? UNREAD_STYLES : settled(written);
     const box = { flex: outer?.flex ?? null, isItem: outer?.isItem ?? false, isField: el.tagName === "input" || el.tagName === "textarea", layout: defaultLayout(el) };
-    const verdictOf = verdictIn(box);
-    const isWhole = (verdict: HiddenByStyle | null) => (verdict?.clips === undefined ? verdict : null);
-    const reason = firstOf(styles, (style) => isWhole(verdictOf(style))) ?? firstOf(styles, verdictOf);
+    const reason = firstOf(styles, verdictIn(box));
     const around = outer ?? (isDark || styles.some(asksForDark) ? DARK_PAGE_INK : PAGE_INK);
     const possible = styles.map((style) => inkOf(el, style, around));
     let ink = possible.find(isUnseen) ?? possible[0] ?? PAGE_INK;
-    if (opened.has(el)) ink = { ...ink, hiddenBy: null, boxHiddenBy: null, indentedBy: null, clippedBy: null, opacity: 1, scale: 1 };
-    else if (reason?.clips !== undefined) ink = { ...ink, clippedBy: reason };
+    if (opened.has(el)) ink = { ...ink, hiddenBy: null, boxHiddenBy: null, indentedBy: null, opacity: 1, scale: 1 };
     else if (ink.boxHiddenBy === null && reason !== null) ink = { ...ink, boxHiddenBy: reason };
-    return { reason: isWhole(reason), ink, isInvisible: ink.hiddenBy !== null && styles.some((style) => /^(?:hidden|collapse)$/.test(style.get("visibility")?.value ?? "")) };
+    return { reason, ink, isInvisible: ink.indentedBy !== null || ink.hiddenBy !== null && styles.some((style) => /^(?:hidden|collapse)$/.test(style.get("visibility")?.value ?? "")) };
   };
   /** By styles, by the ink around the element, by kind of element. */
   const judged = new Map<readonly Style[], Map<Ink | null, Map<string, ScreenVerdict>>>();
@@ -116,7 +113,7 @@ export function judgeStyles(elements: DomElement[], { stylesOf, animations }: St
     if (first !== undefined && screens.every(({ reason }) => reason !== null)) hidden.set(el, first.reason ?? UNKNOWN_REASON);
     inksOf.set(el, screens.map(({ ink }) => ink));
     if (screens.every(({ ink }) => isUnseen(ink))) {
-      textHidden.set(el, first?.ink.hiddenBy ?? first?.ink.clippedBy ?? first?.ink.indentedBy ?? first?.ink.tinyBy ?? first?.ink.boxHiddenBy ?? UNKNOWN_REASON);
+      textHidden.set(el, first?.ink.hiddenBy ?? first?.ink.indentedBy ?? first?.ink.tinyBy ?? first?.ink.boxHiddenBy ?? UNKNOWN_REASON);
       if (screens.every(({ isInvisible }) => isInvisible)) invisible.add(el);
     }
   }
@@ -128,7 +125,7 @@ interface ScreenVerdict {
   /** What hides its box, if anything does. */
   reason: HiddenByStyle | null;
   ink: Ink;
-  /** Its own visibility hides it. */
+  /** Its own visibility or an indent hides it. */
   isInvisible: boolean;
 }
 
@@ -235,20 +232,18 @@ function hiddenReason(style: Style, box: Box): HiddenByStyle | null {
   };
   const sizes = layout === "block" ? ["height", "max-height", "width", "max-width"] : [];
   const collapsed = sizes.find((name) => !canGrow(name) && !showsPadding(name) && /^(?:0(?:\.0+)?(?:[a-z]+|%)?|(?:0\.\d+|1)px)$/.test(get(name)));
-  if (collapsed !== undefined && (isField || /hidden|clip|auto|scroll/.test(`${get("overflow-x")} ${get("overflow-y")}`))) {
-    return { ...because(style, collapsed), clips: isPositioned || get("transform") !== "" ? "placed" : "flow" };
-  }
+  if (collapsed !== undefined && (isField || /hidden|clip|auto|scroll/.test(`${get("overflow-x")} ${get("overflow-y")}`))) return because(style, collapsed);
 
   const least = isPlaced ? MIN_OFFSET : MIN_FLOW_OFFSET;
   // "left: -9999px; right: -9999px; margin: 0 auto" centers a box, too.
-  const isBetween = isPlaced && get("margin-left") === "auto" && toPixels(get("width")) > 0 && toPixels(get("left")) === toPixels(get("right"));
-  const moved = (isBetween ? ["top", "bottom"] : ["left", "top", "right", "bottom"]).find((name) => isPositioned && isMovedAway(style, name, least));
+  const isBetween = isPlaced && get("margin-left") === "auto" && get("margin-right") === "auto" && toPixels(get("width")) > 0 && toPixels(get("left")) === toPixels(get("right"));
+  const moved = (isBetween ? ["top", "bottom"] : ["left", "top", "right", "bottom"]).find((name) => isPositioned && isMovedAway(style, name, least, isInline));
   if (moved !== undefined) return because(style, moved, "offscreen");
   // Above the window, where nobody can scroll.
   if (get("position") === "fixed" && toPixels(get("bottom")) > 3_000) return because(style, "bottom", "offscreen");
   // "left: 50%; margin-left: -400px" centers a wide element.
   const isCentered = isPositioned && /^(?:[3-6]\d|70)(?:\.\d+)?%$/.test(get("left")) && isOnScreen(style);
-  if (!isCentered && isMovedAway(style, "margin-left", least)) return because(style, "margin-left", "offscreen");
+  if (!isCentered && isMovedAway(style, "margin-left", least, isInline)) return because(style, "margin-left", "offscreen");
   // Pulling a section over the one before it is ordinary layout, up to a point.
   if (isInline) return null;
   if (isMovedAway(style, "margin-top", MIN_FLOW_OFFSET)) return because(style, "margin-top", "offscreen");
@@ -286,22 +281,17 @@ function animatedValues(lists: ReadonlyMap<string, string[]>, animations: Styles
     const animation = animations.get(name.replace(/["']/g, ""));
     if (animation === undefined || at("play-state") !== "running" || !/^(?:auto|(?:scroll|view)\()/.test(at("timeline"))) continue;
     const [delay, duration, count] = [toSeconds(at("delay")), toSeconds(at("duration")), at("iteration-count")];
-    // One that repeats shows its text again and again, as in rotating quotes.
-    const repeats = count === "infinite" && duration >= MIN_CYCLE && duration <= MAX_CYCLE && delay <= MAX_REVEAL;
     const stays = /^(?:forwards|both)$/.test(at("fill-mode")) && at("direction") === "normal" && /^[1-9]\d*$/.test(count);
-    if (!repeats && !stays) continue;
+    if (!stays) continue;
     const seconds = delay + duration * Number(count);
-    for (const [property, value] of repeats ? animation.seen : animation.end) {
-      const isInTime = repeats || seconds <= (mayHide(property, value) ? MAX_FADE : MAX_REVEAL);
+    for (const [property, value] of animation) {
+      const isInTime = seconds <= (mayHide(property, value) ? MAX_FADE : MAX_REVEAL);
       // An element that is not displayed runs no animation.
       if (isInTime && property !== "content-visibility" && (property !== "display" || value === "none")) result.set(property, value);
     }
   }
   return result;
 }
-/** Seconds that a repeating animation takes, for its text to be read. */
-const MIN_CYCLE = 1;
-const MAX_CYCLE = 60;
 /** Seconds until a reveal is over, and until text that fades away counts as never shown. */
 const MAX_REVEAL = 10;
 const MAX_FADE = 1;
@@ -328,13 +318,15 @@ function toPixels(value: string): number {
 }
 
 /** Does an offset or a margin of at least `least` pixels take the whole box out of view? */
-function isMovedAway(style: Style, name: string, least: number): boolean {
+function isMovedAway(style: Style, name: string, least: number, isInline = false): boolean {
   const written = style.get(name)?.value ?? "";
   const shift = toPixels(written);
-  if (!(shift < 0)) return isFarAway(written, least);
+  // Sections are often pulled up over a part of the window.
+  if (/v(?:w|h|i|b|min|max)$/.test(written)) return name === "margin-top" ? shift < -MAX_SCREEN : isFarAway(written);
+  if (!(shift < 0)) return false;
   // Padding on the same side puts the content back in its place.
   const moved = shift + (name.startsWith("margin") ? paddingSize(style.get(name.replace("margin", "padding"))?.value ?? "") : 0);
-  const size = knownSize(style, /left|right/.test(name) ? "width" : "height");
+  const size = isInline ? 0 : knownSize(style, /left|right/.test(name) ? "width" : "height");
   // Ordinary columns begin at different places, but a box that ends this far out is never in view.
   if (moved + size <= -MIN_GAP && /left$/.test(name) && size > 0) return true;
   return moved <= -least && moved + size <= 0;
@@ -355,7 +347,8 @@ const shiftsOf = remembered((transform: string): [offset: string, axis: number][
 
 /** In pixels, 0 when it is not known. Text at the start of a wider box is out of view, even if its end is not. */
 function knownSize(style: Style, name: string): number {
-  return Math.min(toPixels(style.get(name)?.value ?? "") || 0, MAX_BOX);
+  const most = toPixels(style.get(`max-${name}`)?.value ?? "");
+  return Math.min(toPixels(style.get(name)?.value ?? "") || 0, Number.isNaN(most) ? MAX_BOX : most, MAX_BOX);
 }
 
 /** Percentages are of a container taken to be 1,000 pixels wide. */
@@ -453,8 +446,6 @@ interface Ink {
   link: Rgb;
   /** What moves the text itself out of view. */
   indentedBy: HiddenByStyle | null;
-  /** A box without a size around the text, which a placed element can leave. */
-  clippedBy: HiddenByStyle | null;
   /** The visibility that hides the text, if any does. */
   hiddenBy: HiddenByStyle | null;
   /** What hides the box around it on this screen; nothing inside can undo that. */
@@ -475,7 +466,7 @@ interface Ink {
 }
 
 const BLACK: Rgb = [0, 0, 0];
-const PAGE_INK: Ink = { text: BLACK, invisible: false, back: [255, 255, 255], link: [0, 0, 238], outlines: [], isDark: false, indentedBy: null, clippedBy: null, hiddenBy: null, boxHiddenBy: null, hasStroke: false, opacity: 1, scale: 1, flex: null, isItem: false, size: 16, tinyBy: null };
+const PAGE_INK: Ink = { text: BLACK, invisible: false, back: [255, 255, 255], link: [0, 0, 238], outlines: [], isDark: false, indentedBy: null, hiddenBy: null, boxHiddenBy: null, hasStroke: false, opacity: 1, scale: 1, flex: null, isItem: false, size: 16, tinyBy: null };
 /** With "color-scheme: dark", as Chromium draws it. */
 const DARK_PAGE_INK: Ink = { ...PAGE_INK, text: [255, 255, 255], back: [18, 18, 18], link: [158, 158, 255], isDark: true };
 const DARK_BUTTON_BACK: Rgb = [107, 107, 107];
@@ -490,12 +481,12 @@ const CONTROL_TAGS = new Set(["button", "input", "select", "textarea"]);
 function inkOf(el: DomElement, style: Style, outer: Ink): Ink {
   const get = (name: string) => style.get(name)?.value ?? "";
   // The children of an element without a box are items of the container around it.
+  const isInline = layoutOf(style, { isItem: outer.isItem, layout: defaultLayout(el) }) === "inline";
   let ink: Ink = outer.isItem && get("display") !== "contents" ? { ...outer, flex: null, isItem: false } : outer;
   if (/flex|grid|box/.test(get("display"))) ink = { ...ink, isItem: true };
   if (get("display").includes("flex")) ink = { ...ink, flex: get("flex-direction").startsWith("column") ? "height" : "width" };
   const opacity = (fraction(get("opacity")) || 1) * filterOpacity(get("filter"));
   if (opacity < 1) ink = { ...ink, opacity: ink.opacity * opacity };
-  const isInline = layoutOf(style, { isItem: outer.isItem, layout: defaultLayout(el) }) === "inline";
   const scale = (isInline ? 1 : scaleOf(get("transform")) * (fraction(get("scale")) || 1)) * (fraction(get("zoom")) || 1);
   if (scale !== 1) ink = { ...ink, scale: ink.scale * scale };
   const scheme = declared(style.get("color-scheme"));
@@ -504,8 +495,9 @@ function inkOf(el: DomElement, style: Style, outer: Ink): Ink {
   const visibility = declared(style.get("visibility"));
   if (visibility !== undefined) ink = { ...ink, hiddenBy: /^(?:hidden|collapse)$/.test(visibility) ? because(style, "visibility") : null };
   const indent = declared(style.get("text-indent"));
-  if (indent !== undefined) ink = { ...ink, indentedBy: isFarAway(indent) ? because(style, "text-indent", "offscreen") : null };
-  if (ink.clippedBy !== null) ink = { ...ink, clippedBy: clipAfter(ink.clippedBy, get("position")) };
+  // On an inline element it only counts for blocks inside, so it cannot bring the text back.
+  if (indent !== undefined && isFarAway(indent)) ink = { ...ink, indentedBy: because(style, "text-indent", "offscreen") };
+  else if (indent !== undefined && !isInline) ink = { ...ink, indentedBy: null };
   const writtenSize = style.get("font-size")?.value;
   const size = writtenSize === undefined && CONTROL_TAGS.has(el.tagName) ? CONTROL_SIZE : fontSize(writtenSize, outer.size);
   if (size !== outer.size) ink = { ...ink, size, tinyBy: size !== null && size <= 1 ? because(style, "font-size") : null };
@@ -552,13 +544,6 @@ function inkOf(el: DomElement, style: Style, outer: Ink): Ink {
     ink = { ...ink, text: color === null || isGradientText ? null : blend(color, ink.back), invisible: color !== null && color[3] < MIN_OPACITY && !isGradientText };
   }
   return background === "currentcolor" ? { ...ink, back: ink.text } : ink;
-}
-
-/** An absolutely placed element leaves a clipping box that is not positioned, a fixed one leaves any. */
-function clipAfter(clip: HiddenByStyle, position: string): HiddenByStyle | null {
-  if (position === "fixed" || (position === "absolute" && clip.clips === "flow")) return null;
-  // Placed elements inside a positioned one stay with it.
-  return position === "relative" || position === "sticky" ? { ...clip, clips: "placed" } : clip;
 }
 
 /** Its color is not compared with what is behind it, which can be any shape. */
@@ -617,9 +602,9 @@ function blend([r, g, b, alpha]: Rgba, behind: Rgb | null): Rgb | null {
   return [mix(r, behind[0]), mix(g, behind[1]), mix(b, behind[2])];
 }
 
-function isUnseen({ text, invisible, back, hiddenBy, boxHiddenBy, indentedBy, clippedBy, tinyBy, opacity, scale, outlines }: Ink): boolean {
+function isUnseen({ text, invisible, back, hiddenBy, boxHiddenBy, indentedBy, tinyBy, opacity, scale, outlines }: Ink): boolean {
   if (opacity < MIN_OPACITY || scale < MIN_SCALE) return true;
-  if (boxHiddenBy !== null || hiddenBy !== null || indentedBy !== null || clippedBy !== null || tinyBy !== null) return true;
+  if (boxHiddenBy !== null || hiddenBy !== null || indentedBy !== null || tinyBy !== null) return true;
   if (outlines.some((color) => back === null || contrast(color, back) >= MIN_CONTRAST)) return false;
   if (invisible) return true;
   return text !== null && back !== null && contrast(text, back) < MIN_CONTRAST;

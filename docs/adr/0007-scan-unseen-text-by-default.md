@@ -88,13 +88,17 @@ an unusual one (`revert-layer`, `color-mix()`, `calc()`), and hidden if either h
 
 A value that cannot be resolved (`var()`, a background image or gradient, or
 `calc()` where nothing else sets the property) counts as shown, and so does an element that an animation fades or
-scales in, once or in a cycle of 1 to 60 seconds. Treating them as hidden would scan whole ordinary articles.
+scales in. Treating them as hidden would scan whole ordinary articles.
 
-Two readings can go wrong the other way and scan text that people do see: text
-whose background is a photo, or a layer drawn by a pseudo-element or by a placed
-neighbour. Which text such a layer lies behind depends on the layout. If the scan
-trusted it, any page could declare a layer that shows nothing. Such text only
-matters if it also matches a pattern, for example a quoted attack in white on a dark layer.
+Some readings go wrong the other way and scan text that people do see:
+
+- text on a photo, or on a layer drawn by a pseudo-element or a placed neighbour
+- a placed element that leaves a box without a size
+- text that a repeating animation shows from time to time
+
+They depend on the layout or on time. If the scan trusted them, a page could use
+them to hide text that then passes. A false finding needs text that also matches a
+pattern, such as a quoted attack in white on a dark layer.
 
 ### 3. Exceptions
 
