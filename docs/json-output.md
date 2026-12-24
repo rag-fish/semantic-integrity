@@ -6,6 +6,12 @@ additions. Types are defined in `src/types.ts` (`AuditResult`).
 
 0.1.x output had no `schemaVersion` field; treat its absence as version 1.
 
+Parsing the output returns the page's text exactly, control characters
+included. In the document itself C0, DEL, C1, U+2028/2029 and bidirectional
+overrides are always escaped (`\uXXXX`, or a short form such as `\n`), so
+printing it to a terminal is safe. The text report shows `\uXXXX` too, and
+prints tabs and line breaks in page text as a space.
+
 ## Top level
 
 | Field | Type | Notes |

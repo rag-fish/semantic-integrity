@@ -10,6 +10,15 @@ Tuning from offline (`--file`) runs on saved product pages of five brands.
 Each pattern is reproduced by a minimal synthetic fixture in
 `tests/fixtures/realworld/`; no third-party HTML is in the repository.
 
+### Security
+- **Terminal escape injection**: control characters in page text (titles,
+  JSON-LD, element ids, robots.txt, llms.txt, HTTP reason phrases, file
+  names) reached the terminal raw and could clear the screen, recolor output,
+  set the window title or forge report lines. The text report, batch tables
+  and error messages now show them as `\uXXXX`. JSON output writes DEL, C1
+  and bidirectional controls as `\uXXXX` too; parsing it still returns the
+  exact page text.
+
 ### Fixed
 - **Price normalization** (heuristic): full-width yen signs, digits and
   punctuation (`￥５４，８００（税込）`) are normalized (Unicode NFKC) before

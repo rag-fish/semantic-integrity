@@ -27,8 +27,26 @@ check() {
     echo "ok    $label"
     return
   fi
-  tail -n 15 "$WORK/out" | sed 's/^/      /'
+  # cat -v: a failing output may hold the raw control characters it is reported for.
+  tail -n 15 "$WORK/out" | cat -v | sed 's/^/      /'
   failures=$((failures + 1))
+}
+
+# check_escaped <label> <expected exit code> <command...>
+# The output must show page control characters as \uXXXX and hold no raw one
+# (C0 except newline, DEL, C1, line separators, bidirectional overrides).
+check_escaped() {
+  local label=$1 want_code=$2
+  shift 2
+  check "$label" "$want_code" '\u001b' "$@"
+  # Node, not grep -P: BSD grep on macOS has no -P.
+  if ! node -e '
+    const output = require("node:fs").readFileSync(process.argv[1], "utf8");
+    process.exit(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069]/.test(output) ? 1 : 0);
+  ' "$WORK/out"; then
+    echo "FAIL  $label: raw control characters in the output"
+    failures=$((failures + 1))
+  fi
 }
 
 check "typecheck" 0 "" npm run --silent typecheck
@@ -48,6 +66,21 @@ check "batch reports every page" 2 "2 PASS, 1 FAIL, 1 ERROR" "${CLI[@]}" --file 
 check "missing file is an error" 2 "ENOENT" "${CLI[@]}" --file "$WORK/none.html"
 check "file: URL is refused" 2 "Unsupported protocol" "${CLI[@]}" file:///etc/passwd
 
+# Hostile text in a title and in a file name: clear screen, set window title, C1 CSI, forged line.
+mkdir "$WORK/hostile"
+HOSTILE_TITLE=$(printf 'T\033[2J\033]0;pwned\007\302\2331m\nForged line')
+printf '<html><head><title>%s</title></head><body><h1>x</h1></body></html>' "$HOSTILE_TITLE" \
+  | tee "$WORK/hostile/page.html" >"$WORK/hostile/$(printf 'n\033[31m.html')"
+check_escaped "text report escapes page text" 0 "${CLI[@]}" --file "$WORK/hostile/page.html"
+check_escaped "batch table escapes file names" 2 "${CLI[@]}" --file -r "$WORK/hostile"
+check_escaped "batch details escape page text" 0 "${CLI[@]}" --file -r "$WORK/hostile" --base-url https://example.com --details
+check_escaped "JSON escapes page text" 0 "${CLI[@]}" --file "$WORK/hostile/page.html" --json
+"${CLI[@]}" --file "$WORK/hostile/page.html" --json >"$WORK/hostile.json"
+check "JSON is lossless" 0 "" node -e '
+  const { findings } = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
+  process.exit(findings.some((f) => f.detail === process.argv[2]) ? 0 : 1);
+' "$WORK/hostile.json" "$HOSTILE_TITLE"
+
 cat >"$WORK/server.mjs" <<'JS'
 import { readFileSync, writeFileSync } from "node:fs";
 import http from "node:http";
@@ -58,6 +91,9 @@ const server = http.createServer((req, res) => {
     res.writeHead(200, { "content-type": "text/html" }).end(readFileSync(page));
   } else if (req.url === "/redirect") {
     res.writeHead(302, { location: "/page" }).end();
+  } else if (req.url === "/hostile-reason") {
+    // Raw socket: node:http refuses to send control characters in a reason phrase.
+    res.socket.end("HTTP/1.1 503 Down\x1b[2J\r\ncontent-length: 0\r\n\r\n");
   } else {
     res.writeHead(404).end();
   }
@@ -72,6 +108,7 @@ if [ -s "$WORK/port" ]; then
   BASE="http://127.0.0.1:$(cat "$WORK/port")"
   check "live page" 0 "LLM Readiness Score:" "${CLI[@]}" "$BASE/page" --delay 0
   check "redirect is followed" 0 "\"finalUrl\": \"$BASE/page\"" "${CLI[@]}" "$BASE/redirect" --delay 0 --json
+  check_escaped "error message escapes the HTTP reason" 2 "${CLI[@]}" "$BASE/hostile-reason" --delay 0
   check "404 is not audited" 2 "HTTP 404" "${CLI[@]}" "$BASE/none" --delay 0
 else
   echo "FAIL  loopback server did not start"
