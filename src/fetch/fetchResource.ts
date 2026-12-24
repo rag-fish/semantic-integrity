@@ -1,4 +1,6 @@
-import type { FetchedResource } from "../types.js";
+import { createHash } from "node:crypto";
+import type { FetchedResource, SheetHashes } from "../types.js";
+import { decodeCss } from "../parse/decodeHtml.js";
 import { fetchHonoringRetryAfter, realSleep, requestTimer, type Sleep } from "./polite.js";
 
 /** RFC 9309 §2.5 asks parsers to read at least 500 KiB; we use that as the cap. */
@@ -10,6 +12,8 @@ export interface ResourceRequest {
   method?: "GET" | "HEAD";
   /** Bytes of body to keep; 0 skips reading the body. */
   maxBytes?: number;
+  /** Decode the body as CSS, and hash it to compare it with an `integrity` attribute. */
+  isStylesheet?: boolean;
   /** Waits out a 429 Retry-After; replaced in tests. */
   sleep?: Sleep;
 }
@@ -31,7 +35,10 @@ export async function fetchResource(url: string, request: ResourceRequest): Prom
     const maxBytes = request.maxBytes ?? DEFAULT_MAX_BYTES;
     const body = maxBytes > 0 && request.method !== "HEAD" ? await readLimited(response, maxBytes) : undefined;
     if (body === undefined) await response.body?.cancel();
-    return { url, statusCode: response.status, body };
+    const contentType = response.headers.get("content-type") ?? undefined;
+    if (body === undefined) return { url, statusCode: response.status, contentType };
+    if (!request.isStylesheet) return { url, statusCode: response.status, body: new TextDecoder("utf-8").decode(body), contentType };
+    return { url, statusCode: response.status, body: decodeCss(body, contentType), contentType, hashes: body.byteLength < maxBytes ? hashesOf(body) : null };
   } catch {
     return { url };
   } finally {
@@ -40,8 +47,8 @@ export async function fetchResource(url: string, request: ResourceRequest): Prom
 }
 
 /** Read at most maxBytes of the body, then cancel the stream. */
-async function readLimited(response: Response, maxBytes: number): Promise<string> {
-  if (response.body === null) return "";
+async function readLimited(response: Response, maxBytes: number): Promise<Uint8Array> {
+  if (response.body === null) return new Uint8Array();
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
   let received = 0;
@@ -52,6 +59,10 @@ async function readLimited(response: Response, maxBytes: number): Promise<string
     received += value.byteLength;
   }
   await reader.cancel();
-  const bytes = Buffer.concat(chunks).subarray(0, maxBytes);
-  return new TextDecoder("utf-8").decode(bytes);
+  return Buffer.concat(chunks).subarray(0, maxBytes);
+}
+
+function hashesOf(body: Uint8Array): SheetHashes {
+  const hashOf = (kind: string) => createHash(kind).update(body).digest("base64");
+  return { sha256: hashOf("sha256"), sha384: hashOf("sha384"), sha512: hashOf("sha512") };
 }

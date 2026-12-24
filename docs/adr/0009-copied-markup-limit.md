@@ -55,7 +55,8 @@ update changes this.
 
 **3. One budget covers the page and its `<noscript>` and `<template>`
 contents**, which are parsed again separately. With a budget for each, a 5 MB
-page of many small `<noscript>` blocks still ran past 55 s. The canonical and
+page of many small `<noscript>` blocks still ran past 55 s. The injection scan (ADR-0007)
+has one more, for all it parses itself: `srcdoc` attributes and `<noscript>`. The canonical and
 stylesheet lookups parse the whole page again and each start from zero. The
 charset lookup only stops looking for `<meta>`, as in ADR-0008.
 

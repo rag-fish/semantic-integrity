@@ -72,7 +72,14 @@ export interface FetchedResource {
   url: string;
   statusCode?: number;
   body?: string;
+  /** The Content-Type header, if the server sent one. */
+  contentType?: string;
+  /** Of the bytes that were sent; null when they were not all read. Only for stylesheets. */
+  hashes?: SheetHashes | null;
 }
+
+/** In base64, as an `integrity` attribute writes them. */
+export type SheetHashes = Record<"sha256" | "sha384" | "sha512", string>;
 
 /** Reachability of one link listed in llms.txt. */
 export interface LinkCheck {
@@ -156,9 +163,11 @@ export interface HiddenBlock {
   text: string;
   /**
    * What the injection scan reads, where it differs from `text`: the same text
-   * with a TEXT_BREAK between block elements or JSON strings.
+   * with a TEXT_BREAK between block elements, and without scripts that run.
    */
   scanText?: string;
+  /** Where the middle of `scanText` was left out, because the block around this one has it. */
+  scanCut?: number;
   /** Short locator for the report, e.g. "div#promo". */
   where: string;
   /**
@@ -175,25 +184,35 @@ export interface HiddenBlock {
   uiChrome?: boolean;
 }
 
-export interface MetaTag {
-  /** Lowercased name or property. */
-  key: string;
-  content: string;
+/** A string that people are not shown, and where it is, e.g. "attribute img[alt]". */
+export interface UnseenText {
+  where: string;
+  text: string;
+  /**
+   * Ends of the pieces it is joined from, when each piece is also listed on its
+   * own: only a match that runs over one of them is new.
+   */
+  seams?: number[];
+  /** For a string with tags in it. */
+  markup?: Markup;
+  /**
+   * Not the text of an element. Its line breaks are spaces, so where a line
+   * starts is not known. A string in JSON may be the Markdown source of a text
+   * people see.
+   */
+  source?: "string" | "json";
+  /** Also listed with the text around it, under the same `where`. */
+  isPart?: boolean;
 }
 
-export interface ScanOnlyBlock extends HiddenBlock {
-  /**
-   * Kept only because it contains Japanese. The English patterns skip it: they
-   * assume prose, and UI strings such as "You are now chatting with AI" are not.
-   */
-  japaneseOnly?: boolean;
-  /**
-   * For a tab panel: its text with the hidden elements inside it, which have
-   * blocks of their own and are not part of `text`. A phrase can be split over both.
-   */
-  wholeText?: string;
-  /** For a tab panel: the texts of those hidden elements, as their own blocks are scanned. */
-  nestedTexts?: string[];
+/** Offsets in a text with tags, or without the tags it had; both in ascending order. */
+export interface Markup {
+  /** Where tags that begin or end a paragraph start. */
+  breaks: number[];
+  /** Tags that say something themselves, as attributes do. */
+  tags: { start: number; end: number }[];
+  /** The text is as written, with tags and entities. */
+  isHtml: boolean;
 }
 
 /**
@@ -228,16 +247,22 @@ export interface ParsedPage {
   referencePriceTexts: string[];
   hiddenBlocks: HiddenBlock[];
   /**
-   * Comments and data-* values that do not pass the prose gate as written but
-   * may be readable text in disguise (full-width, zero-width) or Japanese, and
-   * hidden tab panels that no control points to (their text is in visibleText).
-   * Scanned for injection only: never a layer, a claim or part of the ratio.
+   * Every string in the HTML that people are not shown (ADR-0007). Read by the
+   * injection scan only: never a layer, a claim or part of the ratio.
    */
-  scanOnlyBlocks: ScanOnlyBlock[];
+  unseenTexts: UnseenText[];
+  /**
+   * Text people are shown or can open, as the injection scan sees it: stricter
+   * than visibleText about hiding, and with a TEXT_BREAK between blocks.
+   */
+  shownText: string;
+  /**
+   * The unseen elements and pages again, each with everything in it, raw markup
+   * and data scripts included. For phrases that run over an edge inside them.
+   */
+  unseenSources: UnseenText[];
   /** Lowercased <meta> name/property → content (first occurrence wins). */
   meta: Record<string, string>;
-  /** Later <meta> tags that give a name in `meta` another content. Scanned for injection only. */
-  repeatedMeta: MetaTag[];
   /** Parsed JSON-LD blocks. Untyped until validated by analyzers. */
   jsonLd: unknown[];
   /** Heuristic: a visible FAQ-like structure was detected. */

@@ -1,10 +1,13 @@
 import type * as cheerio from "cheerio";
-import type { Heading, ParsedPage, RenderingHint, WebMcpSignals } from "../types.js";
+import type { FetchedResource, Heading, ParsedPage, RenderingHint, WebMcpSignals } from "../types.js";
+import { canApply } from "./cssCascade.js";
 import { parseCssHidingRules } from "./cssHiding.js";
-import { addSpaceAfter, allElements, BLOCK_ELEMENTS, indexText, rawText, removeElements, type DomElement } from "./dom.js";
-import { extractHiddenBlocks, extractMeta } from "./extractMachineLayers.js";
+import { addSpaceAfter, allElements, BLOCK_ELEMENTS, elementsInside, indexText, rawText, removeElements, type DomElement } from "./dom.js";
+import { extractHiddenBlocks, extractMeta, hiddenBySheets } from "./extractMachineLayers.js";
 import { loadHtml, newCopyBudget } from "./loadHtml.js";
+import { pageSheets } from "./pageSheets.js";
 import { extractReferencePriceTexts } from "./referencePrices.js";
+import { collectPageText, withoutBreaks } from "./unseenText.js";
 
 /** Below this visible word count, body text is considered "thin". */
 const THIN_CONTENT_WORDS = 50;
@@ -15,14 +18,15 @@ const THIN_CONTENT_WORDS = 50;
  * makes every downstream analyzer trivially unit-testable without the network.
  */
 export interface ParseOptions {
-  /** Bodies of linked stylesheets; inline <style> blocks are always read. */
-  stylesheets?: string[];
+  /** Linked stylesheets that were read; inline <style> blocks always are. A bare string applies to the page as it is. */
+  stylesheets?: (string | FetchedResource)[];
+  /** Where the page is from, to find the <link> of each sheet. */
+  pageUrl?: string;
 }
 
 export function parsePage(html: string, options: ParseOptions = {}): ParsedPage {
-  // TEXT_BREAK is this parser's own marker, so a page must not be able to write it.
   const copyBudget = newCopyBudget();
-  const $ = loadHtml(html.replace(/\u2029|&#(?:0*8233(?!\d)|x0*2029(?![\da-f]));?/gi, " "), copyBudget);
+  const $ = loadHtml(withoutBreaks(html), copyBudget);
   const elements = allElements($);
 
   const title = textOrNull(elements.filter("head > title").first().text());
@@ -39,13 +43,19 @@ export function parsePage(html: string, options: ParseOptions = {}): ParsedPage 
   const frameworkSignals = collectFrameworkSignals($, elements, textOf);
   const webMcp = collectWebMcpSignals($, elements);
 
+  const linked = options.stylesheets ?? [];
+  // Reads the page as it was sent, so it comes before every change below.
+  const { sheets, hasUnread } = pageSheets($, linked, options.pageUrl);
+  const { unseen, shown, sources } = collectPageText($, sheets, { hasUnreadSheet: hasUnread, hiddenForLayers: hiddenBySheets($, parseCssHidingRules(sheets.filter(({ media }) => canApply(media)).map(({ css }) => css))) });
+
   addSpaceAfter($, elements.filter(BLOCK_ELEMENTS));
-  const { meta, repeatedMeta } = extractMeta($);
+  const meta = extractMeta($);
   // Collects machine-facing blocks and removes the hidden ones from the DOM,
   // so the visible text below is what a person actually sees.
   const inlineCss = elements.filter("style").toArray().map(rawText);
-  const cssRules = parseCssHidingRules([...inlineCss, ...(options.stylesheets ?? [])]);
-  const { hiddenBlocks, scanOnlyBlocks } = extractHiddenBlocks($, cssRules, copyBudget);
+  const linkedCss = linked.map((sheet) => (typeof sheet === "string" ? sheet : (sheet.body ?? "")));
+  const cssRules = parseCssHidingRules([...inlineCss, ...linkedCss]);
+  const hiddenBlocks = extractHiddenBlocks($, cssRules, copyBudget);
 
   removeElements(allElements($).filter("script, style, noscript, template"));
   const visibleElements = allElements($);
@@ -64,9 +74,10 @@ export function parsePage(html: string, options: ParseOptions = {}): ParsedPage 
     visibleText,
     referencePriceTexts,
     hiddenBlocks,
-    scanOnlyBlocks,
+    unseenTexts: unseen,
+    shownText: shown,
+    unseenSources: sources,
     meta,
-    repeatedMeta,
     jsonLd,
     faqVisible,
     renderingHint,

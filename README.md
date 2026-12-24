@@ -351,7 +351,9 @@ be refused too. Check the bot manager's settings for verified AI crawlers.
   same-origin linked ones; `--file` mode reads inline `<style>` only. There
   is no cascade: complex selectors, JS-toggled classes and cross-origin CSS
   are not seen. Breakpoint-shown and interactive-UI elements are left
-  visible.
+  visible. The injection scan reads more CSS than this, including full
+  selectors, text in its background's color and `transform: scale(0)`
+  ([ADR-0007](docs/adr/0007-scan-unseen-text-by-default.md)).
 - **Large hidden blocks must read as prose.** A hidden block of 8+ words
   made mostly of numbers or tokens (widget data, coordinates) is reported
   once and otherwise ignored, except for the injection scan.
@@ -363,10 +365,14 @@ be refused too. Check the bot manager's settings for verified AI crawlers.
 - **Injection patterns are a curated list, in English and Japanese.** They
   catch common phrasings addressed to AI systems, not every possible attack.
   Full-width letters and zero-width characters are seen through; look-alike
-  letters from other alphabets and other languages are not. Only non-visible layers
-  are scanned, so an article *about* prompt injection is not flagged for its
-  visible text. An example in an inactive tab is only flagged when the HTML
-  has no tab or control for it.
+  letters from other alphabets and other languages are not.
+- **The scan reads everything in the HTML that people are not shown**: every
+  attribute, comment and undrawn element, except executable code, shown form
+  fields, content a tab or button opens, and passages the visible text repeats
+  in full. An article *about* prompt injection is not flagged for its visible
+  text, but quoting an attack only in an `alt` or `title` is flagged. Text hidden
+  by a script, a cross-origin stylesheet or an image of the same color is not
+  recognized, so a pass does not prove that a page hides no instructions.
 - **Only the root `/llms.txt` is probed.** The spec also allows subpath
   files. At most 10 listed links are checked for reachability.
 - **Page-type detection is heuristic.** The decisive signals are printed so a

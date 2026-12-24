@@ -122,8 +122,11 @@ deliberately simple so its verdicts are explainable.
   supplied with `--file`/`--stdin` are "not checked", and their points
   leave the budget, so an offline score is not lowered by a guess.
   Panels a visible control can open (tabs, accordions) stay visible
-  (ADR-0004). A hidden tab panel without a tab or control does too, but it is
-  scanned for injection (ADR-0004 addendum H).
+  (ADR-0004).
+- **The injection scan has its own reading of the page** (ADR-0007).
+  `parse/unseenText.ts` collects every string people are not shown, before the
+  layers are extracted. It resolves more CSS than the layers do, because a
+  mistake there matters only when a pattern also matches.
 - **Fixed weights over ML.** Predictable and auditable, at the cost of nuance.
 
 ## Failure points & latency

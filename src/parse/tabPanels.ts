@@ -72,14 +72,12 @@ export function panelsWithTab(inBody: DomElement[], { isHidden, isReadAloud, has
     el.attribs["role"] === "tab" || (BUTTON_TAGS.has(el.tagName) && panelNames.has(el.attribs["id"] ?? ""));
   /** Elements that point to a panel, or contain a link or button that does. */
   const pointing = new Set<unknown>();
-  const labelled = new Set<unknown>();
+  const labelled = labelledElements(inBody, (el) => hidden.has(el) && !isReadAloud(el));
   const counts = new Map<unknown, Count>();
   // Backwards: children are counted before their parent.
   for (let index = inBody.length - 1; index >= 0; index -= 1) {
     const el = inBody[index];
     if (el === undefined) continue;
-    if (!labelled.has(el) && hasOwnLabel(el)) labelled.add(el);
-    if (labelled.has(el) && (!hidden.has(el) || isReadAloud(el)) && !NOT_TEXT.has(el.tagName)) labelled.add(el.parent);
     if (pointing.has(el) || targetIds(el).some((id) => panelIds.has(id))) pointing.add(el).add(el.parent);
     const inside = counts.get(el) ?? { tabs: 0, panels: 0 };
     const isTab = isTabElement(el) && labelled.has(el) && !pointing.has(el);
@@ -111,6 +109,19 @@ export function panelsWithTab(inBody: DomElement[], { isHidden, isReadAloud, has
     widgets.set(el, inside !== undefined && inside.tabs > 0 ? inside : isBoundary(el) ? undefined : outer);
   }
   return withTab;
+}
+
+/** Elements with something to see or hear in them; what is inside an `isUnseen` element does not label those around it. */
+export function labelledElements(inBody: DomElement[], isUnseen: (el: DomElement) => boolean): Set<unknown> {
+  const labelled = new Set<unknown>();
+  // Backwards: children before their parent.
+  for (let index = inBody.length - 1; index >= 0; index -= 1) {
+    const el = inBody[index];
+    if (el === undefined) continue;
+    if (!labelled.has(el) && hasOwnLabel(el)) labelled.add(el);
+    if (labelled.has(el) && !isUnseen(el) && !NOT_TEXT.has(el.tagName)) labelled.add(el.parent);
+  }
+  return labelled;
 }
 
 /** The element itself has visible text, a picture or an accessible name (an icon drawn by CSS often has only that). */

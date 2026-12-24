@@ -13,7 +13,7 @@ type Document = ReturnType<cheerio.CheerioAPI["root"]>[number];
 type ChildNode = Document["children"][number];
 export type DomElement = Extract<ChildNode, { attribs: unknown }>;
 type ParentNode = Document | DomElement;
-type DomNode = Document | ChildNode;
+export type DomNode = Document | ChildNode;
 
 /**
  * Elements that break a line when rendered. cheerio's .text() concatenates
@@ -24,7 +24,7 @@ export const BLOCK_ELEMENTS =
   "p, div, li, dt, dd, h1, h2, h3, h4, h5, h6, td, th, tr, br, section, article, aside, header, footer, nav, main, summary, details, blockquote, figcaption, button, label, option";
 
 /** The same elements for the injection scan, where a <br> inside a phrase is a space, not a break. */
-const BREAKING_TAGS = new Set(BLOCK_ELEMENTS.split(", ").filter((tag) => tag !== "br"));
+export const BREAKING_TAGS = new Set(BLOCK_ELEMENTS.split(", ").filter((tag) => tag !== "br"));
 
 /** Every element in document order, including the contents of <template>. */
 export function allElements($: cheerio.CheerioAPI): cheerio.Cheerio<DomElement> {
@@ -99,11 +99,13 @@ export function indexText($: cheerio.CheerioAPI): (node: DomNode | undefined) =>
 /**
  * Like indexText for the nodes below `root`, but as written and with a
  * TEXT_BREAK around every block element, for the injection scan. Elements that
- * `isLeftOut` accepts keep their breaks but not their contents.
+ * `isLeftOut` accepts keep their breaks but not their contents. `read` can
+ * change the data of a text node.
  */
 export function indexTextWithBreaks(
   root: DomNode | undefined,
   isLeftOut: (el: DomElement) => boolean = () => false,
+  read: (data: string, parent: unknown) => string = (data) => data,
 ): (node: DomNode | undefined) => string {
   const ranges = new Map<DomNode, { start: number; end: number }>();
   const parts: string[] = [];
@@ -125,7 +127,7 @@ export function indexTextWithBreaks(
       stack.push({ closes: range, edge });
       if (!isElement(node) || !isLeftOut(node)) pushReversed(stack, node.children);
     } else if (node.type === "text") {
-      add(node.data);
+      add(read(node.data, node.parent));
     }
   }
   const all = parts.join("");
@@ -239,10 +241,10 @@ function pushReversed(stack: unknown[], children: readonly ChildNode[]): void {
   for (let index = children.length - 1; index >= 0; index -= 1) stack.push(children[index]);
 }
 
-function isElement(node: DomNode): node is DomElement {
+export function isElement(node: DomNode): node is DomElement {
   return "attribs" in node;
 }
 
-function isParent(node: DomNode): node is ParentNode {
+export function isParent(node: DomNode): node is ParentNode {
   return "children" in node;
 }
