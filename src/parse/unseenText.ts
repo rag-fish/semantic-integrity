@@ -94,11 +94,19 @@ class Collector {
     this.unseen.push({ where: cut(typeof where === "string" ? where : where(), MAX_LABEL), text });
   }
 
-  /** A string as written, and without the tags in it, which can stand in the middle of a phrase. */
+  /**
+   * A string. Tags in it can stand in the middle of a phrase, so they are read
+   * apart from the text, which people may be shown without them.
+   */
   private addString(where: string | (() => string), text: string): void {
-    this.add(where, collapse(text));
-    if (!/<[a-z/]/i.test(text)) return;
-    this.add(where, collapse(text.replace(/<\/?([a-z][a-z\d-]*)(?![a-z\d-])[^<>]*>/gi, (_, tag: string) => (tag === "br" || BREAKING_TAGS.has(tag.toLowerCase()) ? " " : ""))));
+    const tags: string[] = [];
+    const withoutTags = collapse(text).replace(/(?<!<)<\/?([a-z][a-z\d-]*)(?![a-z\d-])[^<>]*>/gi, (tag, written: string) => {
+      const name = written.toLowerCase();
+      if (tag.length > name.length + 3) tags.push(tag);
+      return name === "br" ? " " : BREAKING_TAGS.has(name) ? TEXT_BREAK : "";
+    });
+    this.add(where, collapse(withoutTags, true));
+    this.add(where, tags.join(TEXT_BREAK));
   }
 
   /** Neighbouring texts, of which only what runs over from one to the next is new. */

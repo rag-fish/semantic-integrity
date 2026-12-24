@@ -528,6 +528,7 @@ class StyleSheets {
   hidesPlaceholders = false;
   /** Cascade layers by first appearance; later ones win. */
   private readonly layers = new Map<string, number>();
+  private readonly ranks = new Map<string, readonly number[]>();
   private readonly quirks: boolean;
   private isLinked = false;
   private nestingBudget = NESTING_BUDGET;
@@ -704,6 +705,8 @@ class StyleSheets {
 
   /** Compared from the left; a layer's own rules win over its sublayers, and unlayered rules over all. */
   private layerRank(name: string): readonly number[] {
+    const found = this.ranks.get(name);
+    if (found !== undefined) return found;
     const rank: number[] = [];
     const names = name === "" ? [] : name.split(".").slice(0, 20);
     for (let length = 1; length <= names.length; length += 1) {
@@ -712,7 +715,9 @@ class StyleSheets {
       this.layers.set(path, known);
       rank.push(known);
     }
-    return [...rank, Number.POSITIVE_INFINITY];
+    rank.push(Number.POSITIVE_INFINITY);
+    this.ranks.set(name, rank);
+    return rank;
   }
 }
 

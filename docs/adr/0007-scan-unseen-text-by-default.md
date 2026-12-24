@@ -44,7 +44,7 @@ string in exactly one of three groups: *shown*, *exception* or *scanned*.
 | Other text, and the page `<title>` | shown, unless hidden by section 2 |
 
 - JSON values are read string by string, keys included, so one string is not
-  joined to the next. A string with tags in it is also read without them.
+  joined to the next. In a string with tags, the text and the tags are read apart.
 - Hidden elements with no shown text between them are also read as one text.
 - JSON-LD, `llms.txt` notes, `aria-hidden` text and AI-named tags are scanned as
   before. People may see the last two, but they do not count as shown here.
@@ -95,7 +95,8 @@ scales in. Treating them as hidden would scan whole ordinary articles.
 
 Some readings go wrong the other way and scan text that people do see:
 
-- text on a photo, or on a layer drawn by a pseudo-element or a placed neighbour
+- text on a photo, or on a layer drawn by a pseudo-element, a placed neighbour, a `border-image`,
+  an inset `box-shadow` or a `<col>`
 - a placed element that leaves a box without a size
 - a box moved past an edge of the window that other properties bring back: at `left: 100%` with a
   negative margin, at `left: 50%` with a translation in pixels, stretched past both
@@ -115,7 +116,7 @@ pattern, such as a quoted attack in white on a dark layer.
 | 1 | Code: executable scripts (also those that a page speed plugin or a cookie banner runs later), `<style>`, and `style` and event handler attributes | Chat widgets ship their own prompts in scripts | An instruction in a script string or comment |
 | 2 | `value` and `placeholder` of a form field that is shown, where its type shows them | People see them | None, if the field is really shown |
 | 3 | Content people can open: `<details>`, tab panels as in addendum H, and elements that a shown, labelled control names in `aria-controls`, `data-target`, `data-bs-target`, `popovertarget` or `commandfor` | Quoting an attack in a tab or an FAQ is legitimate | A page can add a control that does nothing |
-| 4 | A passage that the shown text contains in full: the whole attribute or JSON string, or the whole paragraph | The site says it to people too | An instruction split so that its telltale paragraph is also shown |
+| 4 | A passage that the shown text contains in full: the whole attribute or JSON string, or the whole paragraph, without its tags | The site says it to people too | An instruction split so that its telltale paragraph is also shown |
 
 Class names (`menu`, `md:…`), `role="dialog|menu|tooltip"` and
 `href="#id"` no longer spare anything on their own. Adding an exception needs an
