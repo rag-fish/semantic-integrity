@@ -11,6 +11,10 @@ Each pattern is reproduced by a minimal synthetic fixture in
 `tests/fixtures/realworld/`; no third-party HTML is in the repository.
 
 ### Fixed
+- **Large pages**: audit time no longer grows with the square of the number of
+  elements (80,000 `<div>`s: over 25 s before, about 2 s now), and deeply
+  nested elements, templates or JSON no longer end the audit with "Maximum
+  call stack size exceeded". Findings are unchanged.
 - **Price normalization** (heuristic): full-width yen signs, digits and
   punctuation (`￥５４，８００（税込）`) are normalized (Unicode NFKC) before
   matching, so they compare equal to `¥54,800`, `54,800円`, JSON-LD
