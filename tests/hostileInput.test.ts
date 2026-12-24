@@ -122,4 +122,10 @@ describe("hostile input is read in linear time", () => {
     const head = `<style type="${long}"></style><link rel="stylesheet" href="a.css" type="${long}" media="print" onload="${long}" integrity="${long}">`;
     expect(layers(page(`<p style="display:none">${INJECTION}</p>`, head))).toHaveLength(1);
   });
+
+  it("counts the markup copied in every srcdoc together", () => {
+    const frame = (i: number) => `<iframe srcdoc='${`<p><b title=${"a".repeat(1_000)}${i}>`}${"<p>x".repeat(400)}'></iframe>`;
+    expect(() => layers(page(frame(1)))).not.toThrow();
+    expect(() => layers(page(frame(1) + frame(2) + frame(3)))).toThrow("could not be audited");
+  });
 });

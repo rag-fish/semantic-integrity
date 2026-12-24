@@ -67,6 +67,8 @@ check "batch reports every page" 2 "2 PASS, 1 FAIL, 1 ERROR" "${CLI[@]}" --file 
 check "missing file is an error" 2 "ENOENT" "${CLI[@]}" --file "$WORK/none.html"
 node -e 'process.stdout.write("<div>".repeat(100000))' >"$WORK/deep.html"
 check "deeply nested page is not audited" 2 "nests more than 512 elements deep" "${CLI[@]}" --file "$WORK/deep.html"
+node -e 'process.stdout.write("<p>" + Array.from({ length: 500 }, (_, i) => `<b a${i}>`).join("") + "<p>x".repeat(12000))' >"$WORK/copies.html"
+check "page of copied tags is not audited" 2 "copy more than 1,000,000 characters" "${CLI[@]}" --file "$WORK/copies.html"
 check "file: URL is refused" 2 "Unsupported protocol" "${CLI[@]}" file:///etc/passwd
 
 # Hostile text in a title and in a file name: clear screen, set window title, C1 CSI, forged line.

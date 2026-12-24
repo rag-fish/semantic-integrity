@@ -14,7 +14,7 @@ import {
   unwrapTemplate,
   type DomElement,
 } from "./dom.js";
-import { loadHtml } from "./loadHtml.js";
+import { loadHtml, newCopyBudget, type CopyBudget } from "./loadHtml.js";
 import { isTabPanel } from "./tabPanels.js";
 
 /**
@@ -114,8 +114,13 @@ const NO_CSS_RULES: CssHidingRules = { rules: [], responsiveShowClasses: new Set
 /**
  * Collect non-visible text blocks and remove the non-rendered ones from the
  * DOM, so the caller's visible-text read excludes them. Mutates `$`.
+ * `copyBudget` is the one the page was parsed with.
  */
-export function extractHiddenBlocks($: cheerio.CheerioAPI, cssRules: CssHidingRules = NO_CSS_RULES): HiddenBlock[] {
+export function extractHiddenBlocks(
+  $: cheerio.CheerioAPI,
+  cssRules: CssHidingRules = NO_CSS_RULES,
+  copyBudget: CopyBudget = newCopyBudget(),
+): HiddenBlock[] {
   const elements = allElements($);
   const inBody = elementsInside($, "body");
   // Read before templates are unwrapped: their contents are not in the page.
@@ -126,8 +131,8 @@ export function extractHiddenBlocks($: cheerio.CheerioAPI, cssRules: CssHidingRu
   const textOf: TextOf = indexText($);
   const elementBlocks = [
     ...collectStyledHidden(inBody, revealableIds(elements), cssHidden, collected, textOf),
-    ...collectNonRendered($, elements, "noscript", collected, textOf),
-    ...collectNonRendered($, elements, "template", collected, textOf),
+    ...collectNonRendered($, elements, "noscript", collected, textOf, copyBudget),
+    ...collectNonRendered($, elements, "template", collected, textOf, copyBudget),
     ...collectAiTags(inBody, collected, textOf),
     ...collectProseScripts(elements),
   ];
@@ -299,6 +304,7 @@ function collectNonRendered(
   tag: "noscript" | "template",
   collected: Collected,
   textOf: TextOf,
+  copyBudget: CopyBudget,
 ): HiddenBlock[] {
   const blocks: HiddenBlock[] = [];
   const withinLimit = nestingLimit(MAX_NESTED_BLOCKS);
@@ -306,15 +312,15 @@ function collectNonRendered(
     if (tag === "template") unwrapTemplate(el);
     if (!withinLimit(el)) return;
     // noscript/template contents may be raw markup; re-parse to get the text.
-    const text = isDeeperThan(el, MAX_REPARSE_DEPTH) ? textOf(el) : markupText($(el).html() ?? "");
+    const text = isDeeperThan(el, MAX_REPARSE_DEPTH) ? textOf(el) : markupText($(el).html() ?? "", copyBudget);
     collected.add(el);
     blocks.push({ kind: tag, text, where: describe(el), ...(tag === "template" ? { uiChrome: true } : {}) });
   });
   return blocks;
 }
 
-function markupText(html: string): string {
-  const root = loadHtml(html).root()[0];
+function markupText(html: string, copyBudget: CopyBudget): string {
+  const root = loadHtml(html, copyBudget).root()[0];
   return root === undefined ? "" : collapse(rawText(root));
 }
 

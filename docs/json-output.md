@@ -36,8 +36,9 @@ stdout. stderr carries the error naming its cause, the blocked-page guidance
 after 401/403/429 or a timeout, and the non-scoring edge-block advisory
 after 403/429 when robots.txt invites AI agents. Library callers get the
 same information from `FetchError` (`kind`, `status`, `advisories`), or a
-`PageLimitError` (`kind: "too-deep"`) when the HTML nests more than 512
-elements deep (ADR-0008).
+`PageLimitError`: `kind` is `"too-deep"` when the HTML nests more than 512
+elements deep (ADR-0008), or `"too-many-copies"` when its unclosed tags make the
+parser copy more than 1,000,000 characters of markup (ADR-0009).
 
 ## Batch output (`--format jsonl`)
 
@@ -47,7 +48,7 @@ line. Every object has a `type`:
 | `type` | Fields |
 |---|---|
 | `page` | `source` (file path or URL as listed), `urlSource` (2.3.0: `url` for a listed URL, `base-url` for a `--base-url` mapping, `canonical` for the page's own `<link rel="canonical">`), then every `AuditResult` field above |
-| `error` | `source`, `schemaVersion`, `error: { kind, message, advisories[], blocked? }`. `kind` is a fetch error kind (`dns`, `http-status`, `timeout`, …), `io` (unreadable file), `too-large`, `too-deep` (2.4.0: the HTML nests more than 512 elements deep), or `skipped` (not requested: the origin answered 429 earlier; or, in a file batch, no URL: no `--base-url` and no absolute canonical). `blocked` marks 401/403/429, timeouts and skips. |
+| `error` | `source`, `schemaVersion`, `error: { kind, message, advisories[], blocked? }`. `kind` is a fetch error kind (`dns`, `http-status`, `timeout`, …), `io` (unreadable file), `too-large`, `too-deep` (2.4.0: the HTML nests more than 512 elements deep), `too-many-copies` (2.4.0: unclosed tags make the parser copy more than 1,000,000 characters of markup), or `skipped` (not requested: the origin answered 429 earlier; or, in a file batch, no URL: no `--base-url` and no absolute canonical). `blocked` marks 401/403/429, timeouts and skips. |
 | `summary` | `schemaVersion`, `pages`, `audited`, `pass`, `fail`, `errors`, `blocked`, `advisories[]`, `failUnder` (number or null), `belowFailUnder`, `scores` (`{ min, median, mean, max }` or null), `distribution[]` (`{ range, pages }` for 0–19 … 80–100), `topFindings[]` (`{ id, pages }`: warn/fail/critical ids by the number of pages they appear on, top 5), `origins[]` (2.3.0: `{ origin, pages }`, audited pages per origin of their URL, most first) |
 
 Exit codes match the text format: `2` if any line is an `error`, else `1` if
@@ -95,7 +96,7 @@ prints at most 10 lines per section.
 
 ## Changes in 2.4.0 (0.2.2)
 
-- Batch JSONL: `error.kind` can be `too-deep` (ADR-0008).
+- Batch JSONL: `error.kind` can be `too-deep` (ADR-0008) or `too-many-copies` (ADR-0009).
 
 ## Changes in 2.3.0 (0.2.1)
 

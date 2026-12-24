@@ -49,7 +49,7 @@ function headerDecoder(contentType: string | null | undefined): Decoder | undefi
 function metaDecoder(bytes: Uint8Array): Decoder | undefined {
   // latin1 maps every byte to one character, so ASCII markup survives any ASCII-compatible encoding.
   // ISO-2022-JP text can look like thousands of unclosed tags here ("<R" is 社), so
-  // the nesting limit only ends the search; the decoded page is what it applies to.
+  // the parser limits only end the search; the decoded page is what they apply to.
   const $ = loadHtmlUpToLimit(Buffer.from(bytes.subarray(0, META_SCAN_BYTES)).toString("latin1"));
   for (const el of $("meta").toArray()) {
     const meta = $(el);

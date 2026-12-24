@@ -107,7 +107,7 @@ An audit parses a page more than once. The slowest 5 MB file at depth 511 took
 |---|---|
 | Deep nesting, in the page or in `<noscript>` | covered |
 | Unclosed `<template>` tags that overflow the stack | covered |
-| Unclosed formatting tags (`<b a=1><b a=2>…`) that every later `<p>` copies | **not covered**: 52 KB took 15 s and 7.7 GB of memory in the parser |
+| Unclosed formatting tags (`<b a=1><b a=2>…`) that every later `<p>` copies | covered since by [ADR-0009](0009-copied-markup-limit.md); before it, 52 KB took 15 s and 7.7 GB of memory in the parser |
 | Many attributes on one element | not covered: 50,000 took 6.8 s |
 | Unclosed CSS comments, nested `@media`, many prices, many stylesheet links | not covered: not HTML parsing |
 

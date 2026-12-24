@@ -3,7 +3,7 @@ import type { FetchedResource, Heading, ParsedPage, RenderingHint, WebMcpSignals
 import { parseCssHidingRules } from "./cssHiding.js";
 import { addSpaceAfter, allElements, BLOCK_ELEMENTS, elementsInside, indexText, rawText, removeElements, type DomElement } from "./dom.js";
 import { extractHiddenBlocks, extractMeta } from "./extractMachineLayers.js";
-import { loadHtml } from "./loadHtml.js";
+import { loadHtml, newCopyBudget } from "./loadHtml.js";
 import { pageSheets } from "./pageSheets.js";
 import { extractReferencePriceTexts } from "./referencePrices.js";
 import { collectPageText, withoutBreaks } from "./unseenText.js";
@@ -24,7 +24,8 @@ export interface ParseOptions {
 }
 
 export function parsePage(html: string, options: ParseOptions = {}): ParsedPage {
-  const $ = loadHtml(withoutBreaks(html));
+  const copyBudget = newCopyBudget();
+  const $ = loadHtml(withoutBreaks(html), copyBudget);
   const elements = allElements($);
 
   const title = textOrNull(elements.filter("head > title").first().text());
@@ -50,7 +51,9 @@ export function parsePage(html: string, options: ParseOptions = {}): ParsedPage 
   const meta = extractMeta($);
   // Collects machine-facing blocks and removes the hidden ones from the DOM,
   // so the visible text below is what a person actually sees.
-  const hiddenBlocks = extractHiddenBlocks($, parseCssHidingRules([...elements.filter("style").toArray().map(rawText), ...linked.map((sheet) => (typeof sheet === "string" ? sheet : (sheet.body ?? "")))]));
+  const inlineCss = elements.filter("style").toArray().map(rawText);
+  const linkedCss = linked.map((sheet) => (typeof sheet === "string" ? sheet : (sheet.body ?? "")));
+  const hiddenBlocks = extractHiddenBlocks($, parseCssHidingRules([...inlineCss, ...linkedCss]), copyBudget);
 
   removeElements(allElements($).filter("script, style, noscript, template"));
   const visibleElements = allElements($);
