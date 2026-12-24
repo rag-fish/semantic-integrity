@@ -1,4 +1,5 @@
 import { renderText } from "../report/renderText.js";
+import { terminalSafe } from "../report/terminalSafe.js";
 import { pageLine, renderBatchSummary, summaryLine } from "./renderBatch.js";
 import { addToTally, newTally, summarize, type BatchItem, type BatchSummary } from "./tally.js";
 
@@ -36,7 +37,7 @@ export async function runBatch(
 
 function detailBlock(item: BatchItem): string {
   const title = `=== ${item.source}`;
-  if ("result" in item) return `${title}\n${renderText(item.result)}`;
+  if ("result" in item) return `${terminalSafe(title)}\n${renderText(item.result)}`;
   const notes = item.error.advisories.map((advisory) => `  ⚑ ${advisory}`);
-  return [title, `Error (${item.error.kind}): ${item.error.message}`, ...notes].join("\n");
+  return [title, `Error (${item.error.kind}): ${item.error.message}`, ...notes].map(terminalSafe).join("\n");
 }

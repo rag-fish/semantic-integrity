@@ -1,4 +1,5 @@
 import type { AiAccessReport, AuditResult, Finding, Severity } from "../types.js";
+import { terminalSafeStrings } from "./terminalSafe.js";
 
 const SYMBOL: Record<Severity, string> = {
   pass: "✓",
@@ -32,7 +33,8 @@ interface FindingGroup {
 }
 
 /** Render an AuditResult as a human-readable CLI report. */
-export function renderText(result: AuditResult): string {
+export function renderText(audited: AuditResult): string {
+  const result = terminalSafeStrings(audited);
   const lines: string[] = [
     ...verdictBanner(result),
     scoreLine(result),

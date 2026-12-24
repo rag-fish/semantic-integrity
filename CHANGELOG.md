@@ -6,7 +6,23 @@ own `schemaVersion` (see `docs/json-output.md`).
 
 ## [0.2.2] — unreleased
 
+### Security
+- **Terminal escape injection**: control characters in page text (titles,
+  JSON-LD, element ids, robots.txt, llms.txt, HTTP reason phrases, file
+  names) reached the terminal raw and could clear the screen, recolor output,
+  set the window title or forge report lines. The text report, batch tables
+  and error messages now show them as `\uXXXX`. JSON output writes DEL, C1
+  and bidirectional controls as `\uXXXX` too; parsing it still returns the
+  exact page text.
+
 ### Fixed
+- **Page encoding**: pages were always decoded as UTF-8, so a Shift_JIS or
+  EUC-JP page showing `100円` was falsely warned that its price is not
+  visible. The declared encoding is now honored in browser order: byte order
+  mark, `Content-Type` header, `<meta>` (first 64 KiB), then UTF-8. Unknown
+  labels are skipped. `--file`, `--stdin` and batches follow the same rules
+  without the header, so a file re-encoded to UTF-8 must not keep an old
+  `<meta charset>`.
 - **Large pages**: audit time no longer grows with the square of the number of
   elements (80,000 `<div>`s: over 25 s before, about 2 s now), and deeply
   nested elements, templates or JSON no longer end the audit with "Maximum
