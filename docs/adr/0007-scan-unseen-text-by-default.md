@@ -113,6 +113,7 @@ Some readings go wrong the other way and scan text that people do see:
 - text that a script shows after the page has loaded, such as a paragraph that fades in on scroll (`.reveal`, `[data-aos]`)
   or content under `[v-cloak]`: the audit runs no scripts
 - a shown passage repeated as Markdown with a link in it, or as Markdown outside JSON (`text/markdown`, `data-*`)
+- a shown Markdown heading `## System: …` in JSON with text on the next line, without a blank line between
 - text that `all: unset` makes visible: the property is not read
 - text that a simple rule (`.x`, `#x`) hides and another rule shows again
 - text under a media query with conditions in parentheses inside others

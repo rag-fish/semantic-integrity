@@ -194,6 +194,8 @@ export interface UnseenText {
    * people see.
    */
   source?: "string" | "json";
+  /** Also listed with the text around it, under the same `where`. */
+  isPart?: boolean;
 }
 
 /** Offsets in a text with tags, or without the tags it had; both in ascending order. */

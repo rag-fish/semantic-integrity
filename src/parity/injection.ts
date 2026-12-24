@@ -28,15 +28,18 @@ export function scanForInjection(parsed: ParsedPage, llmsTxtNotes: string[]): In
   const hits: InjectionHit[] = [];
   const isShown = shownLookup(parsed.shownText);
   const reported = new Set<string>();
+  const reportedAt = new Set<string>();
   const texts: UnseenText[] = [...parsed.unseenTexts, ...llmsTxtNotes.map((text) => ({ where: "llms.txt", text }))];
-  for (const { where, text, seams, markup, source } of texts) {
+  for (const { where, text, seams, markup, source, isPart = false } of texts) {
     // Breaks are spaces to the English patterns, one of which matches at a line start.
     const spaced = spacedReadings(text.replaceAll(TEXT_BREAK, " "));
     const unspaced = hasJapanese(text) ? [unspacedReading(text)] : [];
     for (const { id, description, pattern, patternInStrings } of INJECTION_PATTERNS) {
+      if (isPart && reportedAt.has(`${id} ${where}`)) continue;
       const isNew = (passage: Passage) => !reported.has(`${id} ${passage.squashed}`) && !isShown(passage, source, patternInStrings !== undefined);
       const match = firstMatch(source === undefined ? pattern : (patternInStrings ?? pattern), spaced, { text, seams, markup }, isNew) ?? firstMatch(JAPANESE_INJECTION_PATTERNS[id], unspaced, { text, seams, markup }, isNew);
       if (match === null) continue;
+      reportedAt.add(`${id} ${where}`);
       reported.add(`${id} ${match.passage.squashed}`);
       hits.push({ patternId: id, description, layer: where, excerpt: excerpt(text, match.start, match.end) });
     }

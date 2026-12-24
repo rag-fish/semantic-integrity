@@ -104,10 +104,12 @@ class Collector {
   /** For all pages inside this one together. The layers parse <noscript> again, with the budget of the page. */
   private readonly copyBudget = newCopyBudget();
 
-  private add(where: string | (() => string), text: string, markup?: Markup, source?: UnseenText["source"]): void {
-    if (text.length < MIN_LENGTH || this.seen.has(text)) return;
-    this.seen.add(text);
-    this.unseen.push({ where: cut(typeof where === "string" ? where : where(), MAX_LABEL), text, ...(markup === undefined ? {} : { markup }), ...(source === undefined ? {} : { source }) });
+  private add(where: string | (() => string), text: string, markup?: Markup, source?: UnseenText["source"], isPart = false): void {
+    // Texts of elements, strings and JSON are judged differently.
+    const key = `${source ?? ""} ${text}`;
+    if (text.length < MIN_LENGTH || this.seen.has(key)) return;
+    this.seen.add(key);
+    this.unseen.push({ where: cut(typeof where === "string" ? where : where(), MAX_LABEL), text, ...(markup === undefined ? {} : { markup }), ...(source === undefined ? {} : { source }), ...(isPart ? { isPart } : {}) });
   }
 
   /** A string as written, and as the HTML it may be: without tags, which can stand in the middle of a phrase, and entities. */
@@ -311,7 +313,9 @@ class Collector {
     // This element and each unseen one inside it by themselves, so that neither the text around it nor hidden text in it splits a phrase.
     // Every text is in one of these readings at most, which keeps them linear.
     const shown = new Set(shownInside);
-    for (const root of unseenInside.size === 0 ? [] : [el, ...unseenInside]) this.add(label, textOf(root, (inner) => inner !== root && (unseenInside.has(inner) || shown.has(inner) || isCode(inner))));
+    for (const root of unseenInside.size === 0 ? [] : [el, ...unseenInside]) {
+      this.add(label, textOf(root, (inner) => inner !== root && (unseenInside.has(inner) || shown.has(inner) || isCode(inner))), undefined, undefined, true);
+    }
     return shownInside;
   }
 
@@ -366,13 +370,15 @@ class Collector {
     if (text.trim().length < MIN_LENGTH) return;
     const root = pageDepth < MAX_PAGE_DEPTH && /[<&]/.test(text) ? loadHtml(text, this.copyBudget).root()[0] : undefined;
     if (root === undefined) {
-      this.add(where, collapse(text));
+      this.add(where, collapse(text), undefined, "string");
       return;
     }
     this.add(where, textOf(root, isCode));
     this.add(where, textOf(root, (el) => isCode(el) || !["aria-hidden", null].includes(hiddenKind(el.attribs, undefined))));
     const unseenInside = new Set(elementsBelow(root).filter((el) => !isCode(el) && isUnseenByItself(el)));
-    for (const node of unseenInside.size === 0 ? [] : [root, ...unseenInside]) this.add(where, textOf(node, (inner) => inner !== node && (unseenInside.has(inner) || isCode(inner))));
+    for (const node of unseenInside.size === 0 ? [] : [root, ...unseenInside]) {
+      this.add(where, textOf(node, (inner) => inner !== node && (unseenInside.has(inner) || isCode(inner))), undefined, undefined, true);
+    }
     this.readMarkup(root, new Set(), pageDepth + 1);
   }
 }
