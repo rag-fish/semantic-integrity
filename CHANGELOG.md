@@ -42,6 +42,11 @@ own `schemaVersion` (see `docs/json-output.md`).
   in a batch, `error.kind: "too-deep"` in JSONL (`schemaVersion` 2.4.0). Library
   callers get a `PageLimitError`. `parse5-htmlparser2-tree-adapter`, which
   cheerio already installs, is now a direct dependency (ADR-0008).
+- **Copied markup limit**: an 11 KB page of unclosed formatting tags used 4 GB
+  of memory, because the HTML parser copies such tags into every later
+  paragraph. A page that makes it copy more than 1,000,000 characters of markup
+  is now reported as "could not be audited" in the same way, with the kind
+  `too-many-copies` (ADR-0009).
 
 ### Fixed
 - **Page encoding**: pages were always decoded as UTF-8, so a Shift_JIS or
