@@ -7,6 +7,7 @@ import {
   elementsInside,
   indexText,
   isDeeperThan,
+  nestingLimit,
   rawText,
   removeElements,
   selfOrAncestor,
@@ -97,6 +98,12 @@ const REMOVED_KINDS: ReadonlySet<HiddenBlockKind> = new Set([
  */
 const MAX_REPARSE_DEPTH = 500;
 
+/**
+ * Kinds that may nest are reported this many levels deep. Each block repeats
+ * the text of the blocks inside it, so deeper ones add cost but no new text.
+ */
+const MAX_NESTED_BLOCKS = 20;
+
 /** Collapsed text of an element, as returned by indexText. */
 type TextOf = (el: DomElement) => string;
 
@@ -174,39 +181,51 @@ function revealableIds(elements: cheerio.Cheerio<DomElement>): Set<string> {
  */
 function markCssHidden(inBody: DomElement[], cssRules: CssHidingRules): void {
   if (cssRules.rules.length === 0) return;
-  const byName = elementsByClassAndId(inBody);
-  const applied = new Set<string>();
+  const bySelector = elementsBySelector(inBody);
+  const staysVisible = new Map<DomElement, boolean>();
   for (const { selector, kind, source } of cssRules.rules) {
     const name = selector.className !== null ? `.${selector.className}` : `#${selector.id ?? ""}`;
-    // The first rule for a selector wins. Names with quotes or backslashes are skipped.
+    // Names with quotes or backslashes are skipped.
+    if (/["\\]/.test(name)) continue;
     const key = `${selector.tag ?? ""}${name}`;
-    if (applied.has(key) || /["\\]/.test(name)) continue;
-    applied.add(key);
-    for (const el of byName.get(name) ?? []) {
-      if (selector.tag !== null && el.tagName !== selector.tag) continue;
-      const classes = classesOf(el);
-      const shownSomewhere = classes.some((c) => cssRules.responsiveShowClasses.has(c) || BREAKPOINT_VARIANT.test(c));
-      const interactive = classes.some((c) => INTERACTIVE_UI_CLASS.test(c)) || /^(dialog|menu|tooltip|tabpanel)$/.test(el.attribs["role"] ?? "");
-      if (shownSomewhere || interactive || el.attribs[CSS_KIND] !== undefined) continue;
+    for (const el of bySelector.get(key) ?? []) {
+      let visible = staysVisible.get(el);
+      if (visible === undefined) {
+        visible = isShownSomewhere(el, cssRules.responsiveShowClasses);
+        staysVisible.set(el, visible);
+      }
+      if (visible || el.attribs[CSS_KIND] !== undefined) continue;
       el.attribs[CSS_KIND] = kind;
       el.attribs[CSS_SOURCE] = source;
     }
+    // The first rule for a selector wins; later ones have nothing left to mark.
+    bySelector.delete(key);
   }
 }
 
-/** Elements by each ".class" and "#id" they carry. */
-function elementsByClassAndId(inBody: DomElement[]): Map<string, DomElement[]> {
-  const byName = new Map<string, DomElement[]>();
+/** Shown at a breakpoint, or interactive UI a script opens. */
+function isShownSomewhere(el: DomElement, responsiveShowClasses: Set<string>): boolean {
+  return (
+    /^(dialog|menu|tooltip|tabpanel)$/.test(el.attribs["role"] ?? "") ||
+    classesOf(el).some((c) => responsiveShowClasses.has(c) || BREAKPOINT_VARIANT.test(c) || INTERACTIVE_UI_CLASS.test(c))
+  );
+}
+
+/** Elements by each ".class", "#id", "tag.class" and "tag#id" that matches them. */
+function elementsBySelector(inBody: DomElement[]): Map<string, DomElement[]> {
+  const bySelector = new Map<string, DomElement[]>();
   for (const el of inBody) {
     const names = new Set(classesOf(el).map((c) => `.${c}`));
     if (el.attribs["id"]) names.add(`#${el.attribs["id"]}`);
     for (const name of names) {
-      const known = byName.get(name);
-      if (known === undefined) byName.set(name, [el]);
-      else known.push(el);
+      for (const key of [name, `${el.tagName}${name}`]) {
+        const known = bySelector.get(key);
+        if (known === undefined) bySelector.set(key, [el]);
+        else known.push(el);
+      }
     }
   }
-  return byName;
+  return bySelector;
 }
 
 function classesOf(el: DomElement): string[] {
@@ -216,6 +235,7 @@ function classesOf(el: DomElement): string[] {
 function collectStyledHidden(inBody: DomElement[], revealable: Set<string>, textOf: TextOf): HiddenBlock[] {
   const blocks: HiddenBlock[] = [];
   const inUiChrome = selfOrAncestor(isUiChrome);
+  const withinLimit = nestingLimit(MAX_NESTED_BLOCKS);
   // Document order: a parent is decided before its children.
   const collected = new Set<unknown>();
   for (const el of inBody) {
@@ -227,6 +247,7 @@ function collectStyledHidden(inBody: DomElement[], revealable: Set<string>, text
     if (kind === null) continue;
     const isRevealable = el.attribs["role"] === "tabpanel" || revealable.has(el.attribs["id"] ?? "");
     if (isRevealable && kind !== "aria-hidden") continue;
+    if (kind === "aria-hidden" && !withinLimit(el)) continue;
     const cssSource = el.attribs[CSS_SOURCE];
     const where = cssSource && kind === el.attribs[CSS_KIND] ? `${describe(el)} [css ${cssSource}, heuristic]` : describe(el);
     if (REMOVED_KINDS.has(kind)) {
@@ -260,8 +281,10 @@ function collectNonRendered(
   textOf: TextOf,
 ): HiddenBlock[] {
   const blocks: HiddenBlock[] = [];
+  const withinLimit = nestingLimit(MAX_NESTED_BLOCKS);
   elements.filter(tag).each((_, el) => {
     if (tag === "template") unwrapTemplate(el);
+    if (!withinLimit(el)) return;
     // noscript/template contents may be raw markup; re-parse to get the text.
     const text = isDeeperThan(el, MAX_REPARSE_DEPTH) ? textOf(el) : collapse(markupText($(el).html() ?? ""));
     el.attribs[COLLECTED] = "";
@@ -276,8 +299,9 @@ function markupText(html: string): string {
 
 function collectAiTags(inBody: DomElement[], textOf: TextOf): HiddenBlock[] {
   const isCollected = selfOrAncestor((el) => el.attribs[COLLECTED] !== undefined);
+  const withinLimit = nestingLimit(MAX_NESTED_BLOCKS);
   return inBody
-    .filter((el) => el.tagName.includes("-") && AI_TAG_NAME.test(el.tagName) && !isCollected(el))
+    .filter((el) => el.tagName.includes("-") && AI_TAG_NAME.test(el.tagName) && !isCollected(el) && withinLimit(el))
     .map((el) => ({ kind: "custom-tag", text: textOf(el), where: describe(el) }));
 }
 

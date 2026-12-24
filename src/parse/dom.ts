@@ -160,6 +160,30 @@ export function selfOrAncestor(test: (el: DomElement) => boolean): (el: DomEleme
   };
 }
 
+/**
+ * Limits how many nested elements are accepted along one ancestor chain. Call
+ * it in document order; it returns false once `limit` ancestors were accepted.
+ */
+export function nestingLimit(limit: number): (el: DomElement) => boolean {
+  const counts = new Map<DomNode, number>();
+  return (el) => {
+    const path: DomNode[] = [];
+    let count = 0;
+    for (let node: DomNode | null = el.parent; node !== null; node = node.parent) {
+      const known = counts.get(node);
+      if (known !== undefined) {
+        count = known;
+        break;
+      }
+      path.push(node);
+    }
+    for (const node of path) counts.set(node, count);
+    const accepted = count < limit;
+    counts.set(el, accepted ? count + 1 : count);
+    return accepted;
+  };
+}
+
 function pushReversed(stack: unknown[], children: readonly ChildNode[]): void {
   for (let index = children.length - 1; index >= 0; index -= 1) stack.push(children[index]);
 }
