@@ -57,7 +57,7 @@ const program = new Command();
 program
   .name("semantic-integrity")
   .description("Audit whether a webpage is understandable, citable, and truthful for AI answer engines.")
-  .version("0.2.0")
+  .version(packageVersion())
   .argument("[targets...]", "a URL; or local HTML files/directories with --file (omit with --stdin)")
   .option("--json", "output machine-readable JSON (same as --format json)")
   .option("--format <format>", "text | json (one page) | jsonl (batch: one line per page + summary)", parseFormat, "text")
@@ -118,6 +118,19 @@ async function main(targets: string[], opts: CliOptions): Promise<number> {
   const result = await auditOne(targets, opts);
   process.stdout.write((format === "json" ? renderJson(result) : renderText(result)) + "\n");
   return threshold !== null && result.score.total < threshold ? 1 : 0;
+}
+
+/**
+ * package.json is the only place the version is written; it sits one level
+ * above both src/ and dist/. A copied dist/ without it must still audit.
+ */
+function packageVersion(): string {
+  try {
+    const manifest = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string };
+    return manifest.version;
+  } catch {
+    return "unknown";
+  }
 }
 
 /** Several files, or a directory, make a batch; one file keeps the single-page report. */
