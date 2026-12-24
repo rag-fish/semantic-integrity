@@ -1,3 +1,4 @@
+import { terminalSafeJson, terminalSafeStrings } from "../report/terminalSafe.js";
 import { SCHEMA_VERSION } from "../types.js";
 import type { BatchItem, BatchRow, BatchSummary } from "./tally.js";
 
@@ -10,17 +11,23 @@ const MAX_ORIGINS = 10;
 /** One JSONL line per page: the AuditResult with `type`, `source` and `urlSource` in front, or an error record. */
 export function pageLine(item: BatchItem): string {
   if ("result" in item) {
-    return JSON.stringify({ type: "page", source: item.source, urlSource: item.urlSource, ...item.result });
+    return jsonLine({ type: "page", source: item.source, urlSource: item.urlSource, ...item.result });
   }
-  return JSON.stringify({ type: "error", source: item.source, schemaVersion: SCHEMA_VERSION, error: item.error });
+  return jsonLine({ type: "error", source: item.source, schemaVersion: SCHEMA_VERSION, error: item.error });
 }
 
 export function summaryLine(summary: BatchSummary): string {
-  return JSON.stringify({ type: "summary", schemaVersion: SCHEMA_VERSION, ...summary });
+  return jsonLine({ type: "summary", schemaVersion: SCHEMA_VERSION, ...summary });
+}
+
+function jsonLine(record: object): string {
+  return terminalSafeJson(JSON.stringify(record));
 }
 
 /** Summary table plus aggregate statistics, for the text format. */
-export function renderBatchSummary(rows: BatchRow[], summary: BatchSummary): string {
+export function renderBatchSummary(tallied: BatchRow[], totals: BatchSummary): string {
+  const rows = terminalSafeStrings(tallied);
+  const summary = terminalSafeStrings(totals);
   const counts = `${summary.pass} PASS, ${summary.fail} FAIL, ${summary.errors} ERROR`;
   return [
     `Batch audit: ${summary.pages} page(s) — ${counts}`,

@@ -23,6 +23,7 @@ import { decodeHtml } from "./parse/decodeHtml.js";
 import { batchBlockedGuidance, blockedGuidance } from "./report/renderFetchError.js";
 import { renderJson } from "./report/renderJson.js";
 import { renderText } from "./report/renderText.js";
+import { terminalSafe } from "./report/terminalSafe.js";
 import type { AuditResult } from "./types.js";
 
 type Format = "text" | "json" | "jsonl";
@@ -271,7 +272,7 @@ function reportFailure(error: unknown, target: string | undefined): void {
       lines.push("", "Advisory (does not affect any score):", ...error.advisories.map((a) => `  ⚑ ${a}`));
     }
   }
-  process.stderr.write(lines.join("\n") + "\n");
+  process.stderr.write(lines.map(terminalSafe).join("\n") + "\n");
 }
 
 /** All of standard input, refusing more than maxBytes. */

@@ -6,6 +6,15 @@ own `schemaVersion` (see `docs/json-output.md`).
 
 ## [0.2.2] — unreleased
 
+### Security
+- **Terminal escape injection**: control characters in page text (titles,
+  JSON-LD, element ids, robots.txt, llms.txt, HTTP reason phrases, file
+  names) reached the terminal raw and could clear the screen, recolor output,
+  set the window title or forge report lines. The text report, batch tables
+  and error messages now show them as `\uXXXX`. JSON output writes DEL, C1
+  and bidirectional controls as `\uXXXX` too; parsing it still returns the
+  exact page text.
+
 ### Fixed
 - **Page encoding**: pages were always decoded as UTF-8, so a Shift_JIS or
   EUC-JP page showing `100円` was falsely warned that its price is not
