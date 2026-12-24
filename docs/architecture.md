@@ -37,7 +37,7 @@ flowchart TD
 | Data         | `data/*`                       | sourced AI agent tokens; tested injection patterns (English, Japanese) | no |
 | Analyze      | `analyze/*`                    | independent analyzers → `AnalyzerReport` or non-scoring findings; page-type detection | no |
 | Score        | `score/score.ts`               | aggregate reports → `LLMReadinessScore` | no |
-| Report       | `report/*`                     | render text / JSON | no |
+| Report       | `report/*`                     | render text / JSON; escape control characters in page text (`terminalSafe.ts`) | no |
 
 **Key seam:** `auditSnapshot(snapshot)` is pure. Everything from parsing onward
 is network-free and deterministic, so the entire analysis is unit-testable from

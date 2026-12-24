@@ -337,6 +337,11 @@ be refused too. Check the bot manager's settings for verified AI crawlers.
 
 - **Static HTML only.** Client-rendered pages are flagged with an advisory,
   not rendered.
+- **Encodings are declared, not guessed.** The byte order mark, the
+  `Content-Type` header and `<meta charset>` are honored, in that order; a
+  page that declares none is read as UTF-8. `--file` and `--stdin` have no
+  header, so a saved page whose encoding was only in the header needs a
+  `<meta charset>`.
 - **CSS hiding is detected heuristically, not evaluated.** Inline styles,
   `hidden`, and simple top-level rules (`.class`, `#id`, `tag.class`) with
   `display:none`, `visibility:hidden` or the sr-only clip pattern are

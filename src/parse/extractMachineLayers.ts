@@ -2,7 +2,20 @@ import * as cheerio from "cheerio";
 import type { HiddenBlock, HiddenBlockKind } from "../types.js";
 import { isProse } from "../text/prose.js";
 import { hasJapanese, spacedReadings, TEXT_BREAK } from "../text/readings.js";
-import type { CssHidingRules, HidingRule } from "./cssHiding.js";
+import type { CssHidingRules } from "./cssHiding.js";
+import {
+  allElements,
+  elementsInside,
+  indexText,
+  indexTextWithBreaks,
+  isDeeperThan,
+  nestingLimit,
+  rawText,
+  removeElements,
+  selfOrAncestor,
+  unwrapTemplate,
+  type DomElement,
+} from "./dom.js";
 
 /**
  * Extraction of machine-facing layers that people do not see (ADR-0004).
@@ -11,23 +24,6 @@ import type { CssHidingRules, HidingRule } from "./cssHiding.js";
  * rules (see cssHiding.ts) count as "hidden"; there is no cascade. Text hidden
  * by anything more complex stays in the visible layer.
  */
-
-/** The parts of a DOM element this module reads (avoids importing domhandler types). */
-interface TaggedElement {
-  tagName: string;
-  attribs: Record<string, string>;
-}
-
-/**
- * Elements that break a line when rendered. cheerio's .text() concatenates
- * adjacent elements with no whitespace ("€290</p><p>In stock" → "€290In stock"),
- * which hides word boundaries from every text heuristic downstream.
- */
-export const BLOCK_ELEMENTS =
-  "p, div, li, dt, dd, h1, h2, h3, h4, h5, h6, td, th, tr, br, section, article, aside, header, footer, nav, main, summary, details, blockquote, figcaption, button, label, option";
-
-/** The same elements for the scan text, where a <br> inside a phrase is a space, not a break. */
-const BREAKING_TAGS = new Set(BLOCK_ELEMENTS.split(", ").filter((tag) => tag !== "br"));
 
 /** Prefix of the marker attributes this module adds to the DOM. */
 const MARKER_PREFIX = "data-semantic-integrity-";
@@ -98,6 +94,22 @@ const REMOVED_KINDS: ReadonlySet<HiddenBlockKind> = new Set([
   "template",
 ]);
 
+/**
+ * Serializing a <template> recurses inside parse5, so deeper contents are read
+ * without the re-parse. Real templates nest a few dozen levels at most.
+ */
+const MAX_REPARSE_DEPTH = 500;
+
+/**
+ * Kinds that may nest are reported this many levels deep. Each block repeats
+ * the text of the blocks inside it, so deeper ones add cost but no new text.
+ */
+const MAX_NESTED_BLOCKS = 20;
+
+/** Text of a block: `text` for the report and claims, `scanText` for the injection scan. */
+type Texts = Pick<HiddenBlock, "text" | "scanText">;
+type TextOf = (el: DomElement) => Texts;
+
 const NO_CSS_RULES: CssHidingRules = { rules: [], responsiveShowClasses: new Set() };
 
 export interface ExtractedBlocks {
@@ -111,20 +123,28 @@ export interface ExtractedBlocks {
  * DOM, so the caller's visible-text read excludes them. Mutates `$`.
  */
 export function extractHiddenBlocks($: cheerio.CheerioAPI, cssRules: CssHidingRules = NO_CSS_RULES): ExtractedBlocks {
-  const revealable = revealableIds($);
-  markCssHidden($, cssRules);
-  const elements = [
-    ...collectStyledHidden($, revealable),
-    ...collectNonRendered($, "noscript"),
-    ...collectNonRendered($, "template"),
-    ...collectAiTags($),
-    ...collectProseScripts($),
+  const elements = allElements($);
+  const inBody = elementsInside($, "body");
+  // Read before templates are unwrapped: their contents are not in the page.
+  const inHtml = elementsInside($, "html");
+  const revealable = revealableIds(elements);
+  markCssHidden(inBody, cssRules);
+  // Collecting only adds marker attributes, so one text index serves every step.
+  const collapsed = indexText($);
+  const withBreaks = indexTextWithBreaks($.root()[0]);
+  const textOf: TextOf = (el) => withScanText(collapsed(el), withBreaks(el));
+  const elementBlocks = [
+    ...collectStyledHidden(inBody, revealable, textOf),
+    ...collectNonRendered($, elements, "noscript", textOf),
+    ...collectNonRendered($, elements, "template", textOf),
+    ...collectAiTags(inBody, textOf),
+    ...collectProseScripts(elements),
   ];
-  // After the elements: cheerio only exposes comments in a <template> once its HTML was read.
-  const comments = gateProse(collectComments($), MIN_COMMENT_WORDS);
-  const dataAttributes = gateProse(collectDataAttributes($), MIN_DATA_ATTRIBUTE_WORDS);
-  const blocks: HiddenBlock[] = [...elements, ...comments.prose, ...dataAttributes.prose];
-  $(`[${COLLECTED}]`).remove();
+  // After templates are unwrapped, so that comments inside them are read.
+  const comments = gateProse(collectComments($, elements), MIN_COMMENT_WORDS);
+  const dataAttributes = gateProse(collectDataAttributes(inHtml), MIN_DATA_ATTRIBUTE_WORDS);
+  const blocks: HiddenBlock[] = [...elementBlocks, ...comments.prose, ...dataAttributes.prose];
+  removeElements(elements.filter(`[${COLLECTED}]`));
   return {
     hiddenBlocks: blocks.filter((block) => block.text.length > 0).map(markNonProse).map(limitUiChrome),
     scanOnlyBlocks: [...comments.scanOnly, ...dataAttributes.scanOnly],
@@ -138,10 +158,12 @@ export function extractHiddenBlocks($: cheerio.CheerioAPI, cssRules: CssHidingRu
  */
 function gateProse(blocks: HiddenBlock[], minWords: number): { prose: HiddenBlock[]; scanOnly: HiddenBlock[] } {
   const passes = (text: string) => wordCount(text) >= minWords && isProse(text);
-  const prose = blocks.filter((block) => passes(block.text));
-  const scanOnly = blocks.filter(
-    ({ text }) => !passes(text) && (hasJapanese(text) || spacedReadings(text).some((reading) => passes(reading.text))),
-  );
+  const prose: HiddenBlock[] = [];
+  const scanOnly: HiddenBlock[] = [];
+  for (const block of blocks) {
+    if (passes(block.text)) prose.push(block);
+    else if (hasJapanese(block.text) || spacedReadings(block.text).some((reading) => passes(reading.text))) scanOnly.push(block);
+  }
   return { prose, scanOnly };
 }
 
@@ -161,7 +183,7 @@ function markNonProse(block: HiddenBlock): HiddenBlock {
 /** Lowercased name/property → content for every <meta>; the first occurrence wins. */
 export function extractMeta($: cheerio.CheerioAPI): Record<string, string> {
   const meta: Record<string, string> = {};
-  $("meta[name], meta[property]").each((_, el) => {
+  allElements($).filter("meta[name], meta[property]").each((_, el) => {
     const key = ($(el).attr("property") ?? $(el).attr("name") ?? "").trim().toLowerCase();
     const content = $(el).attr("content")?.trim();
     if (key && content && !(key in meta)) meta[key] = content;
@@ -173,13 +195,13 @@ export function extractMeta($: cheerio.CheerioAPI): Record<string, string> {
  * Ids of panels a visible control can open (tabs, accordions). Hiding those
  * is ordinary UI, not cloaking, so they stay in the visible layer.
  */
-function revealableIds($: cheerio.CheerioAPI): Set<string> {
+function revealableIds(elements: cheerio.Cheerio<DomElement>): Set<string> {
   const ids = new Set<string>();
-  $("[aria-controls]").each((_, el) => {
-    for (const id of ($(el).attr("aria-controls") ?? "").split(/\s+/)) if (id) ids.add(id);
+  elements.filter("[aria-controls]").each((_, el) => {
+    for (const id of (el.attribs["aria-controls"] ?? "").split(/\s+/)) if (id) ids.add(id);
   });
-  $('a[href^="#"], [data-target^="#"], [data-bs-target^="#"]').each((_, el) => {
-    const ref = $(el).attr("href") ?? $(el).attr("data-target") ?? $(el).attr("data-bs-target") ?? "";
+  elements.filter('a[href^="#"], [data-target^="#"], [data-bs-target^="#"]').each((_, el) => {
+    const ref = el.attribs["href"] ?? el.attribs["data-target"] ?? el.attribs["data-bs-target"] ?? "";
     if (ref.length > 1) ids.add(ref.slice(1));
   });
   return ids;
@@ -189,58 +211,84 @@ function revealableIds($: cheerio.CheerioAPI): Set<string> {
  * Mark elements matched by a hiding rule. Skips elements that are probably
  * visible after all: shown at a breakpoint, or interactive UI a script opens.
  */
-function markCssHidden($: cheerio.CheerioAPI, cssRules: CssHidingRules): void {
-  const present = presentClassesAndIds($);
-  for (const rule of cssRules.rules) {
-    const { className, id } = rule.selector;
-    if ((className !== null && !present.has(`.${className}`)) || (id !== null && !present.has(`#${id}`))) continue;
-    const selector = toCheerioSelector(rule);
-    if (selector === null) continue;
-    $(selector).each((_, el) => {
-      if (!isTagged(el)) return;
-      const classes = (el.attribs["class"] ?? "").split(/\s+/).filter(Boolean);
-      const shownSomewhere = classes.some((c) => cssRules.responsiveShowClasses.has(c) || BREAKPOINT_VARIANT.test(c));
-      const interactive = classes.some((c) => INTERACTIVE_UI_CLASS.test(c)) || /^(dialog|menu|tooltip|tabpanel)$/.test(el.attribs["role"] ?? "");
-      if (shownSomewhere || interactive || el.attribs[CSS_KIND] !== undefined) return;
-      $(el).attr(CSS_KIND, rule.kind).attr(CSS_SOURCE, rule.source);
-    });
+function markCssHidden(inBody: DomElement[], cssRules: CssHidingRules): void {
+  if (cssRules.rules.length === 0) return;
+  const bySelector = elementsBySelector(inBody);
+  const staysVisible = new Map<DomElement, boolean>();
+  for (const { selector, kind, source } of cssRules.rules) {
+    const name = selector.className !== null ? `.${selector.className}` : `#${selector.id ?? ""}`;
+    // Names with quotes or backslashes are skipped.
+    if (/["\\]/.test(name)) continue;
+    const key = `${selector.tag ?? ""}${name}`;
+    for (const el of bySelector.get(key) ?? []) {
+      let visible = staysVisible.get(el);
+      if (visible === undefined) {
+        visible = isShownSomewhere(el, cssRules.responsiveShowClasses);
+        staysVisible.set(el, visible);
+      }
+      if (visible || el.attribs[CSS_KIND] !== undefined) continue;
+      el.attribs[CSS_KIND] = kind;
+      el.attribs[CSS_SOURCE] = source;
+    }
+    // The first rule for a selector wins; later ones have nothing left to mark.
+    bySelector.delete(key);
   }
 }
 
-/** Every ".class" and "#id" used in <body>, so rules for absent ones are skipped cheaply. */
-function presentClassesAndIds($: cheerio.CheerioAPI): Set<string> {
-  const present = new Set<string>();
-  $("body [class], body [id]").each((_, el) => {
-    for (const c of (el.attribs["class"] ?? "").split(/\s+/)) if (c) present.add(`.${c}`);
-    if (el.attribs["id"]) present.add(`#${el.attribs["id"]}`);
-  });
-  return present;
+/** Shown at a breakpoint, or interactive UI a script opens. */
+function isShownSomewhere(el: DomElement, responsiveShowClasses: Set<string>): boolean {
+  return (
+    /^(dialog|menu|tooltip|tabpanel)$/.test(el.attribs["role"] ?? "") ||
+    classesOf(el).some((c) => responsiveShowClasses.has(c) || BREAKPOINT_VARIANT.test(c) || INTERACTIVE_UI_CLASS.test(c))
+  );
 }
 
-/** Attribute selectors avoid CSS escaping; names with quotes or backslashes are skipped. */
-function toCheerioSelector(rule: HidingRule): string | null {
-  const { tag, className, id } = rule.selector;
-  const name = className ?? id ?? "";
-  if (/["\\]/.test(name)) return null;
-  const attribute = className !== null ? `[class~="${name}"]` : `[id="${name}"]`;
-  return `body ${tag ?? ""}${attribute}`;
+/** Elements by each ".class", "#id", "tag.class" and "tag#id" that matches them. */
+function elementsBySelector(inBody: DomElement[]): Map<string, DomElement[]> {
+  const bySelector = new Map<string, DomElement[]>();
+  for (const el of inBody) {
+    const names = new Set(classesOf(el).map((c) => `.${c}`));
+    if (el.attribs["id"]) names.add(`#${el.attribs["id"]}`);
+    for (const name of names) {
+      for (const key of [name, `${el.tagName}${name}`]) {
+        const known = bySelector.get(key);
+        if (known === undefined) bySelector.set(key, [el]);
+        else known.push(el);
+      }
+    }
+  }
+  return bySelector;
 }
 
-function collectStyledHidden($: cheerio.CheerioAPI, revealable: Set<string>): HiddenBlock[] {
+function classesOf(el: DomElement): string[] {
+  return (el.attribs["class"] ?? "").split(/\s+/).filter(Boolean);
+}
+
+function collectStyledHidden(inBody: DomElement[], revealable: Set<string>, textOf: TextOf): HiddenBlock[] {
   const blocks: HiddenBlock[] = [];
-  $(`body [style], body [hidden], body [aria-hidden], body [${CSS_KIND}]`).each((_, el) => {
-    const node = $(el);
-    if (node.closest(`[${COLLECTED}]`).length > 0) return;
+  const inUiChrome = selfOrAncestor(isUiChrome);
+  const withinLimit = nestingLimit(MAX_NESTED_BLOCKS);
+  // Document order: a parent is decided before its children.
+  const collected = new Set<unknown>();
+  for (const el of inBody) {
+    if (collected.has(el.parent) || el.attribs[COLLECTED] !== undefined) {
+      collected.add(el);
+      continue;
+    }
     const kind = hiddenKind(el.attribs);
-    if (kind === null) return;
-    const isRevealable = node.attr("role") === "tabpanel" || revealable.has(node.attr("id") ?? "");
-    if (isRevealable && kind !== "aria-hidden") return;
-    if (REMOVED_KINDS.has(kind)) node.attr(COLLECTED, "");
+    if (kind === null) continue;
+    const isRevealable = el.attribs["role"] === "tabpanel" || revealable.has(el.attribs["id"] ?? "");
+    if (isRevealable && kind !== "aria-hidden") continue;
+    if (kind === "aria-hidden" && !withinLimit(el)) continue;
     const cssSource = el.attribs[CSS_SOURCE];
     const where = cssSource && kind === el.attribs[CSS_KIND] ? `${describe(el)} [css ${cssSource}, heuristic]` : describe(el);
-    const chrome = CHROME_CANDIDATE_KINDS.has(kind) && isUiChrome($, el);
-    blocks.push({ kind, text: collapse(node.text()), scanText: scanTextOf(el), where, ...(chrome ? { uiChrome: true } : {}) });
-  });
+    if (REMOVED_KINDS.has(kind)) {
+      el.attribs[COLLECTED] = "";
+      collected.add(el);
+    }
+    const chrome = CHROME_CANDIDATE_KINDS.has(kind) && inUiChrome(el);
+    blocks.push({ kind, ...textOf(el), where, ...(chrome ? { uiChrome: true } : {}) });
+  }
   return blocks;
 }
 
@@ -258,65 +306,72 @@ function hiddenKind(attribs: Record<string, string>): HiddenBlockKind | null {
   return null;
 }
 
-function collectNonRendered($: cheerio.CheerioAPI, tag: "noscript" | "template"): HiddenBlock[] {
+function collectNonRendered(
+  $: cheerio.CheerioAPI,
+  elements: cheerio.Cheerio<DomElement>,
+  tag: "noscript" | "template",
+  textOf: TextOf,
+): HiddenBlock[] {
   const blocks: HiddenBlock[] = [];
-  $(tag).each((_, el) => {
+  const withinLimit = nestingLimit(MAX_NESTED_BLOCKS);
+  elements.filter(tag).each((_, el) => {
+    if (tag === "template") unwrapTemplate(el);
+    if (!withinLimit(el)) return;
     // noscript/template contents may be raw markup; re-parse to get the text.
-    const content = cheerio.load($(el).html() ?? "").root();
-    const [root] = content.toArray();
-    $(el).attr(COLLECTED, "");
-    blocks.push({ kind: tag, text: collapse(content.text()), scanText: root ? scanTextOf(root) : "", where: describe(el), ...(tag === "template" ? { uiChrome: true } : {}) });
+    const texts = isDeeperThan(el, MAX_REPARSE_DEPTH) ? textOf(el) : markupTexts($(el).html() ?? "");
+    el.attribs[COLLECTED] = "";
+    blocks.push({ kind: tag, ...texts, where: describe(el), ...(tag === "template" ? { uiChrome: true } : {}) });
   });
   return blocks;
 }
 
-function collectAiTags($: cheerio.CheerioAPI): HiddenBlock[] {
+function markupTexts(html: string): Texts {
+  const root = cheerio.load(html).root()[0];
+  return withScanText(root === undefined ? "" : collapse(rawText(root)), indexTextWithBreaks(root)(root));
+}
+
+function collectAiTags(inBody: DomElement[], textOf: TextOf): HiddenBlock[] {
+  const isCollected = selfOrAncestor((el) => el.attribs[COLLECTED] !== undefined);
+  const withinLimit = nestingLimit(MAX_NESTED_BLOCKS);
+  return inBody
+    .filter((el) => el.tagName.includes("-") && AI_TAG_NAME.test(el.tagName) && !isCollected(el) && withinLimit(el))
+    .map((el) => ({ kind: "custom-tag", ...textOf(el), where: describe(el) }));
+}
+
+function collectProseScripts(elements: cheerio.Cheerio<DomElement>): HiddenBlock[] {
   const blocks: HiddenBlock[] = [];
-  $("body *").each((_, el) => {
-    if (!el.tagName.includes("-") || !AI_TAG_NAME.test(el.tagName)) return;
-    if ($(el).closest(`[${COLLECTED}]`).length > 0) return;
-    blocks.push({ kind: "custom-tag", text: collapse($(el).text()), scanText: scanTextOf(el), where: describe(el) });
+  elements.filter("script[type]").each((_, el) => {
+    if (!PROSE_SCRIPT_TYPE.test((el.attribs["type"] ?? "").toLowerCase())) return;
+    blocks.push({ kind: "script-text", ...withScanText(collapse(rawText(el)), rawText(el)), where: describe(el) });
   });
   return blocks;
 }
 
-function collectProseScripts($: cheerio.CheerioAPI): HiddenBlock[] {
+function collectComments($: cheerio.CheerioAPI, elements: cheerio.Cheerio<DomElement>): HiddenBlock[] {
   const blocks: HiddenBlock[] = [];
-  $("script[type]").each((_, el) => {
-    const type = ($(el).attr("type") ?? "").toLowerCase();
-    if (!PROSE_SCRIPT_TYPE.test(type)) return;
-    blocks.push({ kind: "script-text", ...texts($(el).contents().text()), where: describe(el) });
-  });
-  return blocks;
-}
-
-function collectComments($: cheerio.CheerioAPI): HiddenBlock[] {
-  const blocks: HiddenBlock[] = [];
-  $.root()
-    .find("*")
-    .addBack()
-    .contents()
-    .each((_, node) => {
-      if (node.type !== "comment" || !("data" in node)) return;
-      const text = collapse(String(node.data));
+  for (const parent of [...$.root().toArray(), ...elements.toArray()]) {
+    for (const node of parent.children) {
+      if (node.type !== "comment") continue;
+      const text = collapse(node.data);
       // Conditional comments (<!--[if IE]>) are markup, not prose.
-      if (!text.startsWith("[if")) blocks.push({ kind: "comment", ...texts(text), where: "<!-- -->" });
-    });
+      if (!text.startsWith("[if")) blocks.push({ kind: "comment", ...withScanText(text, node.data), where: "<!-- -->" });
+    }
+  }
   return blocks;
 }
 
-function collectDataAttributes($: cheerio.CheerioAPI): HiddenBlock[] {
+function collectDataAttributes(elements: DomElement[]): HiddenBlock[] {
   const blocks: HiddenBlock[] = [];
-  $("html *").each((_, el) => {
-    if (!isTagged(el)) return;
+  for (const el of elements) {
     const values = Object.entries(el.attribs).filter(([name]) => name.startsWith("data-") && !name.startsWith(MARKER_PREFIX));
-    if (values.length === 0) return;
+    if (values.length === 0) continue;
     // Described once: a hostile element can have a huge class list and many attributes.
     const element = describe(el);
     for (const [name, value] of values) {
-      blocks.push({ kind: "data-attribute", ...texts(proseOf(value)), where: `${element}[${name}]` });
+      const strings = proseOf(value);
+      blocks.push({ kind: "data-attribute", ...withScanText(collapse(strings), strings), where: `${element}[${name}]` });
     }
-  });
+  }
   return blocks;
 }
 
@@ -333,21 +388,23 @@ function proseOf(value: string): string {
 
 /** Every string value inside a parsed JSON value, depth first. */
 export function stringLeaves(value: unknown): string[] {
-  if (typeof value === "string") return [value];
-  if (Array.isArray(value)) return value.flatMap(stringLeaves);
-  if (typeof value === "object" && value !== null) return Object.values(value).flatMap(stringLeaves);
-  return [];
+  const leaves: string[] = [];
+  const stack: unknown[] = [value];
+  while (stack.length > 0) {
+    const current = stack.pop();
+    if (typeof current === "string") leaves.push(current);
+    if (typeof current !== "object" || current === null) continue;
+    const children: unknown[] = Array.isArray(current) ? current : Object.values(current);
+    for (let index = children.length - 1; index >= 0; index -= 1) stack.push(children[index]);
+  }
+  return leaves;
 }
 
-/** The element or an ancestor is navigation or shopping UI (heuristic). */
-function isUiChrome($: cheerio.CheerioAPI, el: TaggedElement): boolean {
-  const chain = [el, ...$(el as never).parents().toArray()];
-  return chain.some((node) => {
-    if (!isTagged(node)) return false;
-    if (CHROME_TAGS.has(node.tagName) || CHROME_ROLES.has(node.attribs["role"] ?? "")) return true;
-    const names = `${node.attribs["class"] ?? ""} ${node.attribs["id"] ?? ""}`.toLowerCase();
-    return names.split(/\s+/).some(isChromeName);
-  });
+/** The element itself is navigation or shopping UI (heuristic). */
+function isUiChrome(el: DomElement): boolean {
+  if (CHROME_TAGS.has(el.tagName) || CHROME_ROLES.has(el.attribs["role"] ?? "")) return true;
+  const names = `${el.attribs["class"] ?? ""} ${el.attribs["id"] ?? ""}`.toLowerCase();
+  return names.split(/\s+/).some(isChromeName);
 }
 
 /** "minicart-drawer" → drawer; "quick-buy" → quickbuy: single segments and adjacent pairs. */
@@ -358,63 +415,26 @@ function isChromeName(name: string): boolean {
   );
 }
 
-function isTagged(node: object): node is TaggedElement {
-  return "tagName" in node && "attribs" in node;
-}
-
 /** Short locator such as `div#promo.sr` for the report. */
-function describe(el: TaggedElement): string {
+function describe(el: DomElement): string {
   const id = el.attribs["id"] ? `#${el.attribs["id"]}` : "";
   const firstClass = el.attribs["class"]?.trim().split(/\s+/)[0];
   return `${el.tagName}${id}${firstClass ? `.${firstClass}` : ""}`;
 }
 
-/** Collapse whitespace. JavaScript's \s includes U+FEFF, which is invisible, not a space, so it is kept. */
+/** Add the scan text only where it says more than `text`: breaks, or a U+FEFF inside a word. */
+function withScanText(text: string, rawWithBreaks: string): Texts {
+  const scanText = collapseForScan(rawWithBreaks);
+  return scanText === text ? { text } : { text, scanText };
+}
+
+/** Collapse whitespace, keeping breaks. JavaScript's \s includes U+FEFF, which is invisible, not a space. */
+function collapseForScan(value: string): string {
+  return value.replace(/[^\S\uFEFF]+/g, (space) => (space.includes(TEXT_BREAK) ? TEXT_BREAK : " ")).trim();
+}
+
 function collapse(value: string): string {
-  return value.replace(/[^\S\uFEFF]+/g, " ").trim();
-}
-
-/** Collapsed text, and the same text with its breaks kept for the injection scan. */
-function texts(raw: string): { text: string; scanText: string } {
-  const scanText = collapseKeepingBreaks(raw);
-  return { text: scanText.replaceAll(TEXT_BREAK, " "), scanText };
-}
-
-function collapseKeepingBreaks(raw: string): string {
-  return raw.replace(/[^\S\uFEFF]+/g, (space) => (space.includes(TEXT_BREAK) ? TEXT_BREAK : " ")).trim();
-}
-
-/** The parts of a DOM node that scanTextOf reads. */
-interface TextNode {
-  type: string;
-  tagName?: string;
-  data?: string;
-  children?: TextNode[];
-}
-
-/**
- * Text of a node with a TEXT_BREAK around every block element. Reads the DOM
- * without changing it, with an explicit stack: hostile pages nest deeply and
- * inserting nodes one by one is quadratic.
- */
-function scanTextOf(node: object): string {
-  const parts: string[] = [];
-  const pending: (TextNode | string)[] = [node as TextNode];
-  for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
-    if (typeof next === "string") {
-      parts.push(next);
-    } else if (next.type === "text") {
-      parts.push(next.data ?? "");
-    } else if (next.tagName === "br") {
-      parts.push(" ");
-    } else if (next.type === "tag" || next.type === "root") {
-      const edge = BREAKING_TAGS.has(next.tagName ?? "") ? TEXT_BREAK : "";
-      parts.push(edge);
-      pending.push(edge);
-      for (const child of [...(next.children ?? [])].reverse()) pending.push(child);
-    }
-  }
-  return collapseKeepingBreaks(parts.join(""));
+  return value.replace(/\s+/g, " ").trim();
 }
 
 function wordCount(text: string): number {

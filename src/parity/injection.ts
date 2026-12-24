@@ -45,7 +45,7 @@ function firstMatch(pattern: RegExp | undefined, readings: Reading[]): { start: 
 
 function machineTexts(parsed: ParsedPage, llmsTxtNotes: string[]): { layer: string; text: string }[] {
   return [
-    ...[...parsed.hiddenBlocks, ...parsed.scanOnlyBlocks].map((block) => ({ layer: `${block.kind} ${block.where}`, text: block.scanText })),
+    ...[...parsed.hiddenBlocks, ...parsed.scanOnlyBlocks].map((block) => ({ layer: `${block.kind} ${block.where}`, text: block.scanText ?? block.text })),
     ...stringLeaves(parsed.jsonLd).map((text) => ({ layer: "json-ld", text: text.replaceAll(TEXT_BREAK, " ") })),
     ...Object.entries(parsed.meta).map(([key, text]) => ({ layer: `meta ${key}`, text })),
     ...llmsTxtNotes.map((text) => ({ layer: "llms.txt", text })),
