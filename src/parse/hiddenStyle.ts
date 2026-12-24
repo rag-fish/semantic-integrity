@@ -137,19 +137,20 @@ const UNREAD_STYLES: readonly Style[] = [new Map([["display", { value: "none", i
 /** What a verdict reads of an element beside its styles. */
 function kindOf(el: DomElement, isOpened: boolean): string {
   const { attribs } = el;
-  const names = el.tagName === "svg" ? ["viewBox", "width", "height"] : ["bgcolor", "background", "color", "text", "link"];
-  const values = names.map((name) => shortAttribute(el, name) ?? null);
-  // Colors that long are not read, and drawings that differ only there count as one.
+  const values =
+    el.tagName === "svg"
+      ? ["viewBox", "width", "height"].map((name) => shortAttribute(el, name) ?? null)
+      : [attribs["background"] !== undefined, ...["bgcolor", "color", "text", "link"].map((name) => legacyColor(el, name) ?? null)];
   const isButton = /^(?:button|submit|reset)$/i.test(attribs["type"] ?? "");
   return JSON.stringify([el.tagName, el.namespace, attribs["href"] !== undefined, attribs["popover"] !== undefined, isButton, isOpened, ...values]);
 }
 
-/** Colors and sizes are short; a longer value stands for one that cannot be read. */
+/** Sizes are short; a longer value stands for one that cannot be read. */
 function shortAttribute(el: DomElement, name: string): string | undefined {
   const value = el.attribs[name]?.trim();
   return value !== undefined && value.length > MAX_ATTRIBUTE ? TOO_LONG : value;
 }
-const MAX_ATTRIBUTE = 50;
+const MAX_ATTRIBUTE = 100;
 const TOO_LONG = "long";
 
 /** On <html>: a page that also supports light colors is drawn in those. */
@@ -194,7 +195,11 @@ const INLINE_TAGS = new Set(
 );
 
 /** Browsers ignore transforms on parts of an SVG text. */
-const TEXT_PARTS = new Set(["tspan", "textPath"]);
+function isTextPart(el: DomElement): boolean {
+  let outer: DomElement = el;
+  while (outer.tagName === "a" && isNamespaced(outer.parent)) outer = outer.parent as DomElement;
+  return isDrawn(outer) && (/^(?:tspan|textPath)$/.test(outer.tagName) || (outer !== el && outer.tagName === "text"));
+}
 
 function isNamespaced(node: DomElement["parent"]): boolean {
   return node !== null && "namespace" in node && (node as DomElement).namespace?.endsWith("/svg") === true;
@@ -265,13 +270,14 @@ function hiddenReason(style: Style, box: Box): HiddenByStyle | null {
   if (moved !== undefined) return because(style, moved, "offscreen");
   // Above the window, where nobody can scroll.
   if (get("position") === "fixed" && toPixels(get("bottom")) > 3_000) return because(style, "bottom", "offscreen");
-  const isAnchored = isPositioned && isMovedFromAnchor(style);
-  if (!isAnchored && isMovedAway(style, "margin-left", least, isInline)) return because(style, "margin-left", "offscreen");
+  // "left: 50%; margin-left: -400px" centers a wide element.
+  const isCentered = isPositioned && /^(?:[3-6]\d|70)(?:\.\d+)?%$/.test(get("left")) && isOnScreen(style);
+  if (!isCentered && isMovedAway(style, "margin-left", least, isInline)) return because(style, "margin-left", "offscreen");
   // Pulling a section over the one before it is ordinary layout, up to a point.
   if (isInline) return null;
   if (isMovedAway(style, "margin-top", MIN_FLOW_OFFSET)) return because(style, "margin-top", "offscreen");
-  if (get("translate").split(" ").some((offset, axis) => !(isAnchored && axis === 0) && isShiftedAway(style, offset, axis))) return because(style, "translate", "offscreen");
-  return shiftsOf(get("transform")).some(([offset, axis]) => !(isAnchored && axis === 0) && isShiftedAway(style, offset, axis)) ? because(style, "transform", "offscreen") : null;
+  if (get("translate").split(" ").some((offset, axis) => isShiftedAway(style, offset, axis))) return because(style, "translate", "offscreen");
+  return shiftsOf(get("transform")).some(([offset, axis]) => isShiftedAway(style, offset, axis)) ? because(style, "transform", "offscreen") : null;
 }
 
 /** Values that animations give, by the declarations that start them. */
@@ -353,7 +359,9 @@ function isMovedAway(style: Style, name: string, least: number, isInline = false
   // Padding on the same side puts the content back in its place.
   const side = name.replace("margin-", "");
   const isPadded = name !== side || (/^(?:left|top)$/.test(name) && !(toPixels(style.get(`margin-${name}`)?.value ?? "") < 0));
-  const moved = shift + (isPadded ? paddingSize(style.get(`padding-${side}`)?.value ?? "") : 0);
+  const padding = style.get(`padding-${side}`)?.value ?? "";
+  // A percentage is of a container that can be narrow.
+  const moved = shift + (isPadded && !(name === side && padding.endsWith("%")) ? paddingSize(padding) : 0);
   const size = isInline ? 0 : knownSize(style, /left|right/.test(name) ? "width" : "height");
   // Ordinary columns begin at different places, but a box that ends this far out is never in view.
   const isOut = moved + size <= -MIN_GAP && /left$/.test(name) && size > 0;
@@ -387,18 +395,11 @@ function paddingSize(value: string): number {
   return (value.endsWith("%") ? Number.parseFloat(value) * 10 : toPixels(value)) || 0;
 }
 
-/**
- * "left: 50%; margin-left: -400px" centers a wide element, and "left: 100%"
- * with its width as a negative margin or translation puts it at the right edge.
- */
-function isMovedFromAnchor(style: Style): boolean {
-  const get = (name: string) => style.get(name)?.value ?? "";
-  const share = /^[\d.]+%$/.test(get("left")) ? Number.parseFloat(get("left")) : 0;
-  if (share < 30 || share > 100) return false;
-  const offsets = [get("margin-left"), get("translate").split(" ")[0] ?? "", ...shiftsOf(get("transform")).filter(([, axis]) => axis === 0).map(([offset]) => offset)];
-  const end = offsets.reduce((sum, offset) => sum + (toPixels(offset) || 0), toPixels(get("width")) || 0);
-  // Some part of it is on a desktop screen, or it ends behind its anchor.
-  return share <= 70 ? (share / 100) * MAX_SCREEN + end > 0 : end >= 0;
+/** Of an element at "left: 50%" with a negative margin, is some part on a desktop screen? */
+function isOnScreen(style: Style): boolean {
+  const left = (Number.parseFloat(style.get("left")?.value ?? "") / 100) * MAX_SCREEN;
+  const width = toPixels(style.get("width")?.value ?? "");
+  return left + toPixels(style.get("margin-left")?.value ?? "") + (Number.isNaN(width) ? 0 : width) > 0;
 }
 
 /** How much a filter leaves of the text; 1 when it does not say. */
@@ -543,7 +544,7 @@ function inkOf(el: DomElement, style: Style, outer: Ink): Ink {
   const opacity = (fraction(get("opacity")) || 1) * filterOpacity(get("filter"));
   if (opacity < 1) ink = { ...ink, opacity: ink.opacity * opacity };
   const factors = get("scale").split(" ").map(fraction).filter((factor) => !Number.isNaN(factor));
-  const scale = (isInline || TEXT_PARTS.has(el.tagName) ? 1 : scaleOf(get("transform")) * (factors.length > 0 ? Math.min(...factors) : 1)) * (fraction(get("zoom")) || 1);
+  const scale = (isInline || isTextPart(el) ? 1 : scaleOf(get("transform")) * (factors.length > 0 ? Math.min(...factors) : 1)) * (fraction(get("zoom")) || 1);
   if (el.tagName === "svg") ink = { ...ink, unit: ink.unit * unitOfDrawing(el, style, isNamespaced(el.parent)) };
   if (scale !== 1) ink = isDrawn(el) ? { ...ink, unit: ink.unit * scale } : { ...ink, scale: ink.scale * scale };
   const scheme = declared(style.get("color-scheme"));
@@ -557,7 +558,7 @@ function inkOf(el: DomElement, style: Style, outer: Ink): Ink {
   const writtenSize = style.get("font-size")?.value;
   const size = writtenSize === undefined && CONTROL_TAGS.has(el.tagName) ? CONTROL_SIZE : fontSize(writtenSize, outer.size);
   if (size !== outer.size || ink.unit !== outer.unit) {
-    const isTiny = ink.unit === 1 ? size !== null && size <= 1 : (size ?? PAGE_INK.size ?? 16) * ink.unit <= MIN_DRAWN_SIZE;
+    const isTiny = ink.unit === 1 ? size !== null && size <= 1 : (size ?? MAX_UNKNOWN_SIZE) * ink.unit <= MIN_DRAWN_SIZE;
     ink = { ...ink, size, tinyBy: isTiny ? because(style, "font-size") : null };
   }
   // SVG text is painted with fill, not color.
@@ -583,10 +584,10 @@ function inkOf(el: DomElement, style: Style, outer: Ink): Ink {
       outlines: [],
     };
   }
-  if (el.tagName === "body") ink = { ...ink, link: solid(legacyColor(shortAttribute(el, "link")), ink.isDark) ?? ink.link };
+  if (el.tagName === "body") ink = { ...ink, link: solid(legacyColor(el, "link"), ink.isDark) ?? ink.link };
 
-  const background = style.get("background-color")?.value ?? legacyColor(shortAttribute(el, "bgcolor"));
-  const image = style.get("background-image")?.value ?? (el.attribs["background"] === undefined ? "" : "url(");
+  const background = style.get("background-color")?.value ?? (HAS_BACKGROUND.has(el.tagName) ? legacyColor(el, "bgcolor") : undefined);
+  const image = style.get("background-image")?.value ?? (el.attribs["background"] !== undefined && HAS_BACKGROUND.has(el.tagName) ? "url(" : "");
   const isUnknown = /url\(|gradient\(|image|var\(/.test(image);
   if (isUnknown || (background !== undefined && background !== "currentcolor")) {
     const back = isUnknown ? null : paint(background ?? "", outer.back, ink.isDark);
@@ -598,8 +599,8 @@ function inkOf(el: DomElement, style: Style, outer: Ink): Ink {
 
   const fill = style.get("text-fill")?.value;
   const written = fill === undefined || fill === "currentcolor" ? style.get("color")?.value : fill;
-  const attribute = el.tagName === "font" ? shortAttribute(el, "color") : el.tagName === "body" ? shortAttribute(el, "text") : undefined;
-  const text = written ?? legacyColor(attribute);
+  const attribute = el.tagName === "font" ? legacyColor(el, "color") : el.tagName === "body" ? legacyColor(el, "text") : undefined;
+  const text = written ?? attribute;
   if (text !== undefined && /^(?:inherit|unset|currentcolor)$/.test(text)) ink = { ...ink, text: outer.text, invisible: outer.invisible };
   else if (text !== undefined && !text.startsWith("revert")) {
     const color = parseColor(text, ink.isDark);
@@ -641,10 +642,20 @@ function solid(value: string | undefined, isDark: boolean): Rgb | null {
   return color === null ? null : [color[0], color[1], color[2]];
 }
 
-/** The bgcolor and color attributes also take a hex color without "#". */
-function legacyColor(value: string | undefined): string | undefined {
-  return value !== undefined && /^[\da-f]{6}$/i.test(value) ? `#${value}` : value;
+/** A color in an old attribute, as "#rrggbb" or a name: browsers make a color of nearly any text (HTML, "rules for parsing a legacy color value"). */
+function legacyColor(el: DomElement, name: string): string | undefined {
+  const written = el.attribs[name]?.trim().slice(0, 129).toLowerCase() ?? "";
+  if (written === "" || written === "transparent") return undefined;
+  if (/^[a-z]+$/.test(written) && written !== "currentcolor" && parseColor(written) !== null) return written;
+  if (/^#[\da-f]{3}$/.test(written)) return written;
+  const digits = written.replace(/[\u{10000}-\u{10ffff}]/gu, "00").slice(0, 128).replace(/^#/, "").replace(/[^\da-f]/g, "0");
+  const size = Math.max(1, Math.ceil(digits.length / 3));
+  let parts = [0, 1, 2].map((index) => digits.padEnd(3 * size, "0").slice(index * size, (index + 1) * size).slice(-8));
+  while ((parts[0]?.length ?? 0) > 2 && parts.every((part) => part.startsWith("0"))) parts = parts.map((part) => part.slice(1));
+  return `#${parts.map((part) => part.slice(0, 2).padStart(2, "0")).join("")}`;
 }
+/** Elements whose bgcolor and background attributes browsers heed. */
+const HAS_BACKGROUND = new Set(["body", "table", "thead", "tbody", "tfoot", "tr", "td", "th", "marquee"]);
 
 /** A value that is not simply the parent's. */
 function declared(style: StyleValue | undefined): string | undefined {
@@ -689,7 +700,9 @@ function unitOfDrawing(el: DomElement, style: Style, isNested: boolean): number 
   const units = [drawnSize(el, style, "width") / width, drawnSize(el, style, "height") / height].filter((unit) => !Number.isNaN(unit));
   // Without a size of its own, it is as wide as what it is in.
   const unit = units.length > 0 ? Math.min(...units) : ASSUMED_WIDTH / width;
-  return isNested ? Math.min(unit, 1) : unit;
+  // In another drawing, sizes that are not plain are shares of its units.
+  const isPlain = units.length > 0 && !["width", "height"].some((name) => (style.get(name)?.value ?? shortAttribute(el, name) ?? "").endsWith("%"));
+  return isNested && !isPlain ? Math.min(unit, 1) : unit;
 }
 const VIEW_BOX = /^\s*[+-]?[\d.]+(?:e[+-]?\d+)?(?:\s*,\s*|\s+)[+-]?[\d.]+(?:e[+-]?\d+)?(?:\s*,\s*|\s+)([+-]?[\d.]+(?:e[+-]?\d+)?)(?:\s*,\s*|\s+)([+-]?[\d.]+(?:e[+-]?\d+)?)\s*$/i;
 
@@ -704,6 +717,8 @@ function drawnSize(el: DomElement, style: Style, name: "width" | "height"): numb
 const ASSUMED_WIDTH = 1_000;
 /** Pixels, for text that a drawing shrinks. */
 const MIN_DRAWN_SIZE = 1.6;
+/** A font size that cannot be resolved may be as large as this. */
+const MAX_UNKNOWN_SIZE = 200;
 
 function isUnseen({ text, invisible, back, clip, hiddenBy, boxHiddenBy, indentedBy, tinyBy, opacity, scale, outlines }: Ink): boolean {
   if (opacity < MIN_OPACITY || scale < MIN_SCALE) return true;

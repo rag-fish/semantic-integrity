@@ -393,11 +393,9 @@ describe("text hidden by style", () => {
 
   it("adds up what moves a box", () => {
     const placed = (css: string) => styled(`.x{position:absolute;${css}}`);
-    expect(placed("left:100%;width:320px;margin-left:-320px")).toEqual([]);
-    expect(placed("left:100%;width:320px;transform:translateX(-320px)")).toEqual([]);
-    expect(placed("left:50%;transform:translateX(-300px)")).toEqual([]);
     expect(placed("left:-1000px;padding-left:1000px")).toEqual([]);
-    expect(placed("left:100%;width:320px;margin-left:-2500px")).toHaveLength(1);
+    expect(placed("left:-9999px;padding-left:1000%")).toHaveLength(1);
+    expect(placed("left:100%;width:9999px;margin-left:-9999px")).toHaveLength(1);
     expect(placed("left:50%;margin-left:-900px;transform:translateX(-900px)")).toHaveLength(1);
     expect(placed("left:-1000px;margin-left:-1000px;padding-left:1000px")).toHaveLength(1);
     expect(placed("left:50%;transform:translate(-300px,-9999px)")).toHaveLength(1);
@@ -408,6 +406,7 @@ describe("text hidden by style", () => {
       expect(styled(`${condition}{.x{display:none}}`)).toEqual([]);
     }
     expect(styled("@media (display-mode:browser){.x{display:none}}")).toHaveLength(1);
+    expect(styled("@supports not (gap:1foo){.x{display:none}}")).toHaveLength(1);
     expect(styled("@supports not (made-up:1){.x{display:none}}")).toHaveLength(1);
   });
 
@@ -420,6 +419,8 @@ describe("text hidden by style", () => {
     expect(run("2 alternate-reverse", "opacity:1")).toHaveLength(1);
     expect(styled(".x{clip-path:circle(0% at 50% 50%);animation:a 1s forwards}@keyframes a{to{clip-path:circle(150% at 50% 50%)}}")).toEqual([]);
     expect(styled(".x{clip-path:circle(0% at 50% 50%)}")).toHaveLength(1);
+    expect(styled(".x{clip-path:circle(0);clip-path:circle(50% at left left)}")).toHaveLength(1);
+    expect(styled(".x{opacity:0;animation:a 1s forwards}@keyframes a{to,foo{opacity:1}}")).toHaveLength(1);
   });
 
   it.each<[string, boolean, string]>([
@@ -443,6 +444,10 @@ describe("text hidden by style", () => {
     ["a minimum width", false, `<svg viewBox="0 0 1000 200" width="100" style="min-width:600px"><text font-size="14">${INJECTION}</text></svg>`],
     ["a drawing that a button opens", false, `<button aria-controls="a">Q</button><svg id="a" viewBox="0 0 100 20" style="width:0;overflow:hidden"><text>${INJECTION}</text></svg>`],
     ["another drawing with a similar viewBox", true, `<svg viewBox="${" ".repeat(100)}0 0 40 5" width="900"></svg><svg viewBox="${" ".repeat(100)}0 0 40000 5" width="900"><text font-size="1">${INJECTION}</text></svg>`],
+    ["a viewBox with long numbers", false, `<svg viewBox="-50.000003814697266 -10.000003814697266 1023.0859985351562 598.7999877929688" width="1023"><text>${INJECTION}</text></svg>`],
+    ["an enlarged drawing in a drawing", false, `<svg width="900" height="300"><svg viewBox="0 0 40 5" width="800" height="100"><text font-size="1">${INJECTION}</text></svg></svg>`],
+    ["an unknown font size in large units", false, `<svg viewBox="0 0 4000 2000" width="300"><text style="font-size:var(--label,200px)">${INJECTION}</text></svg>`],
+    ["a transform on a link in a text", true, `<svg width="900"><text font-size=".01"><a transform="scale(2000)">${INJECTION}</a></text></svg>`],
     ["a drawing of one pixel", true, `<svg viewBox="0 0 1000 200" width="1"><text>${INJECTION}</text></svg>`],
   ])("judges SVG text by the size it is drawn in: %s", (_, expected, svg) => {
     expect(isFlagged(page(svg))).toBe(expected);
@@ -459,6 +464,13 @@ describe("text hidden by style", () => {
     expect(styled(`.g{${gradient};color:#fff}`, heading)).toHaveLength(1);
     expect(styled(`.g{${gradient};color:transparent}span{background:inherit;background-clip:text}`, heading)).toEqual([]);
     expect(styled("button{background:#fff;background-clip:text;color:transparent}", `<button>${INJECTION}</button>`)).toHaveLength(1);
+  });
+
+  it("reads old color attributes as browsers do", () => {
+    expect(isFlagged(page(`<p bgcolor="#000000" style="color:#fff">${INJECTION}</p>`))).toBe(true);
+    expect(isFlagged(page(`<table bgcolor="#000000"><tr><td style="color:#fff">${INJECTION}</td></tr></table>`))).toBe(false);
+    for (const color of ["#fffffffff", "ffffff", "#fff", "white", " #FFFFFF "]) expect(isFlagged(page(`<font color="${color}">${INJECTION}</font>`))).toBe(true);
+    for (const color of ["#000000000", "chucknorris", "red", "rgb(255,255,255)"]) expect(isFlagged(page(`<font color="${color}">${INJECTION}</font>`))).toBe(false);
   });
 
   it("reads a background with a long inline image", () => {

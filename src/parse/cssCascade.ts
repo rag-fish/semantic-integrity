@@ -152,7 +152,8 @@ const UNIT = "(?:px|r?em|r?ex|r?ch|r?cap|r?ic|r?lh|[sld]?v(?:w|h|i|b|min|max)|cq
 const LENGTH = `(?:${NUMBER}${UNIT}|${ZERO})`;
 /** Not below zero. */
 const EXTENT = `(?:(?!-)${NUMBER}${UNIT}|${ZERO}${UNIT}?)`;
-const PLACE = `(?:left|right|top|bottom|center|${LENGTH})`;
+/** Of the ways to write a position, those that surely are one. */
+const PLACE = `(?:left|center|right|${LENGTH})(?: (?:top|center|bottom|${LENGTH}))?`;
 const ANGLE = `(?:${NUMBER}(?:deg|turn|rad|grad)|${ZERO})`;
 const SHARE = `${NUMBER}%?`;
 const TIME = "\\+?(?:\\d+(?:\\.\\d+)?|\\.\\d+)(?:e[+-]?\\d+)?m?s";
@@ -212,7 +213,7 @@ const PLAIN: Readonly<Record<string, RegExp>> = {
   "overflow-y": OVERFLOW,
   filter: only(`none|${call("opacity|brightness|contrast|grayscale|invert|saturate|sepia", SHARE)}|${call("blur", LENGTH)}`),
   clip: only("auto"),
-  "clip-path": only(`none|circle\\( ?${EXTENT}(?: at ${PLACE}(?: ${PLACE})?)? ?\\)|inset\\( ?${LENGTH}(?: ${LENGTH}){0,3} ?\\)`),
+  "clip-path": only(`none|circle\\( ?${EXTENT}(?: at ${PLACE})? ?\\)|inset\\( ?${LENGTH}(?: ${LENGTH}){0,3} ?\\)`),
   "background-clip": only("border-box|padding-box|content-box|text"),
   "fill-opacity": only(SHARE),
   "text-stroke-width": only(`thin|medium|thick|${EXTENT}`),
@@ -594,9 +595,13 @@ class StyleSheets {
     const prelude = source.trim();
     const [, atRule = "", condition = ""] = /^@([\w-]+)([^]*)$/.exec(prelude.replaceAll(COMMENT, " ").trim()) ?? [];
     if (outer.animation !== null) {
+      const times = prelude.replaceAll(COMMENT, " ").toLowerCase().split(",").map((time) => time.trim());
       const frames: Frame[] = [];
-      if (/(?:^|,)\s*(?:from|0%)\s*(?:,|$)/i.test(prelude)) frames.push("first");
-      if (/(?:^|,)\s*(?:to|100%)\s*(?:,|$)/i.test(prelude)) frames.push("last");
+      // One invalid time takes the whole frame with it.
+      if (times.every((time) => /^(?:from|to|(?:\d\d?(?:\.\d+)?|100)%)$/.test(time))) {
+        if (times.some((time) => /^(?:from|0%)$/.test(time))) frames.push("first");
+        if (times.some((time) => /^(?:to|100%)$/.test(time))) frames.push("last");
+      }
       return { ...block, selector: "", animation: { ...outer.animation, frames } };
     }
     if (atRule === "") {
@@ -712,7 +717,7 @@ class StyleSheets {
 }
 
 /** Features every current browser has; a show rule under another condition is not trusted. */
-const FEATURE = "\\(\\s*(?:display\\s*:\\s*(?:grid|flex|contents|flow-root)|position\\s*:\\s*sticky|gap\\s*:\\s*\\d+\\w*|aspect-ratio\\s*:\\s*[\\d\\s/]+|object-fit\\s*:\\s*cover)\\s*\\)";
+const FEATURE = "\\(\\s*(?:display\\s*:\\s*(?:grid|flex|contents|flow-root)|position\\s*:\\s*sticky|gap\\s*:\\s*\\d+(?:px|r?em)|aspect-ratio\\s*:\\s*[1-9]\\d*(?:\\s*/\\s*[1-9]\\d*)?|object-fit\\s*:\\s*cover)\\s*\\)";
 const SUPPORTED = new RegExp(`^${FEATURE}$`, "i");
 /** For browsers that nobody uses any more. */
 const UNSUPPORTED = new RegExp(`^(?:not\\s*${FEATURE}|\\(\\s*-ms-[^()]*\\))$`, "i");

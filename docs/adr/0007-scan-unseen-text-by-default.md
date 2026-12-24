@@ -97,13 +97,14 @@ Some readings go wrong the other way and scan text that people do see:
 
 - text on a photo, or on a layer drawn by a pseudo-element or a placed neighbour
 - a placed element that leaves a box without a size
-- a box placed past an edge of the window that other properties bring back: stretched past both
+- a box moved past an edge of the window that other properties bring back: at `left: 100%` with a
+  negative margin, at `left: 50%` with a translation in pixels, stretched past both
   edges with its text in the middle, or with a width in percent
 - text that a repeating animation shows from time to time
 - white text that a blend mode (`mix-blend-mode: difference`) draws in black: it depends on
   which elements around it form a group
 
-They depend on the layout or on time. If the scan trusted them, a page could use
+They depend on the layout, such as the width of a container, or on time. If the scan trusted them, a page could use
 them to hide text that then passes. A false finding needs text that also matches a
 pattern, such as a quoted attack in white on a dark layer.
 
