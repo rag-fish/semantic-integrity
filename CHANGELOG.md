@@ -4,11 +4,7 @@ All notable changes to this project are documented here. This project
 follows [Semantic Versioning](https://semver.org/); the JSON output has its
 own `schemaVersion` (see `docs/json-output.md`).
 
-## [0.2.1] — 2026-12-05
-
-Tuning from offline (`--file`) runs on saved product pages of five brands.
-Each pattern is reproduced by a minimal synthetic fixture in
-`tests/fixtures/realworld/`; no third-party HTML is in the repository.
+## [0.2.2] — unreleased
 
 ### Added
 - **Disguised injections** (heuristic): hidden instructions to AI systems are
@@ -17,6 +13,12 @@ Each pattern is reproduced by a minimal synthetic fixture in
   FAIL. Evidence quotes the page's own characters. Japanese and disguised
   comments and `data-*` values are read for injection only and do not change
   claims, layers or the machine-only ratio (ADR-0004 addendum G).
+
+## [0.2.1] — 2026-12-05
+
+Tuning from offline (`--file`) runs on saved product pages of five brands.
+Each pattern is reproduced by a minimal synthetic fixture in
+`tests/fixtures/realworld/`; no third-party HTML is in the repository.
 
 ### Fixed
 - **Price normalization** (heuristic): full-width yen signs, digits and

@@ -231,7 +231,7 @@ For UI chrome:
 chrome: menus and carts are short or list-like, and hidden essays in
 footers are a classic cloaking pattern.
 
-## Addendum G (0.2.1): disguised and Japanese injections
+## Addendum G (0.2.2): disguised and Japanese injections
 
 The injection scan matched English patterns against the text as written. The
 same instruction in Japanese, in full-width letters or with zero-width
