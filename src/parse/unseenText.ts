@@ -299,7 +299,7 @@ class Collector {
     };
     const whole = textOf(el, (inner) => {
       // Parents are asked about before their children.
-      if (closed.has(parentElement(inner)) || (inner !== el && (hiding.has(inner) || NEVER_DRAWN.has(inner.tagName)))) closed.add(inner);
+      if (closed.has(parentElement(inner)) || (inner !== el && (hiding.has(inner) || isUnseenByItself(inner)))) closed.add(inner);
       const shown = isShown(inner);
       if (shown) shownInside.push(inner);
       else if (inner !== el && !isCode(inner) && (hiding.has(inner) || isUnseenByItself(inner))) unseenInside.add(inner);
@@ -316,6 +316,11 @@ class Collector {
     for (const root of unseenInside.size === 0 ? [] : [el, ...unseenInside]) {
       this.add(label, textOf(root, (inner) => inner !== root && (unseenInside.has(inner) || shown.has(inner) || isCode(inner))), undefined, undefined, true);
     }
+    // As the layers read it: with the text of <noscript> and the like in its place, and without less of what is hidden.
+    const isLeftOutOfLayers = (inner: DomElement) => shown.has(inner) || (isCode(inner) && !RAW_MARKUP.has(inner.tagName));
+    this.add(label, withoutTags(textOf(el, isLeftOutOfLayers)), undefined, undefined, true);
+    const isHiddenByItself = (inner: DomElement) => inner !== el && !["aria-hidden", null].includes(hiddenKind(inner.attribs, undefined));
+    this.add(label, withoutTags(textOf(el, (inner) => isLeftOutOfLayers(inner) || isHiddenByItself(inner))), undefined, undefined, true);
     return shownInside;
   }
 
@@ -415,6 +420,10 @@ function piecesOf({ el, label }: Unit, shownInside: ReadonlySet<DomElement>): (D
   }
   endPiece();
   return pieces;
+}
+
+function withoutTags(text: string): string {
+  return decodeEntities(text.replace(TAG, (_, name: string) => (BREAKING_TAGS.has(name.toLowerCase()) ? TEXT_BREAK : "")));
 }
 
 /** Unseen for its name or attributes, whatever is around it. */

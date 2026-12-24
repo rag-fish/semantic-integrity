@@ -386,7 +386,7 @@ function animationPart(name: string, value: string): string | null {
 
 function readAnimations(value: string): ReadonlyMap<string, string>[] | null {
   const parts: ReadonlyMap<string, string>[] = [];
-  /** Browsers accept any value with a variable in it, and calc() around one stands for a time. */
+  /** Browsers accept any value with a variable in it, and calc() stands for a time. */
   const hasVariable = SUBSTITUTED.test(value);
   for (const source of splitCss(value, ",")) {
     const found = new Map<string, string>();
@@ -398,7 +398,7 @@ function readAnimations(value: string): ReadonlyMap<string, string>[] | null {
       else {
         const part = ["animation-duration", "animation-delay", "animation-iteration-count", "animation-direction", "animation-fill-mode", "animation-play-state"].find(fits);
         if (part !== undefined) found.set(part, lower);
-        else if (hasVariable && /^(?:var|env|calc)\(/.test(lower)) variables.push(lower);
+        else if (hasVariable ? /^(?:var|env|calc)\(/.test(lower) : /^(?:calc|min|max|clamp)\([^()]*\dm?s\b/.test(lower)) variables.push(lower);
         else if (!found.has("animation-name") && PLAIN["animation-name"]?.test(word)) found.set("animation-name", word);
         else return null;
       }
@@ -532,7 +532,7 @@ class StyleSheets {
   /** Nothing but statements came before. */
   private canImport = true;
   private readonly standardAnimations = new Set<string>();
-  /** Rules that make a placeholder invisible, each with the selector of the field. */
+  /** Rules for placeholders, each with the selector of the field. */
   readonly placeholderRules: StyleRule[] = [];
   /** Cascade layers by first appearance; later ones win. */
   private readonly layers = new Map<string, number>();
@@ -727,12 +727,16 @@ class StyleSheets {
     const selectors = sources.map((source) => readSelector(source, this.quirks));
     // One invalid selector takes the whole rule with it.
     if (selectors.includes("invalid")) return;
-    if (sources.some((source) => PLACEHOLDER.test(source)) && isInvisible(declarations)) {
+    if (sources.some((source) => PLACEHOLDER.test(source))) {
       for (const source of sources.filter((written) => PLACEHOLDER.test(written))) {
         const field = atLoad(source.replace(PLACEHOLDER, ""));
         const selector = readSelector(/[\w\])*-]$/.test(field) ? field : `${field}*`, this.quirks);
         if (typeof selector === "string" || selector.never) continue;
-        this.placeholderRules.push({ selector, source, declarations: HIDDEN, active: block.active, approximate: true, layer: [], order: this.placeholderRules.length, isLinked: this.isLinked });
+        const approximate = !isPlainSelector(field) || this.hasNamespace || block.approximate || selector.approximate || this.isUnsure;
+        if (approximate && !isInvisible(declarations)) continue;
+        this.placeholderRules.push({
+          selector, source, declarations: approximate ? HIDDEN : declarations, active: block.active, approximate, layer: this.layerRank(block.layer), order: this.placeholderRules.length, isLinked: this.isLinked,
+        });
       }
     }
     const isTrusted = sources.every(isPlainSelector);
@@ -784,11 +788,12 @@ const SUPPORTED = new RegExp(`^${FEATURE}$`, "i");
 /** For browsers that nobody uses any more. */
 const UNSUPPORTED = new RegExp(`^(?:not\\s*${FEATURE}|\\(\\s*-ms-[^()]*\\))$`, "i");
 
-/** Stands for whatever hides the placeholder, so that the rule counts even where its selector is not evaluated. */
+/** Stands for whatever hides a placeholder in an uncertain rule. */
 const HIDDEN: Declarations = new Map([["display", { value: "none", important: true }]]);
 /** The states a field can have when the page has loaded, in terms of attributes. */
 function atLoad(selector: string): string {
   return selector
+    .replace(/:not\(\s*:placeholder-shown\s*\)/gi, '[value]:not([value=""])')
     .replace(/:focus-within(?![\w-])/gi, ":has([autofocus])")
     .replace(/:focus(?:-visible)?(?![\w-])/gi, "[autofocus]")
     .replace(/:disabled(?![\w-])/gi, ":is([disabled], fieldset[disabled] *)");
@@ -797,7 +802,7 @@ function atLoad(selector: string): string {
 const PLACEHOLDER = /::?(?:[a-z-]{1,20}input-)?placeholder$/i;
 
 /** Does a placeholder with these declarations vanish on a white field? */
-function isInvisible(declarations: Declarations): boolean {
+function isInvisible(declarations: ReadonlyMap<string, { value: string }>): boolean {
   return [...declarations].some(([name, { value }]) => {
     if (name !== "color" && name !== "text-fill") return HIDES_PLACEHOLDER.test(name) && mayHide(name, value) && !/^\d{2,}(?:\.\d+)?%$/.test(value);
     const color = parseColor(value);
@@ -993,8 +998,27 @@ export function resolveStyles($: cheerio.CheerioAPI, elements: DomElement[], she
     if (key !== null) known.set(key, styles);
     return styles;
   };
-  const placeholderHidden = new Set(placeholderRules.length === 0 ? [] : matchRules($, elements, placeholderRules, quirks).keys());
+  const placeholderHidden = fieldsWithoutPlaceholder(placeholderRules.length === 0 ? new Map() : matchRules($, elements, placeholderRules, quirks));
   return { stylesOf, animations, placeholderHidden, hasImport };
+}
+
+/** Fields whose placeholder cannot be seen on any screen. */
+function fieldsWithoutPlaceholder(matches: ReadonlyMap<DomElement, StyleRule[]>): Set<DomElement> {
+  const known = new Map<string, boolean>();
+  const fields = new Set<DomElement>();
+  let budget = CASCADE_BUDGET;
+  for (const [el, matched] of matches) {
+    if (el.attribs["placeholder"] === undefined) continue;
+    const key = matched.map((rule) => rule.order).join();
+    let isHidden = known.get(key);
+    if (isHidden === undefined) {
+      budget -= matched.reduce((sum, { declarations }) => sum + declarations.size, 0) * SCREENS.length;
+      isHidden = budget < 0 || variants(matched).every((styles) => styles.some(isInvisible));
+      known.set(key, isHidden);
+    }
+    if (isHidden) fields.add(el);
+  }
+  return fields;
 }
 
 /** Declarations to copy for one more element with these uncertain styles; 0 when there is only one style. */

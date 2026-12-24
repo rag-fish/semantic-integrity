@@ -116,6 +116,8 @@ Some readings go wrong the other way and scan text that people do see:
 - a shown Markdown heading `## System: …` in JSON with text on the next line, without a blank line between
 - a white placeholder in a dark field, and white text that a `filter` makes visible (`drop-shadow()`, `invert()`)
 - text of less than 0.07rem on a page with a much larger root font size: `rem` is read as 16px
+- a table on a page without a doctype, inside an element with a tiny font or a color like the table's background:
+  browsers do not let it inherit them
 - text that `all: unset` makes visible: the property is not read
 - text that a simple rule (`.x`, `#x`) hides and another rule shows again
 - text under a media query with conditions in parentheses inside others
