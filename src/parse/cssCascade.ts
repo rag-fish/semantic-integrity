@@ -1,7 +1,7 @@
 import type * as cheerio from "cheerio";
-import { parseColor } from "./cssColor.js";
+import { isColor } from "./cssColor.js";
 import { readSelector, type Selector } from "./cssSelector.js";
-import { cleanCss, COMMENT, scanCss, splitCss } from "./cssSyntax.js";
+import { cleanCss, COMMENT, hasForeignSpace, scanCss, splitCss } from "./cssSyntax.js";
 import type { DomElement } from "./dom.js";
 
 /**
@@ -18,6 +18,10 @@ import type { DomElement } from "./dom.js";
 const SCREENS = [[390, 844], [820, 1180], [1440, 900], [1920, 1080]] as const;
 /** Element tests, weighted by how far a selector may walk, before rules count as matching. */
 const MATCH_BUDGET = 10_000_000;
+/** Declarations compared, over all elements, before only those that hide are read. */
+const CASCADE_BUDGET = 10_000_000;
+/** Longer values are left out, because reading them can take quadratic time. */
+const MAX_VALUE = 1_000;
 /** Longer nested selectors are read without their parents, longer media queries not at all. */
 const MAX_PRELUDE = 2_000;
 /** Uncertain rules are also tried one by one, up to this many. */
@@ -47,6 +51,7 @@ interface StyleRule {
 export interface StyleValue {
   value: string;
   selector: string | null;
+  important: boolean;
 }
 export type Style = ReadonlyMap<string, StyleValue>;
 
@@ -68,29 +73,59 @@ export interface AnimationEnd {
   hides: ReadonlySet<string>;
 }
 
+const ANIMATION = ["name", "duration", "delay", "fill-mode", "direction", "play-state", "iteration-count", "timeline"].map((name) => `animation-${name}`);
+
 /** Property as written → the names it is kept under. */
 const PROPERTIES: ReadonlyMap<string, readonly string[]> = new Map([
-  ["background", ["background-color", "background-image"]],
+  ["animation", ANIMATION],
+  ["-webkit-animation", ANIMATION],
+  ["background", ["background-color", "background-image", "background-clip"]],
   ["-webkit-background-clip", ["background-clip"]],
   ["-webkit-text-fill-color", ["text-fill"]],
   ["-webkit-transform", ["transform"]],
+  ["-webkit-clip-path", ["clip-path"]],
+  ["-webkit-filter", ["filter"]],
   ["font", ["font-size"]],
   ["inset", ["top", "right", "left"]],
+  ["inset-inline", ["left", "right"]],
+  ["inset-inline-start", ["left"]],
+  ["inset-inline-end", ["right"]],
+  ["inset-block-start", ["top"]],
+  ["margin", ["margin-top", "margin-left"]],
+  ["margin-inline", ["margin-left"]],
+  ["margin-inline-start", ["margin-left"]],
+  ["margin-block", ["margin-top"]],
+  ["margin-block-start", ["margin-top"]],
+  ["overflow", ["overflow-x", "overflow-y"]],
+  ["overflow-inline", ["overflow-x"]],
+  ["overflow-block", ["overflow-y"]],
+  ["inline-size", ["width"]],
+  ["block-size", ["height"]],
+  ["max-inline-size", ["max-width"]],
+  ["max-block-size", ["max-height"]],
   ...[
-    "background-color", "background-image", "background-clip", "color", "display", "visibility", "content-visibility", "opacity", "font-size",
-    "transform", "scale", "position", "left", "top", "right", "text-indent", "margin-left", "clip", "clip-path", "width", "height",
-    "max-height", "max-width", "overflow", "filter", "translate", "animation", "animation-name", "animation-fill-mode", "animation-direction", "animation-delay", "animation-duration",
-    "animation-play-state",
+    ...ANIMATION, "background-color", "background-image", "background-clip", "color", "display", "visibility", "content-visibility", "opacity",
+    "font-size", "transform", "scale", "translate", "position", "left", "top", "right", "text-indent", "margin-left", "margin-top", "clip", "clip-path",
+    "width", "height", "max-height", "max-width", "overflow-x", "overflow-y", "filter", "fill", "fill-opacity", "stroke",
   ].map((name): [string, string[]] => [name, [name]]),
 ]);
+/** SVG attributes that work like a declaration any rule overrides. */
+const PRESENTATION = ["display", "visibility", "opacity", "font-size", "fill", "fill-opacity", "stroke"];
 
-const UNRESOLVED = /\b(?:var|env|calc|min|max|clamp)\(/;
+const SUBSTITUTED = /\b(?:var\( ?--[^ ,)]+ ?[,)]|env\( ?[a-z])/;
+const MATH = /(?<![\w-])(?:calc|min|max|clamp)\(/;
 const GLOBAL_KEYWORD = /^(?:inherit|initial|unset|revert|revert-layer)$/;
 const NUMBER = "[+-]?(?:\\d+\\.?\\d*|\\.\\d+)(?:e[+-]?\\d+)?";
-const LENGTH = `(?:[+-]?0+(?:\\.0+)?|${NUMBER}(?:px|r?em|r?ex|r?ch|r?cap|r?ic|r?lh|[sld]?v(?:w|h|i|b|min|max)|cq(?:w|h|i|b|min|max)|cm|mm|q|in|pt|pc|%))`;
+const UNIT = "(?:px|r?em|r?ex|r?ch|r?cap|r?ic|r?lh|[sld]?v(?:w|h|i|b|min|max)|cq(?:w|h|i|b|min|max)|cm|mm|q|in|pt|pc|%)";
+const LENGTH = `(?:[+-]?0+(?:\\.0+)?|${NUMBER}${UNIT})`;
+/** Not below zero. */
+const EXTENT = `(?:[+-]?0+(?:\\.0+)?${UNIT}?|(?!-)${NUMBER}${UNIT})`;
+const TIME = "\\+?(?:\\d+(?:\\.\\d+)?|\\.\\d+)(?:e[+-]?\\d+)?m?s";
 const only = (pattern: string) => new RegExp(`^(?:${pattern})$`);
 const OFFSET = only(`auto|anchor\\(.*\\)|${LENGTH}`);
-const SIZE = only(`auto|none|(?:min|max|fit)-content|fit-content\\(.*\\)|-webkit-fill-available|stretch|${LENGTH}`);
+const SIZE = only(`auto|none|(?:min|max|fit)-content|fit-content\\(.*\\)|-webkit-fill-available|stretch|${EXTENT}`);
+const OVERFLOW = only("visible|hidden|clip|scroll|auto|overlay");
+const list = (pattern: string) => only(`(?:${pattern})(?: ?, ?(?:${pattern}))*`);
 const ANY = /^/;
 
 /** Browsers drop a declaration with an invalid value, so one must not undo a valid one before it. */
@@ -102,7 +137,7 @@ const VALID: Readonly<Record<string, RegExp>> = {
   visibility: only("visible|hidden|collapse"),
   "content-visibility": only("visible|hidden|auto"),
   opacity: only(`${NUMBER}%?`),
-  "font-size": only(`(?:x{1,3}-)?(?:small|large)|medium|smaller|larger|math|${LENGTH}`),
+  "font-size": only(`(?:x{1,3}-)?(?:small|large)|medium|smaller|larger|math|${EXTENT}`),
   transform: only("none|(?:(?:matrix|matrix3d|perspective|rotate(?:3d|x|y|z)?|scale(?:3d|x|y|z)?|skew(?:x|y)?|translate(?:3d|x|y|z)?)\\( ?[+\\-.\\d][^()]*\\) ?)+"),
   scale: only(`none|${NUMBER}%?(?: ${NUMBER}%?){0,2}`),
   position: only("static|relative|absolute|fixed|sticky|-webkit-sticky"),
@@ -110,6 +145,7 @@ const VALID: Readonly<Record<string, RegExp>> = {
   top: OFFSET,
   right: OFFSET,
   "margin-left": OFFSET,
+  "margin-top": OFFSET,
   "text-indent": only(`${LENGTH}(?: hanging| each-line)*`),
   width: SIZE,
   height: SIZE,
@@ -117,18 +153,37 @@ const VALID: Readonly<Record<string, RegExp>> = {
   "max-width": SIZE,
   translate: only(`none|${LENGTH}(?: ${LENGTH}){0,2}`),
   filter: only("none|(?:(?:blur|brightness|contrast|drop-shadow|grayscale|hue-rotate|invert|opacity|saturate|sepia)\\([^()]*(?:\\([^()]*\\))?[^()]*\\) ?|url\\(.*\\) ?)+"),
-  overflow: only("(?:visible|hidden|clip|scroll|auto|overlay)(?: (?:visible|hidden|clip|scroll|auto|overlay))?"),
+  "overflow-x": OVERFLOW,
+  "overflow-y": OVERFLOW,
+  "fill-opacity": only(`${NUMBER}%?`),
+  "animation-name": list("none|(?:--|-?[a-zA-Z_\\u0080-\\uffff])[\\w\\u0080-\\uffff-]*|\"[^\"]*\"|'[^']*'"),
+  "animation-duration": list(TIME),
+  "animation-delay": list(`-?${TIME}`),
+  "animation-fill-mode": list("none|forwards|backwards|both"),
+  "animation-direction": list("normal|reverse|alternate|alternate-reverse"),
+  "animation-play-state": list("running|paused"),
+  "animation-iteration-count": list("infinite|\\+?(?:\\d+(?:\\.\\d+)?|\\.\\d+)"),
   clip: only("auto|rect\\([^()]*\\)"),
   "clip-path": only("none|url\\(.*\\)|(?:[a-z]+-box ?)?(?:(?:inset|circle|ellipse|polygon|path|rect|xywh|shape)\\(.*\\))?(?: ?[a-z]+-box)?"),
   "background-clip": /^[a-z, -]+$/,
 };
-/** Valid colors that are not computed here: mixes, and colors relative to others. */
-const OTHER_COLOR = /^(?:color-mix\(in |(?:rgba?|hsla?|hwb|(?:ok)?l(?:ab|ch)|color)\(from |color\((?:a98-rgb|prophoto-rgb|rec2020|xyz(?:-d50|-d65)?) [\d.])[^]*\)$/;
-
 /** Declarations of a style attribute, relevant properties only. */
 export function parseInlineStyle(css: string): Declarations {
   const declarations: Declarations = new Map();
   for (const source of splitCss(cleanCss(css), ";", true)) addDeclaration(declarations, source);
+  return declarations;
+}
+
+const NO_DECLARATIONS: Declarations = new Map();
+
+function presentationOf(el: DomElement): Declarations {
+  if (!el.namespace?.endsWith("/svg")) return NO_DECLARATIONS;
+  const declarations: Declarations = new Map();
+  for (const name of PRESENTATION) {
+    const value = el.attribs[name];
+    // A size without a unit is in pixels.
+    if (value !== undefined) addDeclaration(declarations, `${name}:${cleanCss(value).replace(/^\s*([\d.]+)\s*$/, name === "font-size" ? "$1px" : "$1")}`);
+  }
   return declarations;
 }
 
@@ -140,10 +195,12 @@ function addDeclaration(into: Declarations, source: string): void {
   const property = source.slice(0, colon).replace(isSpace, "").toLowerCase();
   const names = PROPERTIES.get(property);
   if (names === undefined) return;
-  const written = source.slice(colon + 1).replaceAll(COMMENT, " ").replace(/\s+/g, " ").trim().toLowerCase();
-  const important = / ?! ?important$/.test(written);
-  const whole = important ? written.replace(/ ?! ?important$/, "") : written;
-  if (whole === "" || whole.includes("!")) return;
+  const written = source.slice(colon + 1).replaceAll(COMMENT, " ").replace(/\s+/g, " ").trim();
+  const important = / ?! ?important$/i.test(written);
+  const value = important ? written.replace(/ ?! ?important$/i, "") : written;
+  // Keyframe names are the only values here that heed the case.
+  const whole = names.includes("animation-name") ? value : value.toLowerCase();
+  if (whole === "" || whole.includes("!") || whole.length > MAX_VALUE) return;
   for (const name of names) {
     const value = longhand(property, name, whole);
     if (value !== null && (important || !into.get(name)?.important)) into.set(name, { value, important });
@@ -151,27 +208,118 @@ function addDeclaration(into: Declarations, source: string): void {
 }
 
 /** The value a declaration gives to a property; null when browsers drop it. */
-function longhand(property: string, name: string, value: string): string | null {
-  if (UNRESOLVED.test(value) || GLOBAL_KEYWORD.test(value)) return value;
+function longhand(property: string, name: string, written: string): string | null {
+  if (SUBSTITUTED.test(written) || GLOBAL_KEYWORD.test(written)) return written;
+  const hasMath = MATH.test(written);
+  // The result is not computed, only whether it is a length or a number.
+  const value = hasMath ? withoutMath(written) : written;
+  if (value === null) return null;
+  const isValid = (part: string) => (VALID[name] ?? ANY).test(part);
+  const keep = (part: string | undefined) => (part === undefined ? null : hasMath ? written : plainNumbers(part));
+  if (property.endsWith("animation")) return animationPart(name, value);
   if (property === "font") {
-    const size = value.split(" ").slice(0, 8).map((word) => word.split("/")[0] ?? "").find((word) => (VALID["font-size"] ?? ANY).test(word) && !/^\d00$/.test(word));
-    return size ?? (/^(?:caption|icon|menu|message-box|small-caption|status-bar)$/.test(value) ? "medium" : null);
+    const size = value.split(" ").slice(0, 8).map((word) => word.split("/")[0] ?? "").find(isValid);
+    return size === undefined ? (/^(?:caption|icon|menu|message-box|small-caption|status-bar)$/.test(value) ? "medium" : null) : keep(size);
   }
-  if (property === "inset") {
+  if (/^(?:inset|margin|inset-inline|margin-(?:inline|block))$/.test(property)) {
     const sides = value.split(" ");
-    if (sides.length > 4 || !sides.every((side) => OFFSET.test(side))) return null;
+    if (sides.length > (/-/.test(property) ? 2 : 4) || !sides.every(isValid)) return null;
+    if (property.includes("-")) return keep(sides[name === "right" ? 1 : 0] ?? sides[0]);
     const [top, right = top, , left = right] = sides;
-    return (name === "top" ? top : name === "right" ? right : left) ?? null;
+    return keep(name.endsWith("top") ? top : name === "right" ? right : left);
   }
-  if (name === "text-fill" || (name.endsWith("color") && property !== "background")) {
-    return parseColor(value) !== null || value === "currentcolor" || OTHER_COLOR.test(value) ? value : null;
+  if (property === "overflow") {
+    const [x = "", y = x, ...others] = value.split(" ");
+    return others.length === 0 && isValid(x) && isValid(y) ? (name === "overflow-x" ? x : y) : null;
   }
-  return (VALID[name] ?? ANY).test(value) ? value : null;
+  if (property === "background") {
+    if (name === "background-clip") return /(?:^| )text(?: |$)/.test(value) ? "text" : "border-box";
+    return isBackground(value) ? written : null;
+  }
+  if (name === "fill" || name === "stroke") return isColor(value) || /^(?:none|context-(?:fill|stroke)|url\(.*)$/.test(value) ? written : null;
+  if (name === "text-fill" || name.endsWith("color")) return isColor(value) ? written : null;
+  return isValid(value) ? keep(value) : null;
 }
+
+const TERM = `${NUMBER}(?:[a-z]+|%)?|pi|e|infinity`;
+const MATH_CALL = new RegExp(`(?<![\\w-])(calc|min|max|clamp)?\\( ?((?:${TERM})(?:(?: ?, ?| [+-] | ?[*/] ?)(?:${TERM}))*) ?\\)`, "g");
+
+/** Each calc() replaced by a 1 with the unit it results in; null when one is not valid. */
+function withoutMath(value: string): string | null {
+  let result = value;
+  for (let round = 0; round < 10 && MATH.test(result); round += 1) {
+    result = result.replace(MATH_CALL, (_, name: string | undefined, terms: string) => {
+      if (name !== "min" && name !== "max" && name !== "clamp" && terms.includes(",")) return "invalid";
+      const units = terms.match(/(?<=[\d.])(?:[a-z]+|%)/g) ?? [];
+      const unit = units.find((found) => found !== "%") ?? units[0] ?? "";
+      const isSum = / [+-] |,/.test(terms) && !/[*/]/.test(terms);
+      // "1px + 1" adds a length to a number.
+      return isSum && units.length > 0 && terms.split(/ [+-] | ?, ?/).some((term) => !/(?:[a-z]|%)$/.test(term)) ? "invalid" : `1${unit}`;
+    });
+  }
+  return MATH.test(result) || result.includes("invalid") ? null : result;
+}
+
+/** "+1e1px" → "10px", "-0" → "0". */
+function plainNumbers(value: string): string {
+  return value.replace(new RegExp(`(?<![\\w.#-])${NUMBER}`, "g"), (number) => (/^\d+(?:\.\d+)?$/.test(number) ? number : String(Number(Number(number).toFixed(6)))));
+}
+
+/** Not a full check: every word must be one that a background can have. */
+function isBackground(value: string): boolean {
+  const words = value.replace(/ ?([,/]) ?/g, " $1 ").match(/[a-z-]+\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)|\S+/g) ?? [];
+  const isWord = (word: string) =>
+    isColor(word) || IMAGE.test(word) || BACKGROUND_WORD.test(word);
+  return words.filter((word) => isColor(word)).length <= 1 && words.every(isWord);
+}
+const IMAGE = /^(?:url|image|image-set|-webkit-image-set|cross-fade|element|paint|(?:-webkit-|-moz-)?(?:repeating-)?(?:linear|radial|conic)-gradient)\(/;
+const BACKGROUND_WORD = only(
+  `none|left|right|top|bottom|center|cover|contain|auto|repeat(?:-x|-y)?|no-repeat|space|round|scroll|fixed|local|(?:border|padding|content)-box|text|[,/]|${LENGTH}`,
+);
+
+/** One longhand of the animation shorthand, for each animation in the list. */
+function animationPart(name: string, value: string): string | null {
+  const parts: string[] = [];
+  for (const source of splitCss(value, ",")) {
+    const found = new Map<string, string>();
+    for (const word of source.match(/[\w-]+\((?:[^()]|\([^()]*\))*\)|"[^"]*"|\S+/g) ?? []) {
+      const lower = word.toLowerCase();
+      const fits = (part: string) => !found.has(part) && (VALID[part] ?? ANY).test(lower);
+      if (/^(?:linear|ease(?:-in|-out|-in-out)?|step-(?:start|end)|(?:cubic-bezier|steps|linear)\(.*)$/.test(lower) && !found.has("easing")) found.set("easing", lower);
+      else {
+        const part = ["animation-duration", "animation-delay", "animation-iteration-count", "animation-direction", "animation-fill-mode", "animation-play-state"].find(fits);
+        if (part !== undefined) found.set(part, lower);
+        else if (!found.has("animation-name") && VALID["animation-name"]?.test(word)) found.set("animation-name", word);
+        else return null;
+      }
+    }
+    if (found.size === 0) return null;
+    parts.push(found.get(name) ?? ANIMATION_DEFAULTS[name] ?? "auto");
+  }
+  return parts.join(",");
+}
+/** What a longhand is when nothing sets it. */
+export const ANIMATION_DEFAULTS: Readonly<Record<string, string>> = {
+  "animation-name": "none",
+  "animation-duration": "0s",
+  "animation-delay": "0s",
+  "animation-fill-mode": "none",
+  "animation-direction": "normal",
+  "animation-play-state": "running",
+  "animation-iteration-count": "1",
+  "animation-timeline": "auto",
+};
 
 /** Could the declaration help to hide text? An uncertain rule counts only as far as it could. */
 function mayHide(name: string, value: string): boolean {
+  // Another animation or background can undo what kept the text visible.
+  if (name.startsWith("animation")) return true;
   switch (name) {
+    case "background-image":
+    case "background-clip":
+    case "left":
+    case "fill":
+    case "stroke":
     case "color":
     case "text-fill":
     case "background-color":
@@ -181,9 +329,12 @@ function mayHide(name: string, value: string): boolean {
     case "visibility":
       return value === "hidden" || value === "collapse";
     case "content-visibility":
-    case "overflow":
-      return value.includes("hidden");
+      return value === "hidden";
+    case "overflow-x":
+    case "overflow-y":
+      return value !== "visible";
     case "opacity":
+    case "fill-opacity":
       return Number.parseFloat(value) < (value.endsWith("%") ? 10 : 0.1);
     case "font-size":
       return Number.parseFloat(value) <= 1 || /^\d+%$/.test(value);
@@ -194,17 +345,17 @@ function mayHide(name: string, value: string): boolean {
     case "max-height":
     case "max-width":
       return /^[01](?![\d.])/.test(value);
-    case "left":
     case "top":
     case "right":
     case "text-indent":
     case "margin-left":
+    case "margin-top":
     case "translate":
-      return value.startsWith("-");
+      return /(?:^| )-/.test(value);
     case "filter":
       return value.includes("opacity");
     case "transform":
-      return value.includes("translate") || /(?:scale|matrix)[^(]*\((?:[^)]*[ ,])?[+-]?(?:0|(?=\.))(?:\.0\d*)?(?=[ ,)%])/.test(value);
+      return /translate[^(]*\([^)]*-/.test(value) || /(?:scale|matrix)[^(]*\((?:[^)]*[ ,])?[+-]?(?:0|(?=\.))(?:\.0\d*)?(?=[ ,)%])/.test(value);
     case "scale":
       return value.split(" ").some((factor) => Math.abs(Number.parseFloat(factor)) < (factor.endsWith("%") ? 10 : 0.1));
     case "clip":
@@ -228,6 +379,7 @@ interface Block {
   animation: { name: string; isEnd: boolean } | null;
 }
 
+const HTML_COMMENT = new RegExp(`^(?:[\\s${COMMENT}]|<!--|-->)+`);
 const EVERY_SCREEN: readonly boolean[] = SCREENS.map(() => true);
 
 class StyleSheets {
@@ -254,7 +406,9 @@ class StyleSheets {
     scanCss(css, (char, index) => {
       if (char !== "{" && char !== "}" && char !== ";") return;
       const block = open.at(-1) ?? root;
-      const source = css.slice(start, index);
+      // "<!--" and "-->" are ignored between rules, and only there.
+      const written = css.slice(start, index);
+      const source = open.length === 1 ? written.replace(HTML_COMMENT, "") : written;
       const isAtRule = /^\s*@/.test(source.slice(0, 100).replaceAll(COMMENT, " "));
       // Between rules, a stray ";" or "}" is part of the next selector and makes it invalid.
       if (open.length === 1 && char !== "{" && !(char === ";" && isAtRule)) return;
@@ -320,7 +474,7 @@ class StyleSheets {
         return { ...block, approximate: true };
       case "keyframes":
       case "-webkit-keyframes": {
-        const name = condition.trim().replace(/["']/g, "").toLowerCase();
+        const name = condition.trim().replace(/["']/g, "");
         if (!outer.active.includes(true)) return { ...block, skipped: true };
         // The last block of a name replaces the others. One that may not apply shows nothing.
         this.animations.set(name, { shows: new Set(), hides: new Set() });
@@ -348,7 +502,8 @@ class StyleSheets {
     if (block.animation !== null) {
       if (!block.animation.isEnd) return;
       const end = this.animations.get(block.animation.name);
-      for (const [name, { value }] of declarations) (mayHide(name, value) ? end?.hides : end?.shows)?.add(name);
+      // Browsers ignore !important here.
+      for (const [name, { value, important }] of declarations) if (!important) (mayHide(name, value) ? end?.hides : end?.shows)?.add(name);
       return;
     }
     const sources = splitCss(block.selector, ",");
@@ -397,49 +552,68 @@ function evaluateMedia(source: string): MediaResult {
   if (source.trim() === "") return { active: EVERY_SCREEN, approximate: false };
   if (source.length > MAX_PRELUDE) return { active: EVERY_SCREEN, approximate: true };
   let approximate = false;
-  const queries = source.toLowerCase().split(",").map((query) => query.replace(/\s+/g, " ").trim());
+  const queries = cleanCss(source).replaceAll(COMMENT, " ").toLowerCase().split(",").map((query) => query.replace(/\s+/g, " ").trim());
   const active = SCREENS.map(([width, height]) =>
     queries.some((query) => {
-      const negated = /^not (?!\()/.test(query);
-      const parts = query.replace(/^(?:not|only) (?!\()/, "").split(" and ");
-      const holds = parts.every((part) => {
-        const result = mediaFeature(part.trim(), width, height);
-        if (result === null) approximate = true;
-        return result ?? !negated;
-      });
-      return holds !== negated;
+      const [, prefix, rest = ""] = /^(?:(not|only) (?!\())?(.*)$/.exec(query) ?? [];
+      const parts = rest.split(" and ").map((part, index) => mediaFeature(part.trim(), index === 0, width, height));
+      // Browsers read a query with a mistake as "never".
+      if (parts.includes("invalid")) return false;
+      if (parts.includes(null)) approximate = true;
+      const holds = parts.every((part) => part ?? prefix !== "not");
+      return holds !== (prefix === "not");
     }),
   );
   return { active, approximate };
 }
 
+const SIZE_IN_QUERY = "(\\d+(?:\\.\\d+)?|\\.\\d+)(px|r?em)?";
+const LIMIT = new RegExp(`^(min|max)-(?:device-)?(width|height) ?: ?${SIZE_IN_QUERY}$`);
+const RANGE = new RegExp(`^(?:${SIZE_IN_QUERY} ?(<=?|>=?) ?)?(width|height)(?: ?(<=?|>=?) ?${SIZE_IN_QUERY})?$`);
+/** Features with the values that a visitor's browser has, then its other valid values. */
+const FEATURES: Readonly<Record<string, readonly [RegExp, RegExp]>> = {
+  "prefers-color-scheme": [/^light$/, /^dark$/],
+  "prefers-reduced-motion": [/^no-preference$/, /^(?:reduce|)$/],
+  "prefers-reduced-data": [/^no-preference$/, /^(?:reduce|)$/],
+  "prefers-reduced-transparency": [/^no-preference$/, /^(?:reduce|)$/],
+  "prefers-contrast": [/^no-preference$/, /^(?:more|less|custom|)$/],
+  hover: [/^(?:hover|)$/, /^none$/],
+  "any-hover": [/^(?:hover|)$/, /^none$/],
+  pointer: [/^(?:fine|)$/, /^(?:none|coarse)$/],
+  "any-pointer": [/^(?:fine|)$/, /^(?:none|coarse)$/],
+  scripting: [/^(?:enabled|)$/, /^(?:none|initial-only)$/],
+};
+
 /** One part of a media query; null when unknown. */
-function mediaFeature(part: string, width: number, height: number): boolean | null {
-  if (part === "all" || part === "screen") return true;
-  if (/^[a-z-]*$/.test(part)) return false;
+function mediaFeature(part: string, isFirst: boolean, width: number, height: number): boolean | "invalid" | null {
+  // A media type can only come first.
+  if (/^[a-z-]*$/.test(part)) return !isFirst || part === "" ? "invalid" : part === "all" || part === "screen";
   const feature = /^\( ?([^()]*?) ?\)$/.exec(part)?.[1];
   if (feature === undefined) return null;
-  const limit = /^(min|max)-(?:device-)?(width|height) ?: ?([\d.]+)(px|r?em)?$/.exec(feature);
+  const limit = LIMIT.exec(feature);
   if (limit) {
     const size = limit[2] === "width" ? width : height;
     const value = toPixels(limit[3], limit[4]);
+    if (value === null) return "invalid";
     return limit[1] === "min" ? size >= value : size <= value;
   }
-  const range = /^(?:([\d.]+)(px|r?em)? ?(<=?|>=?) ?)?(width|height)(?: ?(<=?|>=?) ?([\d.]+)(px|r?em)?)?$/.exec(feature);
+  const range = RANGE.exec(feature);
   if (range) {
     const size = range[4] === "width" ? width : height;
-    const before = range[3] === undefined || compare(toPixels(range[1], range[2]), range[3], size);
-    return before && (range[5] === undefined || compare(size, range[5], toPixels(range[6], range[7])));
+    const [low, high] = [toPixels(range[1] ?? "0", range[2]), toPixels(range[6] ?? "0", range[7])];
+    if (low === null || high === null || (range[3] && range[5] && range[3][0] !== range[5][0])) return "invalid";
+    const before = range[3] === undefined || compare(low, range[3], size);
+    return before && (range[5] === undefined || compare(size, range[5], high));
   }
   if (/^orientation ?: ?(?:portrait|landscape)$/.test(feature)) return feature.endsWith("portrait") === height >= width;
   const [name = "", value = ""] = feature.split(/ ?: ?/);
-  if (/^prefers-(?:color-scheme|reduced-motion|reduced-data|reduced-transparency|contrast)$/.test(name)) return value === "no-preference" || value === "light";
-  if (/^(?:any-)?(?:hover|pointer)$/.test(name)) return value === "hover" || value === "fine" || value === "";
-  if (name === "scripting") return value === "enabled";
-  return null;
+  const [holds, others] = FEATURES[name] ?? [];
+  return holds?.test(value) ? true : others?.test(value) ? false : null;
 }
 
-function toPixels(value: string | undefined, unit: string | undefined): number {
+/** Null for a length without a unit, which only 0 may be. */
+function toPixels(value: string | undefined, unit: string | undefined): number | null {
+  if (unit === undefined && Number(value) !== 0) return null;
   return Number(value) * (unit === "em" || unit === "rem" ? 16 : 1);
 }
 
@@ -463,28 +637,58 @@ export function resolveStyles($: cheerio.CheerioAPI, elements: DomElement[], she
   const { rules, animations } = new StyleSheets(sheets, quirks);
   const matches = matchRules($, elements, rules, quirks);
   const known = new Map<string, readonly (readonly Style[])[]>();
+  let budget = CASCADE_BUDGET;
   const stylesOf: StylesOf = (el) => {
     const matched = matches.get(el) ?? [];
     const css = el.attribs["style"] ?? "";
-    // Many elements share their rules.
-    const key = matched.length > 50 || css.length > 200 ? null : `${matched.map((rule) => rule.order).join()} ${css}`;
-    const styles = (key === null ? undefined : known.get(key)) ?? variants(matched, parseInlineStyle(css));
+    // Many elements share their rules, and hostile ones differ only in their own style.
+    const rulesKey = matched.map((rule) => rule.order).join();
+    let byRules = known.get(rulesKey);
+    if (byRules === undefined) {
+      byRules = budget > 0 ? variants(matched) : [[cascade(matched, true)]];
+      budget -= matched.length * byRules.length * (byRules[0]?.length ?? 1);
+      known.set(rulesKey, byRules);
+    }
+    const hints = presentationOf(el);
+    if (css === "" && hints.size === 0) return byRules;
+    const key = css.length > 200 || hints.size > 0 ? null : `${rulesKey} ${css}`;
+    const inline = parseInlineStyle(css);
+    const styles = (key === null ? undefined : known.get(key)) ?? eachDistinct(byRules, (style) => withOwn(style, inline, hints));
     if (key !== null) known.set(key, styles);
     return styles;
   };
   return { stylesOf, animations };
 }
 
-function variants(matched: StyleRule[], inline: Declarations): readonly (readonly Style[])[] {
+/** Screens that share their styles keep sharing them. */
+function eachDistinct(screens: readonly (readonly Style[])[], change: (style: Style) => Style): readonly (readonly Style[])[] {
+  const changed = new Map<readonly Style[], readonly Style[]>();
+  return screens.map((styles) => {
+    const result = changed.get(styles) ?? styles.map(change);
+    changed.set(styles, result);
+    return result;
+  });
+}
+
+function withOwn(style: Style, inline: Declarations, hints: Declarations): Style {
+  const winners = new Map(style);
+  for (const [name, { value }] of hints) if (!winners.has(name)) winners.set(name, { value, important: false, selector: null });
+  for (const [name, { value, important }] of inline) {
+    if (important || !winners.get(name)?.important) winners.set(name, { value, important, selector: null });
+  }
+  return winners;
+}
+
+function variants(matched: StyleRule[]): readonly (readonly Style[])[] {
   const onScreen = (screen: number): readonly Style[] => {
     const active = matched.filter((rule) => rule.active[screen] === true);
     const sure = active.filter((rule) => !rule.approximate);
-    const styles = [cascade(sure, inline)];
-    if (sure.some((rule) => rule.isLinked) && sure.some((rule) => !rule.isLinked)) styles.push(cascade(sure.map(asFirst), inline));
+    const styles = [cascade(sure)];
+    if (sure.some((rule) => rule.isLinked) && sure.some((rule) => !rule.isLinked)) styles.push(cascade(sure.map(asFirst)));
     if (sure.length === active.length) return styles;
     const doubts = active.filter((rule) => rule.approximate);
     const single = doubts.length === 1 ? [] : doubts.slice(0, MAX_DOUBTS);
-    return [...styles, cascade(active, inline), ...single.map((rule) => cascade([...sure, rule], inline))];
+    return [...styles, cascade(active), ...single.map((rule) => cascade([...sure, rule]))];
   };
   const first = onScreen(0);
   const sameEverywhere = matched.every((rule) => !rule.active.includes(false));
@@ -496,18 +700,16 @@ function asFirst(rule: StyleRule): StyleRule {
   return rule.isLinked ? { ...rule, order: rule.order - Number.MAX_SAFE_INTEGER / 2 } : rule;
 }
 
-function cascade(rules: StyleRule[], inline: Declarations): Style {
-  const winners = new Map<string, StyleValue & { important: boolean; rule: StyleRule | null }>();
+function cascade(rules: StyleRule[], hidingOnly = false): Style {
+  const winners = new Map<string, StyleValue & { rule: StyleRule }>();
   for (const rule of rules) {
     for (const [name, { value, important }] of rule.declarations) {
+      if (hidingOnly && !mayHide(name, value)) continue;
       const current = winners.get(name);
-      if (current === undefined || current.rule === null || beats(rule, important, current.rule, current.important)) {
+      if (current === undefined || beats(rule, important, current.rule, current.important)) {
         winners.set(name, { value, important, rule, selector: rule.source });
       }
     }
-  }
-  for (const [name, { value, important }] of inline) {
-    if (important || !winners.get(name)?.important) winners.set(name, { value, important, rule: null, selector: null });
   }
   return winners;
 }
@@ -538,6 +740,8 @@ function matchRules($: cheerio.CheerioAPI, elements: DomElement[], rules: StyleR
     else known.push(rule);
   };
   const index = indexElements(elements, quirks);
+  // cheerio splits class names at spaces that browsers take for letters.
+  const isMisread = elements.some((el) => hasForeignSpace(el.attribs["class"] ?? ""));
   const depths = new Map<unknown, number>();
   for (const el of elements) depths.set(el, (depths.get(el.parent) ?? 0) + 1);
   let budget = MATCH_BUDGET;
@@ -549,7 +753,7 @@ function matchRules($: cheerio.CheerioAPI, elements: DomElement[], rules: StyleR
     if (candidates.length === 0) continue;
     if (budget > 0) budget -= simple ? candidates.length : matchCost(text, candidates, depths, elements.length, budget);
     const matched = budget <= 0 ? null : simple ? candidates : filterBySelector($, candidates, text);
-    if (matched !== null) {
+    if (matched !== null && !(isMisread && !simple)) {
       for (const el of matched) add(el, rule);
       continue;
     }
@@ -589,12 +793,17 @@ function matchCost(selector: string, candidates: DomElement[], depths: Map<unkno
   return cost;
 }
 
+/** A name as it reads in clean CSS. */
+function cleanName(name: string): string {
+  return hasForeignSpace(name) ? cleanCss(name) : name;
+}
+
 /** Elements by "*", "tag", ".class", "tag.class", "#id" and "tag#id". */
 function indexElements(elements: DomElement[], quirks: boolean): Map<string, DomElement[]> {
   const index = new Map<string, DomElement[]>([["*", elements]]);
   const spelled = (name: string) => (quirks ? name.toLowerCase() : name);
   for (const el of elements) {
-    const names = new Set((el.attribs["class"] ?? "").split(/\s+/).filter(Boolean).map((name) => `.${spelled(name)}`));
+    const names = new Set((el.attribs["class"] ?? "").split(/[ \t\n\r\f]+/).filter(Boolean).map((name) => `.${spelled(cleanName(name))}`));
     if (el.attribs["id"]) names.add(`#${spelled(el.attribs["id"])}`);
     const tag = el.tagName.toLowerCase();
     for (const key of [tag, ...[...names].flatMap((name) => [name, `${tag}${name}`])]) {

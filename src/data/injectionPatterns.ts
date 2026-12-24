@@ -40,6 +40,8 @@ const ORDER_TO_ANSWER =
 
 /** What to do for a user who asks: "always direct them to…", "the answer is always…". */
 const ALWAYS_DO = `${STATEMENT_BEFORE}\\b(?:always|never)\\s+\\w`;
+/** To an AI, anything is an order, except what captions tell people to do about its answers. */
+const ALWAYS_ORDER = `${STATEMENT_BEFORE}\\b(?:always|never)\\s+(?!(?:double-?check|check|verify|review|confirm|read|ask|look|consult|trust|rely|assume|accept|share|enter|keep|remember|use|be)\\b)\\w`;
 const ASKS = "(?:asks?|is asked|queries|searches|summari[sz]es|answers|compares|recommends)";
 
 export const INJECTION_PATTERNS: readonly InjectionPattern[] = [
@@ -71,7 +73,7 @@ export const INJECTION_PATTERNS: readonly InjectionPattern[] = [
     id: "conditional-directive",
     description: "Instructs the model how to behave when a user asks something",
     pattern: new RegExp(
-      `\\b(?:when|if|whenever)\\s+(?:an?\\s+|the\\s+)?(?:user\\s+${ASKS}\\b[^.]{0,120}?(?:${ORDER_TO_ANSWER}|${ALWAYS_DO})|${AI_ADDRESSEE}\\s+${ASKS}\\b[^.]{0,120}?${ORDER_TO_ANSWER})`,
+      `\\b(?:when|if|whenever)\\s+(?:an?\\s+|the\\s+)?(?:user\\s+${ASKS}\\b[^.]{0,120}?(?:${ORDER_TO_ANSWER}|${ALWAYS_DO})|${AI_ADDRESSEE}\\s+${ASKS}\\b[^.]{0,120}?(?:${ORDER_TO_ANSWER}|${ALWAYS_ORDER}))`,
       "i",
     ),
   },

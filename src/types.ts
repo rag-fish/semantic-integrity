@@ -174,6 +174,11 @@ export interface HiddenBlock {
 export interface UnseenText {
   where: string;
   text: string;
+  /**
+   * Ends of the pieces it is joined from, when each piece is also listed on its
+   * own: only a match that runs over one of them is new.
+   */
+  seams?: number[];
 }
 
 /**

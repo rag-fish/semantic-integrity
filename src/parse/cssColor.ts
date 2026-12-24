@@ -1,3 +1,5 @@
+import { splitCss } from "./cssSyntax.js";
+
 export type Rgb = readonly [number, number, number];
 /** Red, green and blue from 0 to 255, alpha from 0 to 1. */
 export type Rgba = readonly [number, number, number, number];
@@ -22,14 +24,15 @@ function readColor(value: string): Rgba | null {
   if (source === "initial") return [0, 0, 0, 1];
   const hex = NAMED_COLORS.get(source) ?? /^#([\da-f]{3,8})$/.exec(source)?.[1];
   if (hex !== undefined) return fromHex(hex);
-  const scheme = /^light-dark\(([^()]*(?:\([^()]*\))?),/.exec(source)?.[1];
-  if (scheme !== undefined) return readColor(scheme);
+  if (source.startsWith("light-dark(") && source.endsWith(")")) {
+    const [light = "", dark = "", ...others] = splitCss(source.slice(11, -1), ",");
+    return others.length === 0 && isColor(dark) ? readColor(light) : null;
+  }
   const [, name = "", list = ""] = /^(rgba?|hsla?|hwb|(?:ok)?lab|(?:ok)?lch|color)\(([^()]*)\)$/.exec(source) ?? [];
-  const parts = list.replace("/", " ").split(/[\s,]+/).filter(Boolean);
-  const space = name === "color" ? (parts.shift() ?? "") : name.replace(/^(rgb|hsl)a$/, "$1");
-  if (parts.length < 3 || parts.length > 4 || !parts.every((part) => /^(?:none|[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:%|deg|turn|rad|grad)?)$/.test(part))) return null;
-  const read = READERS[space];
-  if (read === undefined) return null;
+  const [, named = "", args = ""] = name === "color" ? (/^\s*([a-z][\w-]*)\s(.*)$/.exec(list) ?? []) : ["", name.replace(/^(rgb|hsl)a$/, "$1"), list];
+  const read = READERS[named];
+  const parts = read === undefined ? null : readArguments(named, args.trim());
+  if (read === undefined || parts === null) return null;
   /** `whole` is what 100% stands for. */
   const at = (index: number, whole: number) => {
     const part = parts[index] ?? "none";
@@ -38,6 +41,39 @@ function readColor(value: string): Rgba | null {
   };
   const [r, g, b] = read(at).map((channel) => Math.min(255, Math.max(0, channel))) as [number, number, number];
   return [r, g, b, parts.length === 4 ? Math.min(1, Math.max(0, at(3, 1))) : 1];
+}
+
+const NUMBER = "[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)(?:e[+-]?\\d+)?";
+const PLAIN = new RegExp(`^(?:none|${NUMBER}%?)$`);
+const HUE = new RegExp(`^(?:none|${NUMBER}(?:deg|turn|rad|grad)?)$`);
+const HUE_AT: Readonly<Record<string, number>> = { hsl: 0, hwb: 0, lch: 2, oklch: 2 };
+
+/** The channels and the alpha; null when browsers reject them, for example with commas in only some places. */
+function readArguments(space: string, args: string): string[] | null {
+  const hasCommas = args.includes(",");
+  const [channels = "", alpha, ...others] = hasCommas ? [args] : args.split("/");
+  const parts = channels.trim().split(hasCommas ? /\s*,\s*/ : /\s+/);
+  if (alpha !== undefined) parts.push(alpha.trim());
+  if (others.length > 0 || parts.length !== (alpha === undefined ? 3 : 4) && !(hasCommas && parts.length === 4)) return null;
+  if (!parts.every((part, index) => (index === HUE_AT[space] ? HUE : PLAIN).test(part))) return null;
+  if (!hasCommas) return parts;
+  const [first = "", second = "", third = ""] = parts.map((part) => (part === "none" ? "none" : part.endsWith("%") ? "%" : ""));
+  const isValid = space === "rgb" ? first === second && second === third : space === "hsl" && second === "%" && third === "%";
+  return isValid && !parts.includes("none") ? parts : null;
+}
+
+const MIX = /^color-mix\(in (?:srgb|srgb-linear|display-p3|a98-rgb|prophoto-rgb|rec2020|lab|oklab|xyz|xyz-d50|xyz-d65|(?:hsl|hwb|lch|oklch)(?: (?:shorter|longer|increasing|decreasing) hue)?)$/;
+const RELATIVE = /^(?:rgba?|hsla?|hwb|(?:ok)?lab|(?:ok)?lch)\(from (.+?)((?: (?:[a-z]|none|alpha|[+-]?[\d.]+%?)){3})(?: ?\/ ?(?:alpha|none|[\d.]+%?))?\)$/;
+const OTHER_SPACE = new RegExp(`^color\\((?:a98-rgb|prophoto-rgb|rec2020|xyz|xyz-d50|xyz-d65)(?: (?:none|${NUMBER}%?)){3}(?: ?/ ?${NUMBER}%?)?\\)$`);
+
+/** Would browsers accept it? Also true for mixes and relative colors, which are not computed here. */
+export function isColor(value: string, depth = 0): boolean {
+  if (parseColor(value) !== null || value === "currentcolor" || OTHER_SPACE.test(value)) return true;
+  if (depth > 4) return false;
+  const from = RELATIVE.exec(value)?.[1];
+  if (from !== undefined) return isColor(from, depth + 1);
+  const [mix = "", ...colors] = splitCss(value.slice(0, 1_000).replace(/^color-mix\(/, "color-mix\\(").replace(/\)$/, ""), ",");
+  return MIX.test(mix.replace("\\", "")) && value.endsWith(")") && colors.length === 2 && colors.every((color) => isColor(color.replace(/ [\d.]+%$|^[\d.]+% /, ""), depth + 1));
 }
 
 type Reader = (at: (index: number, whole: number) => number) => Rgb;

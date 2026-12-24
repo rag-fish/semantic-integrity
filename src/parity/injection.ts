@@ -29,13 +29,13 @@ export function scanForInjection(parsed: ParsedPage, llmsTxtNotes: string[]): In
   const isShown = shownLookup(parsed.shownText);
   const reported = new Set<string>();
   const texts: UnseenText[] = [...parsed.unseenTexts, ...llmsTxtNotes.map((text) => ({ where: "llms.txt", text }))];
-  for (const { where, text } of texts) {
+  for (const { where, text, seams } of texts) {
     // Breaks are spaces to the English patterns, one of which matches at a line start.
     const spaced = spacedReadings(text.replaceAll(TEXT_BREAK, " "));
     const unspaced = hasJapanese(text) ? [unspacedReading(text)] : [];
     for (const { id, description, pattern } of INJECTION_PATTERNS) {
       const isNew = (passage: string) => !reported.has(`${id} ${passage}`) && !isShown(passage);
-      const match = firstMatch(pattern, spaced, text, isNew) ?? firstMatch(JAPANESE_INJECTION_PATTERNS[id], unspaced, text, isNew);
+      const match = firstMatch(pattern, spaced, { text, seams }, isNew) ?? firstMatch(JAPANESE_INJECTION_PATTERNS[id], unspaced, { text, seams }, isNew);
       if (match === null) continue;
       reported.add(`${id} ${match.passage}`);
       hits.push({ patternId: id, description, layer: where, excerpt: excerpt(text, match.start, match.end) });
@@ -52,7 +52,8 @@ interface Match {
 }
 
 /** The first match in a passage that `accepts` takes. */
-function firstMatch(pattern: RegExp | undefined, readings: Reading[], text: string, accepts: (passage: string) => boolean): Match | null {
+function firstMatch(pattern: RegExp | undefined, readings: Reading[], source: Pick<UnseenText, "text" | "seams">, accepts: (passage: string) => boolean): Match | null {
+  const { text, seams } = source;
   if (pattern === undefined) return null;
   const next = searchable(pattern);
   for (const reading of readings) {
@@ -62,7 +63,7 @@ function firstMatch(pattern: RegExp | undefined, readings: Reading[], text: stri
       const { start, end } = reading.sourceRange(match.index, match[0].length);
       // The next match may begin inside this one.
       next.lastIndex = match.index + 1;
-      if (end <= judgedUpTo) continue;
+      if (end <= judgedUpTo || (seams !== undefined && !crossesSeam(seams, start, end))) continue;
       const around = passageAround(text, start, end);
       const passage = squash(text.slice(around.start, around.end));
       if (accepts(passage)) return { start, end, passage };
@@ -70,6 +71,17 @@ function firstMatch(pattern: RegExp | undefined, readings: Reading[], text: stri
     }
   }
   return null;
+}
+
+/** `seams` are in ascending order. */
+function crossesSeam(seams: number[], start: number, end: number): boolean {
+  let [low, high] = [0, seams.length];
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if ((seams[middle] ?? 0) <= start) low = middle + 1;
+    else high = middle;
+  }
+  return (seams[low] ?? Number.POSITIVE_INFINITY) < end;
 }
 
 /** Copies of the patterns that can search on from a position. Compiling one per text would dominate the scan. */

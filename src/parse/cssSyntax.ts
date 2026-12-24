@@ -5,15 +5,24 @@
 
 /** Stands for a comment: it separates words in a declaration and nothing in a selector. */
 export const COMMENT = "\u0001";
-const WORD = /[\w-]|[^\x00-\x7f]/;
+const WORD = /[a-z_]|[^\x00-\x7f]/i;
+/** What JavaScript takes for whitespace and CSS does not. */
+const FOREIGN_SPACE = /[^\S \t\n\r\f]/g;
+/** Replaces such a character: part of a word, and no valid value. */
+export const FOREIGN = "\ufffe";
+
+export function hasForeignSpace(text: string): boolean {
+  return text.search(FOREIGN_SPACE) !== -1;
+}
 
 /**
  * CSS without what would confuse a reader looking for structure: comments become
- * COMMENT, the address in an unquoted url() is dropped, "<!--" and "-->" are
- * dropped, and escaped letters are written plainly (`\64 isplay` → `display`).
+ * COMMENT, the address in an unquoted url() is dropped, and escaped letters are
+ * written plainly (`\64 isplay` → `display`). Other escapes stay: an escaped
+ * digit is not a number.
  */
 export function cleanCss(css: string): string {
-  const source = css.replaceAll(COMMENT, " ").replace(/\r\n?|\f/g, "\n");
+  const source = css.replaceAll(COMMENT, " ").replace(FOREIGN_SPACE, FOREIGN).replace(/\r\n?|\f/g, "\n");
   const parts: string[] = [];
   let quote = "";
   let index = 0;
@@ -42,9 +51,7 @@ export function cleanCss(css: string): string {
     } else if (char === "/" && source[index + 1] === "*") {
       const end = source.indexOf("*/", index + 2);
       replace(end === -1 ? source.length : end + 2, COMMENT);
-    } else if (char === "<" && source.startsWith("<!--", index)) replace(index + 4, " ");
-    else if (char === "-" && source.startsWith("-->", index)) replace(index + 3, " ");
-    else if (char === "(" && /(?:^|[^\w-])url$/i.test(source.slice(Math.max(0, index - 4), index)) && !/^\(\s*["']/.test(source.slice(index, index + 50))) {
+    } else if (char === "(" && /(?:^|[^\w-])url$/i.test(source.slice(Math.max(0, index - 4), index)) && !/^\(\s*["']/.test(source.slice(index, index + 50))) {
       let end = index + 1;
       while (end < source.length && source[end] !== ")") end += source[end] === "\\" ? 2 : 1;
       replace(Math.min(end + 1, source.length), "(x)");

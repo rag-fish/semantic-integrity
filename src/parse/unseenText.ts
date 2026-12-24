@@ -84,11 +84,23 @@ class Collector {
     this.unseen.push({ where: typeof where === "string" ? where : where(), text });
   }
 
+  /** Neighbouring texts, of which only what runs over from one to the next is new. */
+  private addJoined(where: string, texts: string[]): void {
+    const seams: number[] = [];
+    let text = "";
+    for (const part of texts) {
+      text += part.replace(/\s+/g, (space) => (space.includes(TEXT_BREAK) ? TEXT_BREAK : " "));
+      seams.push(text.length);
+    }
+    this.unseen.push({ where, text, seams });
+  }
+
   /** Sort the text of the page into shown and unseen. Returns the elements that are shown. */
   readText(root: DomNode, $: cheerio.CheerioAPI, sheets: readonly StyleSheet[]): Set<DomElement> {
     // <html> itself is not "inside" it.
     const elements = htmlAnd(elementsInside($, "html"), root);
-    const { hidden, textHidden } = judgeStyles(elements, resolveStyles($, elements, sheets));
+    const styles = resolveStyles($, elements, sheets);
+    const { hidden, invisible, ...closed } = judgeStyles(elements, styles);
     const hiding = new Map<DomElement, HiddenByStyle>();
     for (const el of elements) {
       // The reading that layers use comes first, so that nothing they treat as hidden is missed.
@@ -100,10 +112,13 @@ class Collector {
     }
     const openable = findOpenable({
       elements,
-      isHidden: (el) => hiding.has(el),
+      isHidden: (el) => hiding.has(el) || invisible.has(el),
       isReadAloud: (el) => /^(?:sr-only|offscreen)$/.test(hiding.get(el)?.kind ?? ""),
       isNeverDrawn: (el) => NEVER_DRAWN.has(el.tagName),
     });
+
+    // What is inside an open element is not hidden with it.
+    const { textHidden } = openable.size > 0 ? judgeStyles(elements, styles, openable) : closed;
 
     const unitOf = (el: DomElement): Unit | null => {
       if (NEVER_DRAWN.has(el.tagName)) return { el, type: "whole", label: `${labelOfUndrawn(el)} ${describe(el)}` };
@@ -129,10 +144,10 @@ class Collector {
     let runEnd = 0;
     const endRun = () => {
       const [first, ...others] = run;
-      const text = ({ el }: Unit) => edgeOf(el) + indexTextWithBreaks(el, isCode)(el) + edgeOf(el);
       if (first !== undefined && others.length > 0) {
-        this.add(first.label, collapse(run.map(text).join(""), true));
-        this.add(first.label, collapse(run.map(text).join(" "), true));
+        const texts = run.map(({ el }) => edgeOf(el) + indexTextWithBreaks(el, isCode)(el) + edgeOf(el));
+        this.addJoined(first.label, texts);
+        this.addJoined(first.label, texts.map((text) => `${text} `));
       }
       run = [];
     };
@@ -347,9 +362,9 @@ function collapse(value: string, keepBreaks = false): string {
     .trim();
 }
 
-/** A page must not be able to write the parser's own marker. */
+/** A page must not be able to write the parser's own marker. Its twin U+2028 means the same in text and in names. */
 export function withoutBreaks(html: string): string {
-  return html.replace(/\u2029|&#(?:0*8233(?!\d)|x0*2029(?![\da-f]));?/gi, " ");
+  return html.replace(/\u2029|&#(?:0*8233(?!\d)|x0*2029(?![\da-f]));?/gi, "\u2028");
 }
 
 function pushChildren(stack: (DomNode | string)[], node: DomNode): void {

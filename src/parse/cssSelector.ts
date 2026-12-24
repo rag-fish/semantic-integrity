@@ -1,4 +1,4 @@
-import { COMMENT, endOfString, scanCss, splitCss } from "./cssSyntax.js";
+import { COMMENT, endOfString, FOREIGN, scanCss, splitCss } from "./cssSyntax.js";
 
 /**
  * A selector rewritten to what cheerio matches the way browsers do. cheerio
@@ -24,7 +24,7 @@ const ID = 1e6;
 const CLASS = 1e3;
 /** cheerio accepts more: "[a!=b]" and unquoted numbers. */
 const ATTRIBUTE =
-  /^\[\s*(?:\\[^]|[\w-]|[^\x00-\x7f])+\s*(?:[~|^$*]?=\s*(?:"(?:\\[^]|[^"\\])*"|'(?:\\[^]|[^'\\])*'|-?(?:\\[^]|[a-z_]|[^\x00-\x7f])(?:\\[^]|[\w-]|[^\x00-\x7f])*)\s*(?:\s[is]\s*)?)?\]$/i;
+  /^\[\s*(?!-?\d)(?:\\[^]|[\w-]|[^\x00-\x7f])+\s*(?:[~|^$*]?=\s*(?:"(?:\\[^]|[^"\\])*"|'(?:\\[^]|[^'\\])*'|-?(?:\\[^]|[a-z_]|[^\x00-\x7f])(?:\\[^]|[\w-]|[^\x00-\x7f])*)\s*(?:\s[is]\s*)?)?\]$/i;
 /** Deeper parentheses are not evaluated. */
 const MAX_DEPTH = 8;
 
@@ -104,7 +104,10 @@ export function readSelector(source: string, quirks: boolean, depth = 0): ReadSe
     } else if (char === "." || char === "#") {
       const word = identifier(css, index + 1);
       if (word === "") return "invalid";
-      if (!addPart(quirks ? `[${char === "." ? "class~" : "id"}="${plain(word).replace(/["\\]/g, "\\$&")}" i]` : `${char}${word}`)) return "invalid";
+      // cheerio takes such characters for spaces.
+      const isRead = !word.includes(FOREIGN);
+      approximate ||= !isRead;
+      if (!addPart(!isRead ? "" : quirks ? `[${char === "." ? "class~" : "id"}="${plain(word).replace(/["\\]/g, "\\$&")}" i]` : `${char}${forCheerio(word)}`)) return "invalid";
       if (name === "") name = `${char}${quirks ? plain(word).toLowerCase() : plain(word)}`;
       else isSimple = false;
       specificity += char === "." ? CLASS : ID;
@@ -142,9 +145,9 @@ export function readSelector(source: string, quirks: boolean, depth = 0): ReadSe
       }
       isSimple = false;
     } else {
-      const word = identifier(css, index);
+      const word = css.startsWith("-->", index) ? "" : identifier(css, index);
       if (word === "" || isOpen) return "invalid";
-      if (!addPart(word)) return "invalid";
+      if (!addPart(forCheerio(word))) return "invalid";
       tag = plain(word).toLowerCase();
       specificity += 1;
       index += word.length;
@@ -194,7 +197,12 @@ function readPseudo(word: string, args: string | null, quirks: boolean, depth: n
   return NOT_EVALUATED.test(word) ? dropped : "invalid";
 }
 
-/** The name that starts here, escapes included. */
+/** cheerio reads "\\1" as a hex escape; here it stands for the digit. */
+function forCheerio(word: string): string {
+  return word.replace(/\\(\d)/g, "\\3$1 ");
+}
+
+/** The name that starts here, escapes included; "" when there is none. */
 function identifier(css: string, start: number): string {
   let end = start;
   while (end < css.length) {
@@ -202,7 +210,8 @@ function identifier(css: string, start: number): string {
     else if (/[\w-]|[^\x00-\x7f]/.test(css[end] ?? "")) end += 1;
     else break;
   }
-  return css.slice(start, end);
+  const word = css.slice(start, end);
+  return /^(?:-?\d|-$)/.test(word) ? "" : word;
 }
 
 function plain(word: string): string {

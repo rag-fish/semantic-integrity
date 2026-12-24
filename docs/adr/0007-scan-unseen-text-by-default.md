@@ -68,7 +68,7 @@ needs a list of ways to hide it. It covers the `hidden` attribute and:
 Styles come from the `style` attribute and the sheets already read. For these
 properties only, the scan matches full selectors and lets the winning
 declaration decide (importance, layer, specificity, order). Styles are tried on
-four common screen sizes, and text is hidden only when it is hidden on all of
+four common screen sizes, and text is hidden only when something hides it on each of
 them, so a rule for one breakpoint does not count. Visibility, font size and
 color can be undone by an element inside.
 
@@ -141,7 +141,8 @@ others), about 190,000 strings.
   category".
 - An audit takes about 1.7 times as long: 0.85 s instead of 0.37 s for the slowest
   page. Hostile shapes (rules times elements, `:has()`, nested CSS,
-  150,000 JSON keys) take 2 s at most.
+  150,000 JSON keys, uncertain rules on every
+  screen) take 3 s at most.
 
 **Limits of this evidence.** The pages include few English articles about AI
 or security, which are the likeliest false positives, and no shops. They were
@@ -152,6 +153,8 @@ read without their linked stylesheets.
 - Styles set by scripts, sheets from other origins, sheets beyond the first
   five, and all linked sheets with `--file`
 - Text covered by another element, or on an image of the same color
+- CSS values over 1,000 characters, which are left out because reading them can be slow
+- SVG text in the color of the shape behind it, or placed outside the drawing
 - `@import`, the `media` and `title` of linked sheets, CSS masks, unusual `clip-path` shapes, and text hidden by the size of its container
 - Encoded text: percent-encoding (including `?q=` links to chat sites), base64
   and `data:` URLs
