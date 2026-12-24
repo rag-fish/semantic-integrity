@@ -1,5 +1,5 @@
 import { parseColor, type Rgb, type Rgba } from "./cssColor.js";
-import { ANIMATION_DEFAULTS, mayHide, readShadow, splitWords, type Style, type Styles, type StyleValue } from "./cssCascade.js";
+import { ANIMATION_DEFAULTS, mayHide, readShadow, splitWords, transformParts, type Style, type Styles, type StyleValue } from "./cssCascade.js";
 import { splitCss } from "./cssSyntax.js";
 import type { DomElement } from "./dom.js";
 
@@ -33,8 +33,14 @@ const MIN_OPACITY = 0.1;
 const MIN_SCALE = 0.1;
 /** WCAG contrast ratio: 1 is the same color, 21 is black on white. */
 const MIN_CONTRAST = 1.1;
-/** An element moved this many pixels away is off a phone screen; less is ordinary layout. */
+/** A placed element moved this many pixels away is off a phone screen; less is ordinary layout. */
 const MIN_OFFSET = 300;
+/** The same for one in the flow, which columns and wide margins move back into view. */
+const MIN_FLOW_OFFSET = 1_000;
+/** A box without a height or a width shows its content on this much padding. */
+const MIN_PADDING = 10;
+/** Uncertain styles judged, before elements that have some count as hidden. */
+const UNCERTAIN_BUDGET = 200_000;
 
 /**
  * `elements` in document order: a parent is judged before its children.
@@ -45,11 +51,10 @@ export function judgeStyles(elements: DomElement[], { stylesOf, animations }: St
   const textHidden = new Map<DomElement, HiddenByStyle>();
   const invisible = new Set<DomElement>();
   const isDark = elements.some((el) => el.tagName === "meta" && /^color-scheme$/i.test(el.attribs["name"] ?? "") && isOnlyDark(el.attribs["content"] ?? ""));
-  const inksOf = new Map<unknown, readonly Ink[]>();
   /** Elements with the same rules share their styles, so most verdicts are known already. */
   const verdicts = new Map<string, Map<Style, HiddenByStyle | null>>();
   const verdictIn = (box: Box) => {
-    const key = `${box.flex} ${box.isField}`;
+    const key = `${box.flex} ${box.isItem} ${box.isField} ${box.layout}`;
     const known = verdicts.get(key) ?? new Map<Style, HiddenByStyle | null>();
     verdicts.set(key, known);
     return (style: Style): HiddenByStyle | null => {
@@ -58,38 +63,75 @@ export function judgeStyles(elements: DomElement[], { stylesOf, animations }: St
       return verdict;
     };
   };
-  const settledStyles = new Map<readonly (readonly Style[])[], readonly (readonly Style[])[]>();
-  const settledStylesOf = (el: DomElement) => {
-    const screens = stylesOf(el);
-    if (animations.size === 0) return screens;
-    const settled = settledStyles.get(screens) ?? screens.map((styles) => styles.map((style) => settle(style, animations)));
-    settledStyles.set(screens, settled);
-    return settled;
+  const settledStyles = new Map<readonly Style[], readonly Style[]>();
+  const settled = (styles: readonly Style[]) => {
+    if (animations.size === 0) return styles;
+    const known = settledStyles.get(styles) ?? styles.map((style) => settle(style, animations));
+    settledStyles.set(styles, known);
+    return known;
   };
-  for (const el of elements) {
-    const screens = settledStylesOf(el);
-    const outer = inksOf.get(el.parent);
-    const isField = el.tagName === "input" || el.tagName === "textarea";
-    const reasons = screens.map((styles, screen) => firstOf(styles, verdictIn({ flex: outer?.[screen]?.flex ?? null, isField })));
-    const [reason = null] = reasons;
-    if (reason !== null && !reasons.includes(null)) hidden.set(el, reason);
 
-    const inks = screens.map((styles, screen) => {
-      const around = outer?.[screen] ?? (isDark || styles.some(asksForDark) ? DARK_PAGE_INK : PAGE_INK);
-      const possible = styles.map((style) => inkOf(el, style, around));
-      const ink = possible.find(isUnseen) ?? possible[0] ?? PAGE_INK;
-      if (opened.has(el)) return { ...ink, hiddenBy: null, boxHiddenBy: null, opacity: 1, scale: 1 };
-      const own = ink.boxHiddenBy === null ? (reasons[screen] ?? null) : null;
-      return own === null ? ink : { ...ink, boxHiddenBy: own };
-    });
-    inksOf.set(el, inks);
-    if (inks.every(isUnseen)) {
-      const [ink] = inks;
-      textHidden.set(el, ink?.hiddenBy ?? ink?.tinyBy ?? ink?.boxHiddenBy ?? { kind: "hidden", selector: null });
-      if (screens.every((styles, screen) => inks[screen]?.hiddenBy != null && styles.some((style) => /^(?:hidden|collapse)$/.test(style.get("visibility")?.value ?? "")))) invisible.add(el);
+  let budget = UNCERTAIN_BUDGET;
+  const judgeOnScreen = (el: DomElement, written: readonly Style[], outer: Ink | null): ScreenVerdict => {
+    budget -= written.length - 1;
+    const styles = budget < 0 && written.length > 1 ? UNREAD_STYLES : settled(written);
+    const box = { flex: outer?.flex ?? null, isItem: outer?.isItem ?? false, isField: el.tagName === "input" || el.tagName === "textarea", layout: defaultLayout(el) };
+    const reason = firstOf(styles, verdictIn(box));
+    const around = outer ?? (isDark || styles.some(asksForDark) ? DARK_PAGE_INK : PAGE_INK);
+    const possible = styles.map((style) => inkOf(el, style, around));
+    let ink = possible.find(isUnseen) ?? possible[0] ?? PAGE_INK;
+    if (opened.has(el)) ink = { ...ink, hiddenBy: null, boxHiddenBy: null, opacity: 1, scale: 1 };
+    else if (ink.boxHiddenBy === null && reason !== null) ink = { ...ink, boxHiddenBy: reason };
+    return { reason, ink, isInvisible: ink.hiddenBy !== null && styles.some((style) => /^(?:hidden|collapse)$/.test(style.get("visibility")?.value ?? "")) };
+  };
+  /** By styles, by the ink around the element, by kind of element. */
+  const judged = new Map<readonly Style[], Map<Ink | null, Map<string, ScreenVerdict>>>();
+  const verdictOnScreen = (el: DomElement, kind: string | null, styles: readonly Style[], outer: Ink | null): ScreenVerdict => {
+    if (kind === null) return judgeOnScreen(el, styles, outer);
+    const byInk = judged.get(styles) ?? new Map<Ink | null, Map<string, ScreenVerdict>>();
+    judged.set(styles, byInk);
+    const byKind = byInk.get(outer) ?? new Map<string, ScreenVerdict>();
+    byInk.set(outer, byKind);
+    const verdict = byKind.get(kind) ?? judgeOnScreen(el, styles, outer);
+    byKind.set(kind, verdict);
+    return verdict;
+  };
+
+  const inksOf = new Map<unknown, readonly Ink[]>();
+  for (const el of elements) {
+    const outer = inksOf.get(el.parent);
+    const kind = kindOf(el, opened.has(el));
+    const screens = stylesOf(el).map((styles, screen) => verdictOnScreen(el, kind, styles, outer?.[screen] ?? null));
+    const [first] = screens;
+    if (first !== undefined && screens.every(({ reason }) => reason !== null)) hidden.set(el, first.reason ?? UNKNOWN_REASON);
+    inksOf.set(el, screens.map(({ ink }) => ink));
+    if (screens.every(({ ink }) => isUnseen(ink))) {
+      textHidden.set(el, first?.ink.hiddenBy ?? first?.ink.tinyBy ?? first?.ink.boxHiddenBy ?? UNKNOWN_REASON);
+      if (screens.every(({ isInvisible }) => isInvisible)) invisible.add(el);
     }
   }
   return { hidden, textHidden, invisible };
+}
+
+/** An element on one screen. */
+interface ScreenVerdict {
+  /** What hides its box, if anything does. */
+  reason: HiddenByStyle | null;
+  ink: Ink;
+  /** Its own visibility hides it. */
+  isInvisible: boolean;
+}
+
+const UNKNOWN_REASON: HiddenByStyle = { kind: "hidden", selector: null };
+const UNREAD_STYLES: readonly Style[] = [new Map([["display", { value: "none", important: true, selector: null }]])];
+
+/** What a verdict reads of an element beside its styles; null when that is long. */
+function kindOf(el: DomElement, isOpened: boolean): string | null {
+  const { attribs } = el;
+  const colors = ["bgcolor", "background", "color", "text", "link"].map((name) => attribs[name] ?? "-").join("|");
+  if (colors.length > 100) return null;
+  const isButton = /^(?:button|submit|reset)$/i.test(attribs["type"] ?? "");
+  return `${el.tagName} ${el.namespace ?? ""} ${attribs["href"] !== undefined} ${attribs["popover"] !== undefined} ${isButton} ${isOpened} ${colors}`;
 }
 
 /** On <html>: a page that also supports light colors is drawn in those. */
@@ -117,21 +159,50 @@ function because(style: Style, name: string, kind?: StyleKind): HiddenByStyle {
 interface Box {
   /** The main axis of the flex container it is in. */
   flex: Flex;
+  /** In a flex or grid container, which makes a block of it. */
+  isItem: boolean;
   /** Form fields clip their text without being told to. */
   isField: boolean;
+  layout: Layout;
 }
 type Flex = "width" | "height" | null;
+/** Transforms, sizes and clipping do nothing to inline text, and table parts grow with their content. */
+type Layout = "inline" | "table" | "cell" | "block";
 
-function hiddenReason(style: Style, { flex, isField }: Box): HiddenByStyle | null {
+const INLINE_TAGS = new Set(
+  "a abbr acronym b bdi bdo big cite code data del dfn em font i ins kbd label mark nobr q s samp small span strike strong sub sup time tt u var".split(" "),
+);
+
+/** By its tag alone. */
+function defaultLayout(el: DomElement): Layout {
+  if (el.namespace?.endsWith("/svg")) return "block";
+  if (INLINE_TAGS.has(el.tagName)) return "inline";
+  if (el.tagName === "table") return "table";
+  return /^(?:t[dhr]|tbody|thead|tfoot)$/.test(el.tagName) ? "cell" : "block";
+}
+
+function layoutOf(style: Style, box: Pick<Box, "isItem" | "layout">): Layout {
+  const get = (name: string) => style.get(name)?.value ?? "";
+  const display = get("display");
+  const layout = display === "" ? box.layout : /^(?:inline|contents)$/.test(display) ? "inline" : /^(?:inline-)?table$/.test(display) ? "table" : /^table-(?:cell|row)/.test(display) ? "cell" : "block";
+  // Placed elements, floats and flex or grid items are blocks.
+  const isBlock = box.isItem || /^(?:absolute|fixed)$/.test(get("position")) || !/^(?:none)?$/.test(get("float"));
+  return isBlock && layout !== "table" ? "block" : layout;
+}
+
+function hiddenReason(style: Style, box: Box): HiddenByStyle | null {
   if (style.size === 0) return null;
   if (style.get("display")?.value === "none") return because(style, "display");
-  if (style.get("content-visibility")?.value === "hidden") return because(style, "content-visibility");
+  const { flex, isField } = box;
+  const layout = layoutOf(style, box);
+  const isInline = layout === "inline";
+  if (!isInline && style.get("content-visibility")?.value === "hidden") return because(style, "content-visibility");
 
   const get = (name: string) => style.get(name)?.value ?? "";
   if (filterOpacity(get("filter")) < MIN_OPACITY) return because(style, "filter");
   if (get("opacity").startsWith("-") || fraction(get("opacity")) < MIN_OPACITY) return because(style, "opacity");
-  if (isScaledAway(get("transform"))) return because(style, "transform");
-  if (get("scale").split(" ").some((factor) => fraction(factor) < MIN_SCALE)) return because(style, "scale");
+  if (!isInline && isScaledAway(get("transform"))) return because(style, "transform");
+  if (!isInline && get("scale").split(" ").some((factor) => fraction(factor) < MIN_SCALE)) return because(style, "scale");
 
   const isPlaced = /^(?:absolute|fixed)$/.test(get("position"));
   const clipped = /^rect\(/.test(get("clip")) && isPlaced ? "clip" : /^inset\(/.test(get("clip-path")) ? "clip-path" : null;
@@ -146,23 +217,31 @@ function hiddenReason(style: Style, { flex, isField }: Box): HiddenByStyle | nul
     const least = get(name.endsWith("width") ? "min-width" : "min-height");
     return least !== "" && !/^(?:0(?![.\d])|1px$|0?\.\d+px$|auto$|none$|initial$|unset$)/.test(least);
   };
-  const collapsed = ["height", "max-height", "width", "max-width"].find((name) => !canGrow(name) && /^(?:0(?:\.0+)?(?:[a-z]+|%)?|(?:0\.\d+|1)px)$/.test(get(name)));
+  const isPositioned = isPlaced || get("position") === "relative";
+  // Text starts after the padding before it, so only a positioned box can show content there.
+  const showsPadding = (name: string) => {
+    const [before, after] = name.endsWith("width") ? ["padding-left", "padding-right"] : ["padding-top", "padding-bottom"];
+    return paddingSize(get(after)) + (isPositioned ? paddingSize(get(before)) : 0) >= MIN_PADDING;
+  };
+  const sizes = layout === "block" ? ["height", "max-height", "width", "max-width"] : [];
+  const collapsed = sizes.find((name) => !canGrow(name) && !showsPadding(name) && /^(?:0(?:\.0+)?(?:[a-z]+|%)?|(?:0\.\d+|1)px)$/.test(get(name)));
   if (collapsed !== undefined && (isField || /hidden|clip|auto|scroll/.test(`${get("overflow-x")} ${get("overflow-y")}`))) return because(style, collapsed);
 
-  const isPositioned = isPlaced || get("position") === "relative";
-  const moved = ["left", "top", "right", "bottom"].find((name) => isPositioned && isFarAway(get(name)));
+  const least = isPlaced ? MIN_OFFSET : MIN_FLOW_OFFSET;
+  const moved = ["left", "top", "right", "bottom"].find((name) => isPositioned && isFarAway(get(name), least));
   if (moved !== undefined) return because(style, moved, "offscreen");
   // Above the window, where nobody can scroll.
   if (get("position") === "fixed" && toPixels(get("bottom")) > 3_000) return because(style, "bottom", "offscreen");
-  if (isFarAway(get("text-indent"))) return because(style, "text-indent", "offscreen");
+  if (!isInline && isFarAway(get("text-indent"))) return because(style, "text-indent", "offscreen");
   // "left: 50%; margin-left: -400px" centers a wide element.
   const isCentered = isPositioned && /^(?:[3-6]\d|70)(?:\.\d+)?%$/.test(get("left")) && isOnScreen(style);
-  if (!isCentered && isFarAway(get("margin-left"))) return because(style, "margin-left", "offscreen");
+  if (!isCentered && isFarAway(get("margin-left"), least)) return because(style, "margin-left", "offscreen");
   // Pulling a section over the one before it is ordinary layout, up to a point.
+  if (isInline) return null;
   if (/^-\d{4}/.test(get("margin-top")) && isFarAway(get("margin-top"))) return because(style, "margin-top", "offscreen");
-  if (get("translate").split(" ").some(isFarAway)) return because(style, "translate", "offscreen");
-  const shifts = [...get("transform").matchAll(/translate(?:x|y|3d)?\(([^()]*)\)/g)].flatMap(([, list = ""]) => list.split(/[ ,]+/));
-  return shifts.some(isFarAway) ? because(style, "transform", "offscreen") : null;
+  if (get("translate").split(" ").some((offset) => isFarAway(offset))) return because(style, "translate", "offscreen");
+  const shifts = transformParts(get("transform")).flatMap(([name, list]) => (name.startsWith("translate") ? list.split(/[ ,]+/) : []));
+  return shifts.some((offset) => isFarAway(offset)) ? because(style, "transform", "offscreen") : null;
 }
 
 /** The style that stays once the animations that run soon after the page loads are over, as reveal effects do. */
@@ -199,9 +278,9 @@ function toSeconds(time: string): number {
 }
 
 /** Percentages depend on the element's container, so they are not judged. */
-function isFarAway(value: string): boolean {
+function isFarAway(value: string, least = MIN_OFFSET): boolean {
   if (!value.startsWith("-") || value.endsWith("%")) return false;
-  return /^-[\d.]+[sld]?v/.test(value) ? Number.parseFloat(value) <= -100 : toPixels(value) <= -MIN_OFFSET;
+  return /^-[\d.]+[sld]?v/.test(value) ? Number.parseFloat(value) <= -100 : toPixels(value) <= -least;
 }
 
 const PIXELS: ReadonlyMap<string, number> = new Map([["", 1], ["px", 1], ["pt", 4 / 3], ["in", 96], ["cm", 37.8], ["mm", 3.78], ["q", 0.945]]);
@@ -213,6 +292,11 @@ function toPixels(value: string): number {
   const factor = PIXELS.get(unit);
   // Units of the window are at most 19.2px on the screens tried here; the others are about a letter.
   return Number(size) * (factor ?? (/^(?:[sld]?v|cq)/.test(unit) ? 19.2 : 16));
+}
+
+/** Percentages are of a container taken to be 1,000 pixels wide. */
+function paddingSize(value: string): number {
+  return (value.endsWith("%") ? Number.parseFloat(value) * 10 : toPixels(value)) || 0;
 }
 
 /** Of an element at "left: 50%" with a negative margin, is some part on a desktop screen? */
@@ -254,7 +338,7 @@ function fontSize(value: string | undefined, outer: number | null): number | nul
 }
 
 function isScaledAway(transform: string): boolean {
-  for (const [, name = "", list = ""] of transform.matchAll(/([a-z0-9]+)\(([^()]*)\)/g)) {
+  for (const [name, list] of transformParts(transform)) {
     const values = list.split(/[ ,]+/).filter(Boolean).map(fraction);
     const isSmall = (value: number | undefined) => value !== undefined && value < MIN_SCALE;
     if (/^scale(?:x|y)?$/.test(name) && values.some(isSmall)) return true;
@@ -274,7 +358,7 @@ function toDegrees(angle: string): number {
 
 /** How much a transform shrinks or enlarges, where it is plainly written. */
 function scaleOf(transform: string): number {
-  const factors = [...transform.matchAll(/scale(?:x|y)?\(([^()]*)\)/g)].flatMap(([, list = ""]) => Math.min(...list.split(",").map((factor) => fraction(factor.trim()))));
+  const factors = transformParts(transform).flatMap(([name, list]) => (/^scale[xy]?$/.test(name) ? Math.min(...list.split(",").map((factor) => fraction(factor.trim()))) : []));
   return factors.reduce((product, factor) => product * (factor || 1), 1);
 }
 
@@ -301,6 +385,8 @@ interface Ink {
   scale: number;
   /** The main axis of the flex container, for its children. */
   flex: Flex;
+  /** The children are flex or grid items. */
+  isItem: boolean;
   /** Font size in pixels; null when it cannot be known. */
   size: number | null;
   /** What makes the font tiny, if anything does. */
@@ -308,7 +394,7 @@ interface Ink {
 }
 
 const BLACK: Rgb = [0, 0, 0];
-const PAGE_INK: Ink = { text: BLACK, invisible: false, back: [255, 255, 255], link: [0, 0, 238], outlines: [], isDark: false, hiddenBy: null, boxHiddenBy: null, hasStroke: false, opacity: 1, scale: 1, flex: null, size: 16, tinyBy: null };
+const PAGE_INK: Ink = { text: BLACK, invisible: false, back: [255, 255, 255], link: [0, 0, 238], outlines: [], isDark: false, hiddenBy: null, boxHiddenBy: null, hasStroke: false, opacity: 1, scale: 1, flex: null, isItem: false, size: 16, tinyBy: null };
 /** With "color-scheme: dark", as Chromium draws it. */
 const DARK_PAGE_INK: Ink = { ...PAGE_INK, text: [255, 255, 255], back: [18, 18, 18], link: [158, 158, 255], isDark: true };
 const DARK_BUTTON_BACK: Rgb = [107, 107, 107];
@@ -321,13 +407,17 @@ const CONTROL_SIZE = 13.3;
 const CONTROL_TAGS = new Set(["button", "input", "select", "textarea"]);
 
 function inkOf(el: DomElement, style: Style, outer: Ink): Ink {
-  let ink: Ink = outer.flex === null ? outer : { ...outer, flex: null };
+  let ink: Ink = outer.isItem ? { ...outer, flex: null, isItem: false } : outer;
   const get = (name: string) => style.get(name)?.value ?? "";
+  if (/flex|grid|box/.test(get("display"))) ink = { ...ink, isItem: true };
   if (get("display").includes("flex")) ink = { ...ink, flex: get("flex-direction").startsWith("column") ? "height" : "width" };
   const opacity = (fraction(get("opacity")) || 1) * filterOpacity(get("filter"));
   if (opacity < 1) ink = { ...ink, opacity: ink.opacity * opacity };
-  const scale = scaleOf(get("transform")) * (fraction(get("scale")) || 1) * (fraction(get("zoom")) || 1);
+  const isInline = layoutOf(style, { isItem: outer.isItem, layout: defaultLayout(el) }) === "inline";
+  const scale = (isInline ? 1 : scaleOf(get("transform")) * (fraction(get("scale")) || 1)) * (fraction(get("zoom")) || 1);
   if (scale !== 1) ink = { ...ink, scale: ink.scale * scale };
+  const scheme = declared(style.get("color-scheme"));
+  if (scheme !== undefined) ink = { ...ink, isDark: isOnlyDark(scheme) };
   ink = { ...ink, outlines: outlinesOf(style, ink) };
   const visibility = declared(style.get("visibility"));
   if (visibility !== undefined) ink = { ...ink, hiddenBy: /^(?:hidden|collapse)$/.test(visibility) ? because(style, "visibility") : null };
@@ -340,8 +430,6 @@ function inkOf(el: DomElement, style: Style, outer: Ink): Ink {
   if (el.namespace?.endsWith("/svg")) return paintSvg(ink, style);
   const isLink = el.tagName === "a" && el.attribs["href"] !== undefined;
   if (isLink) ink = { ...ink, text: outer.link, invisible: false };
-  const scheme = declared(style.get("color-scheme"));
-  if (scheme !== undefined) ink = { ...ink, isDark: isOnlyDark(scheme) };
   // Elements that browsers give a background.
   if (el.tagName === "mark") ink = { ...ink, text: BLACK, back: MARK_BACK, invisible: false };
   if (el.tagName === "dialog" || el.attribs["popover"] !== undefined) {
@@ -358,12 +446,12 @@ function inkOf(el: DomElement, style: Style, outer: Ink): Ink {
       outlines: [],
     };
   }
-  if (el.tagName === "body") ink = { ...ink, link: solid(legacyColor(el.attribs["link"])) ?? ink.link };
+  if (el.tagName === "body") ink = { ...ink, link: solid(legacyColor(el.attribs["link"]), ink.isDark) ?? ink.link };
 
   const background = style.get("background-color")?.value ?? legacyColor(el.attribs["bgcolor"]);
   const image = style.get("background-image")?.value ?? (el.attribs["background"] === undefined ? "" : "url(");
   if (/url\(|gradient\(|image|var\(/.test(image)) ink = { ...ink, back: null };
-  else if (background !== undefined && background !== "currentcolor") ink = { ...ink, back: paint(background, outer.back) };
+  else if (background !== undefined && background !== "currentcolor") ink = { ...ink, back: paint(background, outer.back, ink.isDark) };
 
   const fill = style.get("text-fill")?.value;
   const written = fill === undefined || fill === "currentcolor" ? style.get("color")?.value : fill;
@@ -371,7 +459,7 @@ function inkOf(el: DomElement, style: Style, outer: Ink): Ink {
   const text = written ?? legacyColor(attribute);
   if (text !== undefined && /^(?:inherit|unset|currentcolor)$/.test(text)) ink = { ...ink, text: outer.text, invisible: outer.invisible };
   else if (text !== undefined && !text.startsWith("revert")) {
-    const color = parseColor(text);
+    const color = parseColor(text, ink.isDark);
     // Transparent text over a background clipped to it is how gradient text is drawn.
     const isClipped = get("background-clip").includes("text");
     if (isClipped && color !== null && color[3] < MIN_OPACITY && ink.back !== null) return { ...ink, text: ink.back, back: outer.back };
@@ -386,7 +474,7 @@ function paintSvg(ink: Ink, style: Style): Ink {
   const [fill, opacity, stroke] = ["fill", "fill-opacity", "stroke"].map((name) => declared(style.get(name)));
   const hasStroke = stroke === undefined ? ink.hasStroke : stroke !== "none" && stroke !== "initial";
   if (fill === undefined && opacity === undefined) return { ...ink, hasStroke, invisible: ink.invisible && !hasStroke };
-  const color = fill === undefined ? null : parseColor(fill);
+  const color = fill === undefined ? null : parseColor(fill, ink.isDark);
   const isEmpty = fill === "none" || (color !== null && color[3] < MIN_OPACITY) || fraction(opacity ?? "1") < MIN_OPACITY;
   return { ...ink, hasStroke, invisible: isEmpty && !hasStroke };
 }
@@ -404,11 +492,11 @@ function outlinesOf(style: Style, outer: Ink): readonly Rgb[] {
     const { offsets = [], color } = readShadow(source.trim()) ?? {};
     if (offsets.every((offset) => Math.abs(toPixels(offset)) < MIN_OFFSET)) colors.push(color);
   }
-  return colors.map((color) => (color === undefined ? null : parseColor(color))).flatMap((color) => (color === null || color[3] < 0.5 ? [] : [[color[0], color[1], color[2]] as Rgb]));
+  return colors.map((color) => (color === undefined ? null : parseColor(color, outer.isDark))).flatMap((color) => (color === null || color[3] < 0.5 ? [] : [[color[0], color[1], color[2]] as Rgb]));
 }
 
-function solid(value: string | undefined): Rgb | null {
-  const color = value === undefined ? null : parseColor(value);
+function solid(value: string | undefined, isDark: boolean): Rgb | null {
+  const color = value === undefined ? null : parseColor(value, isDark);
   return color === null ? null : [color[0], color[1], color[2]];
 }
 
@@ -423,10 +511,10 @@ function declared(style: StyleValue | undefined): string | undefined {
   return style.value;
 }
 
-function paint(value: string, behind: Rgb | null): Rgb | null {
+function paint(value: string, behind: Rgb | null, isDark: boolean): Rgb | null {
   if (/^(?:none|initial|inherit|unset|revert|revert-layer|0 0|0)$/.test(value)) return behind;
   // A shorthand holds the color among other words.
-  const color = parseColor(value) ?? splitWords(value).slice(0, 12).map(parseColor).find((c) => c !== null) ?? null;
+  const color = parseColor(value, isDark) ?? splitWords(value).slice(0, 12).map((word) => parseColor(word, isDark)).find((c) => c !== null) ?? null;
   return color === null ? null : blend(color, behind);
 }
 

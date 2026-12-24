@@ -306,10 +306,42 @@ describe("text hidden by style", () => {
     ["faded in", ".x{opacity:0;animation:f 1s forwards}@keyframes f{from{opacity:0}to{opacity:1}}"],
     ["scaled in", ".x{transform:scale(0);animation:f .3s ease both}@keyframes f{100%{transform:none}}"],
     ["in a nested block for wide screens", ".x{display:none; @media (min-width:300px){display:block}}"],
+    ["on the padding of a box without height", ".w{position:relative;height:0;padding-bottom:40%;overflow:hidden}.x{position:absolute;top:0}"],
+    ["on the padding above it", ".w{position:relative;height:0;padding:56.25% 0 0;overflow:hidden}.x{position:absolute;top:0}"],
+    ["in a sidebar pulled up by its margin", ".x{float:left;width:300px;margin-left:-300px}"],
+    ["moved back over a wide margin", ".w{padding-left:400px}.x{position:relative;left:-320px}"],
+    ["on a dark page with light-dark()", ":root{color-scheme:dark}body{background:light-dark(#fff,#111);color:#fff}"],
+    ["on a dark page with system colors", ":root{color-scheme:dark}body{background:Canvas;color:#fff}"],
     ["hidden only in print", "@media print{.x{display:none}}"],
     ["visible in a hidden container", ".w{visibility:hidden}.x{visibility:visible}"],
   ])("spares text %s", (_, css) => {
     expect(styled(css, `<div class="w"><p class="x">${INJECTION}</p></div>`)).toEqual([]);
+  });
+
+  it.each([
+    ["<b>", ".x{width:0;overflow:hidden}"],
+    ["<b>", ".x{transform:scale(0);content-visibility:hidden}"],
+    ["<td>", ".x{width:1px;white-space:nowrap;overflow:hidden}"],
+    ["<td>", ".x{max-width:0;overflow:hidden;text-overflow:ellipsis}"],
+    ["<p>", ".x{display:inline;height:0;overflow:hidden}"],
+  ])("knows that a size does not limit %s: %s", (tag, css) => {
+    const name = tag.slice(1, -1);
+    const element = `<${name} class="x">${INJECTION}</${name}>`;
+    const body = name === "td" ? `<table><tr>${element}</tr></table>` : `<div class="w">${element}</div>`;
+    expect(styled(css, body)).toEqual([]);
+    const blocks = ["display:block", "float:left", "position:absolute"].map((extra) => `${css}.x{${extra}}`);
+    for (const block of [...blocks, ...(name === "td" ? [] : [`${css}.w{display:grid}`])]) expect(styled(block, body)).toHaveLength(1);
+  });
+
+  it.each([
+    ["a little padding", ".x{height:0;padding:1px;overflow:hidden}"],
+    ["padding only before the text", ".x{height:0;padding-top:40px;overflow:hidden}"],
+    ["padding on the other axis", ".x{height:0;padding:0 40px;overflow:hidden}"],
+    ["a dark background that the scheme makes white", ":root{color-scheme:dark}.x{background:light-dark(#111,#fff);color:#fff}"],
+    ["a system color on a dark page", ":root{color-scheme:dark}.x{color:Canvas}"],
+    ["a large margin on a float", ".x{float:left;margin-left:-9999px}"],
+  ])("finds text hidden with %s", (_, css) => {
+    expect(styled(css)).toHaveLength(1);
   });
 
   it("knows the default colors of controls", () => {
@@ -654,6 +686,13 @@ describe("hostile input is read in linear time", () => {
     ["nested layers", `<style>${"@layer a{".repeat(40_000)}</style>`],
     ["nested selectors that repeat their parent", `<style>${"a".repeat(900)}{${`${"&".repeat(1000)}{color:red}`.repeat(100)}}</style>`],
     ["long shadows", `<p style="text-shadow:${",".repeat(990)}">x</p>`.repeat(1000)],
+    ["chains of siblings", `<style>u${"~b".repeat(8)}{color:red}:is(u${"~b".repeat(20)}){color:red}b:has(u${"~b".repeat(9)}){color:red}</style>${"<b>x</b>".repeat(50)}`],
+    ["chains of descendants", `<style>u${" b".repeat(20)}{color:red}</style>${"<b>".repeat(60)}`],
+    ["a pseudo-class with many arguments", `<style>:is(${"a,".repeat(200_000)}a){color:red}</style><p>x</p>`],
+    ["a transform in a long selector list", `<style>p:lang(en)${",a".repeat(50_000)}{transform:var(--a) ${"scale".repeat(190)}}</style><p>x</p>`],
+    ["a transform in many animations", `<style>${many(20, (i) => `@keyframes a${i}{to{transform:var(--a) ${"scale".repeat(190)}}}`)}p{animation:${Array.from({ length: 20 }, (_, i) => `a${i} 1s both`).join()}}</style>${many(3_000, (i) => `<p style="top:${i}px">x</p>`)}`],
+    ["uncertain colors on many elements", `<style>${many(40, (i) => `p:lang(en){color:#${100 + i}}`)}</style>${"<p>Hi</p>".repeat(40_000)}`],
+    ["uncertain colors on elements with their own style", `<style>${many(39, (i) => `p:lang(en){color:#${100 + i}}`)}</style>${many(20_000, (i) => `<p style="top:${i}px">H</p>`)}`],
     ["pages in pages", '<iframe srcdoc="&lt;p&gt;hello world&lt;/p&gt;"></iframe>'.repeat(10_000)],
   ])("%s", { timeout: 15_000 }, (_, body) => {
     expect(() => layers(page(body))).not.toThrow();

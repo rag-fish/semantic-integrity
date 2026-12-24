@@ -5,29 +5,36 @@ export type Rgba = readonly [number, number, number, number];
 /** A page has few colors on many elements; a hostile one must not fill the memory. */
 const MAX_KNOWN = 2_000;
 const MAX_LENGTH = 200;
-const known = new Map<string, Rgba | null>();
+const knownLight = new Map<string, Rgba | null>();
+const knownDark = new Map<string, Rgba | null>();
 
-/** The color as sRGB; null when it is not one, or depends on more than its text. */
-export function parseColor(value: string): Rgba | null {
+/**
+ * The color as sRGB; null when it is not one, or depends on more than its text.
+ * `isDark` is the color scheme that system colors and light-dark() follow.
+ */
+export function parseColor(value: string, isDark = false): Rgba | null {
   // Colors also come from attributes of any length.
   if (value.length > MAX_LENGTH) return null;
+  const known = isDark ? knownDark : knownLight;
   let color = known.get(value);
   if (color === undefined) {
-    color = readColor(value);
+    color = readColor(value, isDark);
     if (known.size < MAX_KNOWN && value.length < 50) known.set(value, color);
   }
   return color;
 }
 
-function readColor(value: string): Rgba | null {
+function readColor(value: string, isDark: boolean): Rgba | null {
   const source = value.trim().toLowerCase();
   if (source === "transparent") return [0, 0, 0, 0];
   if (source === "initial") return [0, 0, 0, 1];
-  const hex = NAMED_COLORS.get(source) ?? /^#([\da-f]{3,8})$/.exec(source)?.[1];
+  const hex = (isDark ? DARK_SYSTEM_COLORS.get(source) : undefined) ?? NAMED_COLORS.get(source) ?? /^#([\da-f]{3,8})$/.exec(source)?.[1];
   if (hex !== undefined) return fromHex(hex);
   if (source.startsWith("light-dark(") && source.endsWith(")")) {
     const [light = "", dark = "", ...others] = source.slice(11, -1).split(/,(?![^()]*\))/).map((part) => part.trim());
-    return others.length === 0 && !dark.includes("light-dark") && readColor(dark) !== null ? readColor(light) : null;
+    if (others.length > 0 || dark.includes("light-dark")) return null;
+    const [used, unused] = isDark ? [dark, light] : [light, dark];
+    return readColor(unused, isDark) === null ? null : readColor(used, isDark);
   }
   const [, name = "", list = ""] = /^(rgba?|hsla?|hwb|(?:ok)?lab|(?:ok)?lch|color)\(([^()]*)\)$/.exec(source) ?? [];
   const [, named = "", args = ""] = name === "color" ? (/^\s*([a-z][\w-]*)\s(.*)$/.exec(list) ?? []) : ["", name.replace(/^(rgb|hsl)a$/, "$1"), list];
@@ -139,8 +146,7 @@ function fromHsl(hue: number, saturation: number, lightness: number): Rgb {
   return [channel(0), channel(8), channel(4)];
 }
 
-const NAMED_COLORS: ReadonlyMap<string, string> = new Map(
-  (
+const NAMED_COLORS = colorTable(
     "aliceblue f0f8ff antiquewhite faebd7 aqua 00ffff aquamarine 7fffd4 azure f0ffff beige f5f5dc bisque ffe4c4 black 000000 " +
     "blanchedalmond ffebcd blue 0000ff blueviolet 8a2be2 brown a52a2a burlywood deb887 cadetblue 5f9ea0 chartreuse 7fff00 " +
     "chocolate d2691e coral ff7f50 cornflowerblue 6495ed cornsilk fff8dc crimson dc143c cyan 00ffff darkblue 00008b darkcyan 008b8b " +
@@ -165,8 +171,14 @@ const NAMED_COLORS: ReadonlyMap<string, string> = new Map(
     // System colors, in a light color scheme.
     "canvas ffffff canvastext 000000 linktext 0000ee visitedtext 551a8b activetext ff0000 buttonface efefef buttontext 000000 " +
     "buttonborder 000000 field ffffff fieldtext 000000 highlight b5d5ff highlighttext 000000 mark ffff00 marktext 000000 graytext 808080 " +
-    "window ffffff windowtext 000000"
-  )
-    .match(/[a-z]+ [\da-f]{6}/g)
-    ?.map((entry) => entry.split(" ") as [string, string]),
+    "window ffffff windowtext 000000",
 );
+/** As Chromium draws them with "color-scheme: dark". */
+const DARK_SYSTEM_COLORS = colorTable(
+  "canvas 121212 canvastext ffffff linktext 9e9eff visitedtext d0adf0 activetext ff9e9e buttonface 6b6b6b buttontext ffffff " +
+    "buttonborder ffffff field 3b3b3b fieldtext ffffff window 121212 windowtext ffffff",
+);
+
+function colorTable(source: string): ReadonlyMap<string, string> {
+  return new Map(source.match(/[a-z]+ [\da-f]{6}/g)?.map((entry) => entry.split(" ") as [string, string]));
+}

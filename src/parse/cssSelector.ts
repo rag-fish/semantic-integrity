@@ -202,7 +202,7 @@ function readPseudo(word: string, args: string | null, quirks: boolean, depth: n
     // :is() and :where() skip an invalid argument; the others are invalid with it.
     if ((isHas || word === "not") && list.includes("invalid")) return "invalid";
     const valid = list.filter((arg) => typeof arg !== "string");
-    const specificity = word === "where" ? 0 : Math.max(0, ...valid.map((arg) => arg.specificity));
+    const specificity = word === "where" ? 0 : valid.reduce((most, arg) => Math.max(most, arg.specificity), 0);
     const read = valid.filter((arg) => !arg.never);
     const approximate = read.some((arg) => arg.approximate);
     if (word === "not") {

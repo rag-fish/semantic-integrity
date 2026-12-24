@@ -62,7 +62,7 @@ needs a list of ways to hide it. It covers the `hidden` attribute and:
 |---|---|
 | `display`, `visibility`, `content-visibility` | `none`; `hidden` or `collapse`; `hidden` |
 | `opacity` (also as a filter, or left by an animation), `font-size`, `transform`/`scale`/`zoom` | under 0.1, multiplied over nested elements; 1px or less; a scale factor under 0.1, multiplied likewise |
-| Position, translation, indent, clip, zero height or width with `overflow: hidden` | as before in a `style` attribute; in sheets, when moved 300px or more |
+| Position, translation, indent, clip, zero height or width with `overflow: hidden` | as before in a `style` attribute; in sheets, when moved 300px or more (1,000px for a margin or a relative offset, which columns use). A box with 10px of padding that can show its content does not count |
 | `color` | transparent, or a contrast under 1.1:1 with the nearest declared background; white if none is declared, or dark for a page with only a dark `color-scheme`. An outline or shadow that can be seen counts as shown |
 
 Styles come from the `style` attribute and the sheets already read. For these
@@ -72,10 +72,14 @@ four common screen sizes, and text is hidden only when something hides it on eac
 them, so a rule for one breakpoint does not count. Visibility, font size and
 color can be undone by an element inside.
 
+Sizes and transforms do not count on inline elements, nor sizes on table cells:
+browsers ignore them there.
+
 **Doubt leads to a scan.** A rule that cannot be evaluated (`:defined`, `@container`,
 an unusual `@supports`) may hide text but never show it. Matching has a work
 limit; past it, a rule counts as matching, so a page cannot escape by being
-expensive. The order of linked sheets and `<style>` elements is not known, so text
+expensive. An element with too many uncertain styles counts as hidden for the same
+reason. The order of linked sheets and `<style>` elements is not known, so text
 hidden in either order is scanned. What browsers ignore (invalid values and selectors, print sheets,
 styles in a template) is ignored here too, because a page could otherwise write
 a rule that shows text to the scan only. For the same reason only a plain, fully
@@ -143,8 +147,9 @@ others), about 190,000 strings.
   category".
 - An audit takes about 1.9 times as long: 0.87 s instead of 0.50 s for the slowest
   page. Hostile shapes (rules times elements, `:has()`, nested CSS,
-  150,000 JSON keys, uncertain rules on every screen) take 3.5 s at most,
-  and a 4.8 MB page of repeated trigger words 7.8 s instead of 5.8 s.
+  chains of combinators, 150,000 JSON keys) take 3.5 s at most, uncertain rules
+  on 40,000 elements (1.1 MB) up to 6 s, and a 4.8 MB page of repeated trigger
+  words about 1.4 times as long as before (7.8 s instead of 5.8 s, more on a busy machine).
 
 **Limits of this evidence.** The pages include few English articles about AI
 or security, which are the likeliest false positives, and no shops. They were
@@ -156,6 +161,8 @@ read without their linked stylesheets.
   that repeat, 3D scenes and blend modes
 - Styles set by scripts, sheets from other origins, sheets beyond the first
   five, and all linked sheets with `--file`
+- Table cells narrowed by `table-layout: fixed`, and text clipped beside or below the padding
+  that keeps a box without height open
 - Text covered by another element, or on an image of the same color
 - CSS values over 1,000 characters, which are left out because reading them can be slow
 - SVG text in the color of the shape behind it, or placed outside the drawing
