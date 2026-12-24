@@ -93,6 +93,8 @@ type Unit = { el: DomElement; label: string } & (
 interface Piece {
   label: string;
   text: string;
+  /** Without the text of <noscript> and the like. */
+  bareText: string;
 }
 
 class Collector {
@@ -232,9 +234,12 @@ class Collector {
     const endRun = () => {
       const [first, ...others] = run;
       if (first !== undefined && others.length > 0) {
-        const texts = run.map(({ text }) => text);
-        this.addJoined(first.label, texts);
-        this.addJoined(first.label, texts.map((text) => `${text} `));
+        const readings = [run.map(({ text }) => text)];
+        if (run.some(({ text, bareText }) => text !== bareText)) readings.push(run.map(({ bareText }) => bareText));
+        for (const texts of readings) {
+          this.addJoined(first.label, texts);
+          this.addJoined(first.label, texts.map((text) => `${text} `));
+        }
       }
       run = [];
     };
@@ -320,6 +325,8 @@ class Collector {
     // As the layers read it: with the text of <noscript> and the like in its place, and without less of what is hidden.
     this.add(label, this.textWithMarkup(el, (inner) => shown.has(inner)), undefined, undefined, true);
     this.add(label, this.textWithMarkup(el, (inner) => shown.has(inner) || (inner !== el && isOutOfText(inner))), undefined, undefined, true);
+    const isOutOfDrawing = (inner: DomElement) => inner !== el && (isOutOfText(inner) || hiding.has(inner) || (NEVER_DRAWN.has(inner.tagName) && !isRawMarkup(inner)));
+    this.add(label, this.textWithMarkup(el, (inner) => shown.has(inner) || isOutOfDrawing(inner)), undefined, undefined, true);
     return shownInside;
   }
 
@@ -404,6 +411,7 @@ class Collector {
       this.add(where, textOf(node, (inner) => inner !== node && (unseenInside.has(inner) || isCode(inner))), undefined, undefined, true);
     }
     this.add(where, this.textWithMarkup(root, () => false), undefined, undefined, true);
+    this.add(where, this.textWithMarkup(root, isOutOfText), undefined, undefined, true);
     this.readMarkup(root, new Set(), pageDepth + 1);
   }
 }
@@ -417,20 +425,25 @@ function htmlAnd(elements: DomElement[], root: DomNode): DomElement[] {
 function piecesOf({ el, label }: Unit, shownInside: ReadonlySet<DomElement>, textInMarkup: (html: string) => string): (DomElement | Piece)[] {
   const pieces: (DomElement | Piece)[] = [];
   let texts: string[] = [];
+  let bareTexts: string[] = [];
+  const add = (text: string) => {
+    texts.push(text);
+    bareTexts.push(text);
+  };
   const endPiece = () => {
-    if (texts.length > 0) pieces.push({ label, text: texts.join("") });
-    texts = [];
+    if (texts.length > 0) pieces.push({ label, text: texts.join(""), bareText: bareTexts.join("") });
+    [texts, bareTexts] = [[], []];
   };
   const stack: (DomNode | string)[] = [el];
   for (let node = stack.pop(); node !== undefined; node = stack.pop()) {
-    if (typeof node === "string") texts.push(node);
-    else if (node.type === "text") texts.push(node.data);
+    if (typeof node === "string") add(node);
+    else if (node.type === "text") add(node.data);
     else if (isElement(node) && shownInside.has(node)) {
       endPiece();
       pieces.push(node);
     } else if (isElement(node)) {
       const edge = edgeOf(node);
-      if (edge !== "") texts.push(edge);
+      if (edge !== "") add(edge);
       if (edge !== "") stack.push(edge);
       if (isRawMarkup(node)) texts.push(textInMarkup(rawText(node)));
       else if (!isCode(node)) pushChildren(stack, node);
@@ -448,7 +461,7 @@ function isRawMarkup(node: unknown): boolean {
   return node !== null && isElement(node as DomNode) && RAW_MARKUP.has((node as DomElement).tagName) && !(node as DomElement).namespace?.endsWith("/svg") && !(node as DomElement).namespace?.endsWith("/MathML");
 }
 
-/** Hidden for a reason of its own, or never drawn: it can stand in the middle of a phrase. */
+/** Hidden for a reason of its own: it can stand in the middle of a phrase. */
 function isOutOfText(el: DomElement): boolean {
   return el.tagName === "template" || !["aria-hidden", null].includes(hiddenKind(el.attribs, undefined));
 }
