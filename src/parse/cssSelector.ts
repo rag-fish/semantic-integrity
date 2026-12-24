@@ -63,13 +63,10 @@ const STATE =
   /^(?:host|host-context|hover|focus|focus-within|focus-visible|active|visited|target|target-within|fullscreen|-webkit-full-screen|modal|popover-open|user-invalid|user-valid|autofill|-webkit-autofill|picture-in-picture)$/;
 /** cheerio agrees with browsers on these. */
 const EVALUATED = /^(?:root|empty|(?:first|last|only)-(?:child|of-type)|nth-(?:last-)?(?:child|of-type)|checked|disabled|required|link|any-link)$/;
-/**
- * cheerio walks the page for these, which can take quadratic time. Not covered:
- * an option that is selected because it is the first.
- */
+/** cheerio walks the page for these, which can take quadratic time. The option selected for being the first is not found. */
 const SPELLED_OUT: ReadonlyMap<string, string> = new Map([
   ["checked", ":is(input[type=radio i][checked],input[type=checkbox i][checked],option[selected])"],
-  ["disabled", ":is(button,input,select,textarea,optgroup,option,fieldset)[disabled]"],
+  ["disabled", ":is(:is(button,input,select,textarea,optgroup,option,fieldset)[disabled],optgroup[disabled] > option)"],
 ]);
 /** Valid, but not evaluated here. */
 const NOT_EVALUATED =
@@ -175,7 +172,7 @@ export function readSelector(source: string, quirks: boolean, depth = 0): ReadSe
         never = true;
         continue;
       }
-      const pseudo = readPseudo(word, args, quirks, depth);
+      const pseudo = word === "checked" && tag === "option" ? readPseudo("default", args, quirks, depth) : readPseudo(word, args, quirks, depth);
       if (pseudo === "invalid") return "invalid";
       approximate ||= pseudo.approximate;
       specificity += pseudo.specificity;

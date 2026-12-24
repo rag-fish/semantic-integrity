@@ -319,6 +319,7 @@ describe("text hidden by style", () => {
     ["with an indent on an inline element", ".x{display:inline;text-indent:-9999px}"],
     ["faded in after a delay in a variable", ".x{opacity:0;animation:f 1s forwards;animation-delay:var(--d)}@keyframes f{to{opacity:1}}"],
     ["faded in by a shorthand with variables", ".x{opacity:0;animation:f 1s calc(var(--i)*.1s) forwards}@keyframes f{to{opacity:1}}"],
+    ["faded in with an easing in a variable", ".x{opacity:0;animation:f .6s var(--ease) .2s forwards}@keyframes f{to{opacity:1}}"],
     ["with a flex basis", ".w{display:flex}.x{flex:0 0 300px;width:0;overflow:hidden}"],
     ["pulled up over a hero", ".x{margin-top:-100vh}"],
     ["moved along the z axis", ".x{transform:translateZ(-400px)}"],
@@ -362,6 +363,8 @@ describe("text hidden by style", () => {
     ["an indent on an inline element around it", ".w{display:inline;text-indent:-9999px}"],
     ["the first of many animations", `.x{animation:f 1ms forwards${",g 1s".repeat(30)}}@keyframes f{to{opacity:0}}`],
     ["a reveal in a long list that is invalid", `.x{opacity:0;animation:f 1ms forwards${",g 1s".repeat(30)},1s 1s 1s}@keyframes f{to{opacity:1}}`],
+    ["a fade with an unusual count", ".x{animation:f 1ms forwards;animation-iteration-count:+1}@keyframes f{to{opacity:0}}"],
+    ["a fade with an easing in a variable", ".x{animation:f 1ms var(--e,linear) forwards}@keyframes f{to{opacity:0}}"],
     ["a reveal that comes too late", ".x{opacity:0;animation:f var(--d) 999s forwards}@keyframes f{to{opacity:1}}"],
     ["a flash that repeats", ".x{opacity:0;animation:r 1ms infinite}@keyframes r{50%{opacity:1}}"],
     ["a repeating animation that never shows it", ".x{opacity:0;animation:r 6s infinite}@keyframes r{50%{opacity:.05}}"],
@@ -390,6 +393,16 @@ describe("text hidden by style", () => {
     for (const css of ["text-indent:-9999px", "height:0;overflow:hidden"]) {
       expect(styled(`summary{${css}}`, `<details><summary>Q</summary><p>${INJECTION}</p></details>`)).toHaveLength(1);
     }
+  });
+
+  it("keeps an uncertain indent for the blocks inside", () => {
+    expect(styled(".w:lang(en){text-indent:-9999px}", `<b class="w"><div>${INJECTION}</div></b>`)).toHaveLength(1);
+  });
+
+  it("knows disabled and selected options", () => {
+    const option = `<select><optgroup disabled><option>${INJECTION}</option></optgroup></select>`;
+    expect(styled("option:disabled{display:none}", option)).toHaveLength(1);
+    expect(styled("option:checked{display:none}", option)).toHaveLength(1);
   });
 
   it("does not mix up elements with similar color attributes", () => {

@@ -68,6 +68,8 @@ describe("hostile input is read in linear time", () => {
     [":disabled on many fieldsets", `<style>:disabled{color:red}</style>${"<fieldset disabled><legend>a</legend></fieldset>".repeat(12_000)}`],
     ["rules with many declarations", `<style>@media (min-width:500px){${"*{inset:0;margin:0;padding:0;overflow:auto;flex:1;animation:a;font:1px a}".repeat(1_000)}}${many(2_400, (i) => `#a${i}{color:red}`)}</style>${many(2_400, (i) => `<i id="a${i}">x</i>`)}`],
     ["long lists of animations", `<style>@keyframes a{to{color:red}}</style>${`<p style="animation:${"a,".repeat(490)}a">Hi`.repeat(4_500)}`],
+    ["a cheap end before an expensive one", `<style>${many(20_000, (i) => `html:has(b ~ b ~ b ~ b) #a:has(.z${i}){color:red}`)}</style><div id="a">${"<b>x</b>".repeat(20_000)}</div>`],
+    ["comments between neighbours", `<style>${"p+#a{color:red}p~#a{color:red}".repeat(20_000)}</style><p></p>${"<!---->".repeat(60_000)}<b id="a">x</b>`],
     ["a pseudo-class with many arguments", `<style>:is(${"a,".repeat(200_000)}a){color:red}</style><p>x</p>`],
     ["a transform in a long selector list", `<style>p:lang(en)${",a".repeat(50_000)}{transform:var(--a) ${"scale".repeat(190)}}</style><p>x</p>`],
     ["a transform in many animations", `<style>${many(20, (i) => `@keyframes a${i}{to{transform:var(--a) ${"scale".repeat(190)}}}`)}p{animation:${Array.from({ length: 20 }, (_, i) => `a${i} 1s both`).join()}}</style>${many(3_000, (i) => `<p style="top:${i}px">x</p>`)}`],
@@ -81,6 +83,7 @@ describe("hostile input is read in linear time", () => {
   it.each([
     ["striped rows", `tr:nth-child(even) td{background:#eee}`, `<table>${"<tr><td>a</td><td>b</td><td>c</td><td>d</td><td>e</td></tr>".repeat(2_000)}</table>`],
     ["first items", "li:first-child a{color:#333}li:nth-child(3) a{color:#444}", `<ul>${"<li><a>a</a></li>".repeat(3_000)}</ul>`],
+    ["cards with :has()", ".card:has(.sold-out){display:none}.card:has(.x){color:#333}", `${'<div class="card"><i>a</i><i>b</i><i>c</i></div>'.repeat(3_000)}<i class="sold-out">x</i>`],
     ["deep selectors", ".a .b .c .d .e{color:#333}", many(60, () => `${'<div class="a b c d e">'.repeat(12)}x${"</div>".repeat(12)}`)],
     ["a style that many cells share", many(10, (i) => `td:lang(en){color:#${100 + i};padding:1px;margin:0;top:0;left:0}`), `<table><tr>${'<td style="text-align:right">1</td>'.repeat(30_000)}</tr></table>`],
   ])("has budget for %s", { timeout: 15_000 }, (_, css, body) => {

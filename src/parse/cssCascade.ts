@@ -284,7 +284,10 @@ function longhand(property: string, name: string, value: string): string | null 
   if (property.endsWith("animation") && !GLOBAL_KEYWORD.test(value)) return animationPart(name, value) ?? (SUBSTITUTED.test(value) ? value : null);
   const isPlain = (part: string) => (PLAIN[name] ?? NEVER).test(part);
   if (SUBSTITUTED.test(value) || GLOBAL_KEYWORD.test(value)) return value;
-  if (property.startsWith("animation-")) return isPlain(value) ? firstAnimations(value) : null;
+  if (property.startsWith("animation-")) {
+    if (!isPlain(value)) return null;
+    return name === "animation-name" ? firstAnimations(value) : plainNumbers(firstAnimations(value));
+  }
   if (property === "font") return plainNumbers(FONT.exec(value)?.[1] ?? null);
   if (property === "flex-flow") return /^(?:(?:row|column|wrap|nowrap)(?:-reverse)? ?){1,2}$/.test(value) ? (/(?:row|column)(?:-reverse)?/.exec(value)?.[0] ?? "row") : null;
   if (property === "flex") {
@@ -382,6 +385,7 @@ function readAnimations(value: string): ReadonlyMap<string, string>[] | null {
   const hasVariable = SUBSTITUTED.test(value);
   for (const source of splitCss(value, ",")) {
     const found = new Map<string, string>();
+    const variables: string[] = [];
     for (const word of source.match(/[\w-]+\((?:[^()]|\([^()]*\))*\)|"[^"]*"|\S+/g) ?? []) {
       const lower = word.toLowerCase();
       const fits = (part: string) => !found.has(part) && (PLAIN[part] ?? NEVER).test(lower);
@@ -389,10 +393,15 @@ function readAnimations(value: string): ReadonlyMap<string, string>[] | null {
       else {
         const part = ["animation-duration", "animation-delay", "animation-iteration-count", "animation-direction", "animation-fill-mode", "animation-play-state"].find(fits);
         if (part !== undefined) found.set(part, lower);
-        else if (hasVariable && /^(?:var|env|calc)\(/.test(lower)) found.set(found.has("animation-duration") ? "animation-delay" : "animation-duration", lower);
+        else if (hasVariable && /^(?:var|env|calc)\(/.test(lower)) variables.push(lower);
         else if (!found.has("animation-name") && PLAIN["animation-name"]?.test(word)) found.set("animation-name", word);
         else return null;
       }
+    }
+    // A variable stands for a time that is missing, unless it looks like an easing.
+    for (const variable of variables) {
+      const part = ["animation-duration", "animation-delay"].find((time) => !found.has(time));
+      if (part !== undefined && !/eas|linear|bezier|step|curve|timing/.test(variable)) found.set(part, variable);
     }
     if (found.size === 0) return null;
     parts.push(found);
@@ -982,7 +991,7 @@ function matchRules($: cheerio.CheerioAPI, elements: DomElement[], rules: StyleR
     const limit = Math.min(budget, RULE_BUDGET);
     const { matched, cost } = limit <= 0 ? { matched: null, cost: 0 } : simple ? { matched: candidates, cost: candidates.length } : matchSelector($, parts, candidates, page, limit);
     // One expensive rule must not use up the budget of the others.
-    budget -= matched === null ? Math.min(cost, candidates.length) : cost;
+    budget -= matched === null ? cost + candidates.length : cost;
     if (matched !== null && !(isMisread && !simple)) {
       for (const el of matched) add(el, rule);
       continue;
@@ -1012,7 +1021,7 @@ function filterBySelector($: cheerio.CheerioAPI, candidates: readonly DomElement
 
 /**
  * The candidates that match a selector; null when it takes more than `limit`
- * element tests or cannot be read. cheerio tries every way to pick the elements
+ * element tests or cannot be read. `cost` is for the tests that ran. cheerio tries every way to pick the elements
  * between the ends of "a b c d", which grows exponentially. This tests each
  * compound once per element: from the right for the elements that could take
  * part, then from the left for those that really do.
@@ -1024,37 +1033,38 @@ function matchSelector($: cheerio.CheerioAPI, parts: readonly string[], candidat
   let reached = candidates;
   for (let index = parts.length - 1; index >= 0; index -= 2) {
     const compound = parts[index] ?? "*";
-    cost += compound === "*" ? reached.length * COUNT_COST : matchCost(compound, reached, page, limit - cost);
-    if (cost > limit) return { matched: null, cost };
+    const next = compound === "*" ? reached.length * COUNT_COST : matchCost(compound, reached, page, limit - cost);
+    if (cost + next > limit) return { matched: null, cost };
+    cost += next;
     const passed = compound === "*" ? reached : filterBySelector($, reached, compound);
     if (passed === null || passed.length === 0) return { matched: passed, cost };
     const combinator = index > 0 ? (parts[index - 1] ?? " ").trim() : "";
     levels.push({ combinator, passed });
-    if (index > 0) reached = reachable(passed, combinator);
+    if (index > 0) reached = reachable(passed, combinator, page);
   }
   let matched = levels.pop()?.passed ?? [];
   for (const { combinator, passed } of levels.reverse()) {
-    const follows = followers(new Set(matched), combinator);
+    const follows = followers(new Set(matched), combinator, page);
     matched = passed.filter(follows);
   }
   return { matched, cost };
 }
 
 /** The elements that a combinator leads to from any of these, to the left. */
-function reachable(elements: DomElement[], combinator: string): DomElement[] {
+function reachable(elements: DomElement[], combinator: string, page: PageSize): DomElement[] {
   const reached = new Set<DomElement>();
   for (const el of elements) {
     // What lies beyond an element that is known already is known, too.
-    for (let next = stepLeft(el, combinator); next !== null && !reached.has(next); next = combinator === "" || combinator === "~" ? stepLeft(next, combinator) : null) reached.add(next);
+    for (let next = stepLeft(el, combinator, page); next !== null && !reached.has(next); next = combinator === "" || combinator === "~" ? stepLeft(next, combinator, page) : null) reached.add(next);
   }
   return [...reached];
 }
 
 /** Tells whether a combinator leads from an element to one of `targets`. */
-function followers(targets: ReadonlySet<DomElement>, combinator: string): (el: DomElement) => boolean {
+function followers(targets: ReadonlySet<DomElement>, combinator: string, page: PageSize): (el: DomElement) => boolean {
   if (combinator === ">" || combinator === "+") {
     return (el) => {
-      const next = stepLeft(el, combinator);
+      const next = stepLeft(el, combinator, page);
       return next !== null && targets.has(next);
     };
   }
@@ -1070,7 +1080,7 @@ function followers(targets: ReadonlySet<DomElement>, combinator: string): (el: D
         break;
       }
       passed.push(at);
-      at = stepLeft(at, combinator);
+      at = stepLeft(at, combinator, page);
       if (at !== null && targets.has(at)) {
         result = true;
         break;
@@ -1082,11 +1092,9 @@ function followers(targets: ReadonlySet<DomElement>, combinator: string): (el: D
 }
 
 /** The parent, or for "+" and "~" the element before. */
-function stepLeft(el: DomElement, combinator: string): DomElement | null {
+function stepLeft(el: DomElement, combinator: string, page: PageSize): DomElement | null {
   if (combinator === "" || combinator === ">") return el.parent !== null && isElement(el.parent) ? el.parent : null;
-  let before = el.prev;
-  while (before !== null && !isElement(before)) before = before.prev;
-  return before;
+  return page.before.get(el) ?? null;
 }
 
 /** Where an element stands: how far a selector may walk from it. */
@@ -1123,6 +1131,10 @@ function placesOf(elements: DomElement[]): Map<unknown, Place> {
 interface PageSize {
   elements: number;
   places: Map<unknown, Place>;
+  /** The element before each one that has one. */
+  before: Map<DomElement, DomElement>;
+  /** Elements in each one, itself included. */
+  sizes: Map<unknown, number>;
   /** The length of the longest value of an attribute, or of any for an escaped name; 0 when all are short. */
   longest: (attribute: string) => number;
   /** The most text and comments in a row, which some tests pass one by one. */
@@ -1143,6 +1155,19 @@ function pageSizeOf(elements: DomElement[]): PageSize {
   for (const { attribs } of elements) {
     for (const [name, value] of Object.entries(attribs)) if (value.length > (lengths.get(name) ?? SHORT_ATTRIBUTE)) lengths.set(name, value.length);
   }
+  const before = new Map<DomElement, DomElement>();
+  const last = new Map<unknown, DomElement>();
+  for (const el of elements) {
+    const previous = last.get(el.parent);
+    if (previous !== undefined) before.set(el, previous);
+    last.set(el.parent, el);
+  }
+  const sizes = new Map<unknown, number>();
+  for (const el of [...elements].reverse()) {
+    const size = (sizes.get(el) ?? 0) + 1;
+    sizes.set(el, size);
+    sizes.set(el.parent, (sizes.get(el.parent) ?? 0) + size);
+  }
   let gap = 0;
   for (const el of elements) {
     let run = 0;
@@ -1151,18 +1176,21 @@ function pageSizeOf(elements: DomElement[]): PageSize {
       gap = Math.max(gap, run);
     }
   }
-  return { elements: elements.length, places, gap, longest: (name) => (name.includes(ESCAPED) ? [...lengths.values()].reduce((most, length) => Math.max(most, length), 0) : (lengths.get(name) ?? 0)), worst: { ...worst, mostSiblings: worst.siblings } };
+  return { elements: elements.length, places, before, sizes, gap, longest: (name) => (name.includes(ESCAPED) ? [...lengths.values()].reduce((most, length) => Math.max(most, length), 0) : (lengths.get(name) ?? 0)), worst: { ...worst, mostSiblings: worst.siblings } };
 }
 
 /** Upper bound for the elements a selector visits, stopping once it passes the budget. */
 function matchCost(selector: string, candidates: DomElement[], page: PageSize, budget: number): number {
   const walks = readWalks(selector, page);
   const known = new Map<Place, number>();
+  // :has() reads what is inside the element, or beside it.
+  const hasInside = selector.includes(":has(");
+  const readsBeside = hasInside && /:has\([^)]*[+~]/.test(selector);
   let cost = 0;
   for (const el of candidates) {
     const place = page.places.get(el) ?? page.worst;
-    let visits = known.get(place);
-    if (visits === undefined) known.set(place, (visits = visitsOf(walks, place, page, budget)));
+    let visits = hasInside ? undefined : known.get(place);
+    if (visits === undefined) known.set(place, (visits = visitsOf(walks, place, page, budget, page.sizes.get(readsBeside ? el.parent : el))));
     cost += visits;
     if (cost > budget) break;
   }
@@ -1232,7 +1260,7 @@ function readWalks(text: string, { longest, gap }: PageSize): Walks {
   return root;
 }
 
-function visitsOf({ up, runs, searches, inner }: Walks, place: Place, page: PageSize, limit: number): number {
+function visitsOf({ up, runs, searches, inner }: Walks, place: Place, page: PageSize, limit: number, inside = page.elements): number {
   let beside = 1;
   let counts = 0;
   const [last, ...others] = [...runs].reverse();
@@ -1246,7 +1274,7 @@ function visitsOf({ up, runs, searches, inner }: Walks, place: Place, page: Page
   let tests = 1 + searches;
   for (const { walks, isHas } of inner) {
     if (visits * tests > limit) break;
-    tests += isHas ? visitsOf(walks, page.worst, page, limit) * page.elements : visitsOf(walks, place, page, limit);
+    tests += isHas ? visitsOf(walks, page.worst, page, limit) * inside : visitsOf(walks, place, page, limit, inside);
   }
   // The last step up reaches each element around it once for every way to get there.
   const counted = own * place.siblings * (last?.counts ?? 0) + own * beside * choices(place.depth, up - 1, limit) * place.allSiblings * counts;

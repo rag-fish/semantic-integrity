@@ -87,6 +87,9 @@ export function judgeStyles(elements: DomElement[], { stylesOf, animations }: St
     const around = outer ?? (isDark || styles.some(asksForDark) ? DARK_PAGE_INK : PAGE_INK);
     const possible = styles.map((style) => inkOf(el, style, around));
     let ink = possible.find(isUnseen) ?? possible[0] ?? PAGE_INK;
+    // An indent that shows only in the blocks inside.
+    const indented = ink.indentsBlocks === null ? possible.find(({ indentsBlocks }) => indentsBlocks !== null) : undefined;
+    if (indented !== undefined) ink = { ...ink, indentsBlocks: indented.indentsBlocks };
     if (opened.has(el)) ink = { ...ink, hiddenBy: null, boxHiddenBy: null, indentedBy: null, indentsBlocks: null, opacity: 1, scale: 1 };
     else if (ink.boxHiddenBy === null && reason !== null) ink = { ...ink, boxHiddenBy: reason };
     return { reason, ink, isInvisible: ink.indentedBy !== null || ink.hiddenBy !== null && styles.some((style) => /^(?:hidden|collapse)$/.test(style.get("visibility")?.value ?? "")) };
