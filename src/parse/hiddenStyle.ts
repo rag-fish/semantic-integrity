@@ -14,6 +14,8 @@ export interface HiddenByStyle {
   kind: StyleKind;
   /** The CSS selector that hides the element; null for its own style attribute. */
   selector: string | null;
+  /** A box without a size hides what it clips: everything in it, or not the placed elements. */
+  clips?: "flow" | "placed";
 }
 
 export interface StyleVerdicts {
@@ -39,6 +41,8 @@ const MIN_OFFSET = 300;
 const MIN_FLOW_OFFSET = 1_000;
 /** Pixels between the page and a box in the flow that ends to the left of it. */
 const MIN_GAP = 500;
+/** Pixels of a wide box that count as in view with it, as in a carousel. */
+const MAX_BOX = 3_000;
 /** A box without a height or a width shows its content on this much padding. */
 const MIN_PADDING = 10;
 /** Uncertain styles judged, before elements that have some count as hidden. */
@@ -65,10 +69,11 @@ export function judgeStyles(elements: DomElement[], { stylesOf, animations }: St
       return verdict;
     };
   };
+  const animated: AnimatedValues = new Map();
   const settledStyles = new Map<readonly Style[], readonly Style[]>();
   const settled = (styles: readonly Style[]) => {
     if (animations.size === 0) return styles;
-    const known = settledStyles.get(styles) ?? styles.map((style) => settle(style, animations));
+    const known = settledStyles.get(styles) ?? styles.map((style) => settle(style, animations, animated));
     settledStyles.set(styles, known);
     return known;
   };
@@ -78,13 +83,16 @@ export function judgeStyles(elements: DomElement[], { stylesOf, animations }: St
     budget -= written.length - 1;
     const styles = budget < 0 && written.length > 1 ? UNREAD_STYLES : settled(written);
     const box = { flex: outer?.flex ?? null, isItem: outer?.isItem ?? false, isField: el.tagName === "input" || el.tagName === "textarea", layout: defaultLayout(el) };
-    const reason = firstOf(styles, verdictIn(box));
+    const verdictOf = verdictIn(box);
+    const isWhole = (verdict: HiddenByStyle | null) => (verdict?.clips === undefined ? verdict : null);
+    const reason = firstOf(styles, (style) => isWhole(verdictOf(style))) ?? firstOf(styles, verdictOf);
     const around = outer ?? (isDark || styles.some(asksForDark) ? DARK_PAGE_INK : PAGE_INK);
     const possible = styles.map((style) => inkOf(el, style, around));
     let ink = possible.find(isUnseen) ?? possible[0] ?? PAGE_INK;
-    if (opened.has(el)) ink = { ...ink, hiddenBy: null, boxHiddenBy: null, opacity: 1, scale: 1 };
+    if (opened.has(el)) ink = { ...ink, hiddenBy: null, boxHiddenBy: null, indentedBy: null, clippedBy: null, opacity: 1, scale: 1 };
+    else if (reason?.clips !== undefined) ink = { ...ink, clippedBy: reason };
     else if (ink.boxHiddenBy === null && reason !== null) ink = { ...ink, boxHiddenBy: reason };
-    return { reason, ink, isInvisible: ink.hiddenBy !== null && styles.some((style) => /^(?:hidden|collapse)$/.test(style.get("visibility")?.value ?? "")) };
+    return { reason: isWhole(reason), ink, isInvisible: ink.hiddenBy !== null && styles.some((style) => /^(?:hidden|collapse)$/.test(style.get("visibility")?.value ?? "")) };
   };
   /** By styles, by the ink around the element, by kind of element. */
   const judged = new Map<readonly Style[], Map<Ink | null, Map<string, ScreenVerdict>>>();
@@ -108,7 +116,7 @@ export function judgeStyles(elements: DomElement[], { stylesOf, animations }: St
     if (first !== undefined && screens.every(({ reason }) => reason !== null)) hidden.set(el, first.reason ?? UNKNOWN_REASON);
     inksOf.set(el, screens.map(({ ink }) => ink));
     if (screens.every(({ ink }) => isUnseen(ink))) {
-      textHidden.set(el, first?.ink.hiddenBy ?? first?.ink.tinyBy ?? first?.ink.boxHiddenBy ?? UNKNOWN_REASON);
+      textHidden.set(el, first?.ink.hiddenBy ?? first?.ink.clippedBy ?? first?.ink.indentedBy ?? first?.ink.tinyBy ?? first?.ink.boxHiddenBy ?? UNKNOWN_REASON);
       if (screens.every(({ isInvisible }) => isInvisible)) invisible.add(el);
     }
   }
@@ -215,7 +223,7 @@ function hiddenReason(style: Style, box: Box): HiddenByStyle | null {
 
   // A flex item or a minimum gives the box another size than the one written.
   const canGrow = (name: string) => {
-    if (name === flex && Number(get("flex-grow")) > 0) return true;
+    if (name === flex && (Number(get("flex-grow")) > 0 || paddingSize(get("flex-basis")) >= MIN_PADDING)) return true;
     const least = get(name.endsWith("width") ? "min-width" : "min-height");
     return least !== "" && !/^(?:0(?![.\d])|1px$|0?\.\d+px$|auto$|none$|initial$|unset$)/.test(least);
   };
@@ -227,51 +235,73 @@ function hiddenReason(style: Style, box: Box): HiddenByStyle | null {
   };
   const sizes = layout === "block" ? ["height", "max-height", "width", "max-width"] : [];
   const collapsed = sizes.find((name) => !canGrow(name) && !showsPadding(name) && /^(?:0(?:\.0+)?(?:[a-z]+|%)?|(?:0\.\d+|1)px)$/.test(get(name)));
-  if (collapsed !== undefined && (isField || /hidden|clip|auto|scroll/.test(`${get("overflow-x")} ${get("overflow-y")}`))) return because(style, collapsed);
+  if (collapsed !== undefined && (isField || /hidden|clip|auto|scroll/.test(`${get("overflow-x")} ${get("overflow-y")}`))) {
+    return { ...because(style, collapsed), clips: isPositioned || get("transform") !== "" ? "placed" : "flow" };
+  }
 
   const least = isPlaced ? MIN_OFFSET : MIN_FLOW_OFFSET;
-  const moved = ["left", "top", "right", "bottom"].find((name) => isPositioned && (isFarAway(get(name), least) || (name === "left" && endsLeftOf(style, name))));
+  // "left: -9999px; right: -9999px; margin: 0 auto" centers a box, too.
+  const isBetween = isPlaced && get("margin-left") === "auto" && toPixels(get("width")) > 0 && toPixels(get("left")) === toPixels(get("right"));
+  const moved = (isBetween ? ["top", "bottom"] : ["left", "top", "right", "bottom"]).find((name) => isPositioned && isMovedAway(style, name, least));
   if (moved !== undefined) return because(style, moved, "offscreen");
   // Above the window, where nobody can scroll.
   if (get("position") === "fixed" && toPixels(get("bottom")) > 3_000) return because(style, "bottom", "offscreen");
-  // Inherited by the blocks inside.
-  if (isFarAway(get("text-indent"))) return because(style, "text-indent", "offscreen");
   // "left: 50%; margin-left: -400px" centers a wide element.
   const isCentered = isPositioned && /^(?:[3-6]\d|70)(?:\.\d+)?%$/.test(get("left")) && isOnScreen(style);
-  if (!isCentered && (isFarAway(get("margin-left"), least) || endsLeftOf(style, "margin-left"))) return because(style, "margin-left", "offscreen");
+  if (!isCentered && isMovedAway(style, "margin-left", least)) return because(style, "margin-left", "offscreen");
   // Pulling a section over the one before it is ordinary layout, up to a point.
   if (isInline) return null;
-  if (/^-\d{4}/.test(get("margin-top")) && isFarAway(get("margin-top"))) return because(style, "margin-top", "offscreen");
-  if (get("translate").split(" ").some((offset) => isFarAway(offset))) return because(style, "translate", "offscreen");
-  const shifts = transformParts(get("transform")).flatMap(([name, list]) => (/^translate(?:x|y|3d)?$/.test(name) ? list.split(/[ ,]+/).slice(0, 2) : []));
-  return shifts.some((offset) => isFarAway(offset)) ? because(style, "transform", "offscreen") : null;
+  if (isMovedAway(style, "margin-top", MIN_FLOW_OFFSET)) return because(style, "margin-top", "offscreen");
+  if (get("translate").split(" ").some((offset, axis) => isShiftedAway(style, offset, axis))) return because(style, "translate", "offscreen");
+  return shiftsOf(get("transform")).some(([offset, axis]) => isShiftedAway(style, offset, axis)) ? because(style, "transform", "offscreen") : null;
 }
 
+/** Values that animations give, by the declarations that start them. */
+type AnimatedValues = Map<string, ReadonlyMap<string, string>>;
+
 /** The style that stays once the animations that run soon after the page loads are over, as reveal effects do. */
-function settle(style: Style, animations: Styles["animations"]): Style {
+function settle(style: Style, animations: Styles["animations"], known: AnimatedValues): Style {
   if (!style.has("animation-name")) return style;
-  const lists = new Map(Object.entries(ANIMATION_DEFAULTS).map(([name, initial]) => [name, (style.get(name)?.value ?? initial).split(",").map((item) => item.trim())]));
+  const parts = Object.entries(ANIMATION_DEFAULTS).map(([name, initial]): [string, string] => [name, style.get(name)?.value ?? initial]);
+  const key = JSON.stringify(parts);
+  const values = known.get(key) ?? animatedValues(new Map(parts.map(([name, list]) => [name, list.split(",").map((item) => item.trim())])), animations);
+  known.set(key, values);
+  if (values.size === 0) return style;
   const settled = new Map(style);
   const selector = style.get("animation-name")?.selector ?? null;
+  for (const [property, value] of values) {
+    // An important declaration wins over animations.
+    if (style.get(property)?.important !== true) settled.set(property, { value, important: false, selector });
+  }
+  return settled;
+}
+
+function animatedValues(lists: ReadonlyMap<string, string[]>, animations: Styles["animations"]): ReadonlyMap<string, string> {
+  const result = new Map<string, string>();
   for (const [index, name] of (lists.get("animation-name") ?? []).slice(0, 20).entries()) {
     const at = (part: string) => {
       const values = lists.get(`animation-${part}`) ?? [];
       return (values[index % values.length] ?? "").toLowerCase();
     };
-    const end = animations.get(name.replace(/["']/g, ""));
-    const plays = /^(?:forwards|both)$/.test(at("fill-mode")) && at("direction") === "normal" && at("play-state") === "running";
-    const count = at("iteration-count");
-    if (end === undefined || !plays || !/^[1-9]\d*$/.test(count) || !/^(?:auto|(?:scroll|view)\()/.test(at("timeline"))) continue;
-    const seconds = toSeconds(at("delay")) + toSeconds(at("duration")) * Number(count);
-    for (const [property, value] of end) {
-      const isInTime = seconds <= (mayHide(property, value) ? MAX_FADE : MAX_REVEAL);
-      // An important declaration wins over animations, and an element that is not displayed runs none.
-      const isFixed = style.get(property)?.important === true || (property === "display" && value !== "none") || property === "content-visibility";
-      if (isInTime && !isFixed) settled.set(property, { value, important: false, selector });
+    const animation = animations.get(name.replace(/["']/g, ""));
+    if (animation === undefined || at("play-state") !== "running" || !/^(?:auto|(?:scroll|view)\()/.test(at("timeline"))) continue;
+    const [delay, duration, count] = [toSeconds(at("delay")), toSeconds(at("duration")), at("iteration-count")];
+    // One that repeats shows its text again and again, as in rotating quotes.
+    const repeats = count === "infinite" && duration >= MIN_CYCLE && duration <= MAX_CYCLE && delay <= MAX_REVEAL;
+    const stays = /^(?:forwards|both)$/.test(at("fill-mode")) && at("direction") === "normal" && /^[1-9]\d*$/.test(count);
+    if (!repeats && !stays) continue;
+    const seconds = delay + duration * Number(count);
+    for (const [property, value] of repeats ? animation.seen : animation.end) {
+      const isInTime = repeats || seconds <= (mayHide(property, value) ? MAX_FADE : MAX_REVEAL);
+      // An element that is not displayed runs no animation.
+      if (isInTime && property !== "content-visibility" && (property !== "display" || value === "none")) result.set(property, value);
     }
   }
-  return settled;
+  return result;
 }
+/** Seconds that a repeating animation takes, for its text to be read. */
+const MIN_CYCLE = 1;
+const MAX_CYCLE = 60;
 /** Seconds until a reveal is over, and until text that fades away counts as never shown. */
 const MAX_REVEAL = 10;
 const MAX_FADE = 1;
@@ -297,9 +327,35 @@ function toPixels(value: string): number {
   return Number(size) * (factor ?? (/^(?:[sld]?v|cq)/.test(unit) ? 19.2 : 16));
 }
 
-/** Is a box of known width moved so far that it ends out of view, wherever ordinary columns begin? */
-function endsLeftOf(style: Style, name: string): boolean {
-  return toPixels(style.get(name)?.value ?? "") + toPixels(style.get("width")?.value ?? "") <= -MIN_GAP;
+/** Does an offset or a margin of at least `least` pixels take the whole box out of view? */
+function isMovedAway(style: Style, name: string, least: number): boolean {
+  const written = style.get(name)?.value ?? "";
+  const shift = toPixels(written);
+  if (!(shift < 0)) return isFarAway(written, least);
+  // Padding on the same side puts the content back in its place.
+  const moved = shift + (name.startsWith("margin") ? paddingSize(style.get(name.replace("margin", "padding"))?.value ?? "") : 0);
+  const size = knownSize(style, /left|right/.test(name) ? "width" : "height");
+  // Ordinary columns begin at different places, but a box that ends this far out is never in view.
+  if (moved + size <= -MIN_GAP && /left$/.test(name) && size > 0) return true;
+  return moved <= -least && moved + size <= 0;
+}
+
+function isShiftedAway(style: Style, offset: string, axis: number): boolean {
+  const size = knownSize(style, axis === 0 ? "width" : "height");
+  return isFarAway(offset) && !(toPixels(offset) + size > 0);
+}
+
+/** Offsets of the translations in a transform, along the x (0) and the y axis (1). */
+const shiftsOf = remembered((transform: string): [offset: string, axis: number][] =>
+  transformParts(transform).flatMap(([name, list]): [string, number][] => {
+    if (name === "translatey") return [[list.trim(), 1]];
+    return /^translate(?:x|3d)?$/.test(name) ? list.trim().split(/[ ,]+/).slice(0, 2).map((offset, axis) => [offset, axis]) : [];
+  }),
+);
+
+/** In pixels, 0 when it is not known. Text at the start of a wider box is out of view, even if its end is not. */
+function knownSize(style: Style, name: string): number {
+  return Math.min(toPixels(style.get(name)?.value ?? "") || 0, MAX_BOX);
 }
 
 /** Percentages are of a container taken to be 1,000 pixels wide. */
@@ -345,7 +401,20 @@ function fontSize(value: string | undefined, outer: number | null): number | nul
   return toPixels(`${number}${unit}`);
 }
 
-function isScaledAway(transform: string): boolean {
+/** Many elements share a value that takes time to read; a hostile page must not fill the memory with others. */
+function remembered<T>(read: (value: string) => T): (value: string) => T {
+  const known = new Map<string, T>();
+  return (value) => {
+    let result = known.get(value);
+    if (result === undefined) {
+      result = read(value);
+      if (known.size < 1_000) known.set(value, result);
+    }
+    return result;
+  };
+}
+
+const isScaledAway = remembered((transform: string): boolean => {
   for (const [name, list] of transformParts(transform)) {
     const values = list.split(/[ ,]+/).filter(Boolean).map(fraction);
     const isSmall = (value: number | undefined) => value !== undefined && value < MIN_SCALE;
@@ -358,17 +427,17 @@ function isScaledAway(transform: string): boolean {
     if (name === "matrix" && ((isSmall(values[0]) && isSmall(values[1])) || (isSmall(values[2]) && isSmall(values[3])))) return true;
   }
   return false;
-}
+});
 
 function toDegrees(angle: string): number {
   return Number.parseFloat(angle) * (angle.endsWith("turn") ? 360 : angle.endsWith("grad") ? 0.9 : angle.endsWith("rad") ? 180 / Math.PI : 1);
 }
 
 /** How much a transform shrinks or enlarges, where it is plainly written. */
-function scaleOf(transform: string): number {
+const scaleOf = remembered((transform: string): number => {
   const factors = transformParts(transform).flatMap(([name, list]) => (/^scale[xy]?$/.test(name) ? Math.min(...list.split(",").map((factor) => fraction(factor.trim()))) : []));
   return factors.reduce((product, factor) => product * (factor || 1), 1);
-}
+});
 
 /** The color of text and of what is behind it; null when it cannot be known. */
 interface Ink {
@@ -382,6 +451,10 @@ interface Ink {
   isDark: boolean;
   /** The color of links. */
   link: Rgb;
+  /** What moves the text itself out of view. */
+  indentedBy: HiddenByStyle | null;
+  /** A box without a size around the text, which a placed element can leave. */
+  clippedBy: HiddenByStyle | null;
   /** The visibility that hides the text, if any does. */
   hiddenBy: HiddenByStyle | null;
   /** What hides the box around it on this screen; nothing inside can undo that. */
@@ -402,7 +475,7 @@ interface Ink {
 }
 
 const BLACK: Rgb = [0, 0, 0];
-const PAGE_INK: Ink = { text: BLACK, invisible: false, back: [255, 255, 255], link: [0, 0, 238], outlines: [], isDark: false, hiddenBy: null, boxHiddenBy: null, hasStroke: false, opacity: 1, scale: 1, flex: null, isItem: false, size: 16, tinyBy: null };
+const PAGE_INK: Ink = { text: BLACK, invisible: false, back: [255, 255, 255], link: [0, 0, 238], outlines: [], isDark: false, indentedBy: null, clippedBy: null, hiddenBy: null, boxHiddenBy: null, hasStroke: false, opacity: 1, scale: 1, flex: null, isItem: false, size: 16, tinyBy: null };
 /** With "color-scheme: dark", as Chromium draws it. */
 const DARK_PAGE_INK: Ink = { ...PAGE_INK, text: [255, 255, 255], back: [18, 18, 18], link: [158, 158, 255], isDark: true };
 const DARK_BUTTON_BACK: Rgb = [107, 107, 107];
@@ -430,6 +503,9 @@ function inkOf(el: DomElement, style: Style, outer: Ink): Ink {
   ink = { ...ink, outlines: outlinesOf(style, ink) };
   const visibility = declared(style.get("visibility"));
   if (visibility !== undefined) ink = { ...ink, hiddenBy: /^(?:hidden|collapse)$/.test(visibility) ? because(style, "visibility") : null };
+  const indent = declared(style.get("text-indent"));
+  if (indent !== undefined) ink = { ...ink, indentedBy: isFarAway(indent) ? because(style, "text-indent", "offscreen") : null };
+  if (ink.clippedBy !== null) ink = { ...ink, clippedBy: clipAfter(ink.clippedBy, get("position")) };
   const writtenSize = style.get("font-size")?.value;
   const size = writtenSize === undefined && CONTROL_TAGS.has(el.tagName) ? CONTROL_SIZE : fontSize(writtenSize, outer.size);
   if (size !== outer.size) ink = { ...ink, size, tinyBy: size !== null && size <= 1 ? because(style, "font-size") : null };
@@ -476,6 +552,13 @@ function inkOf(el: DomElement, style: Style, outer: Ink): Ink {
     ink = { ...ink, text: color === null || isGradientText ? null : blend(color, ink.back), invisible: color !== null && color[3] < MIN_OPACITY && !isGradientText };
   }
   return background === "currentcolor" ? { ...ink, back: ink.text } : ink;
+}
+
+/** An absolutely placed element leaves a clipping box that is not positioned, a fixed one leaves any. */
+function clipAfter(clip: HiddenByStyle, position: string): HiddenByStyle | null {
+  if (position === "fixed" || (position === "absolute" && clip.clips === "flow")) return null;
+  // Placed elements inside a positioned one stay with it.
+  return position === "relative" || position === "sticky" ? { ...clip, clips: "placed" } : clip;
 }
 
 /** Its color is not compared with what is behind it, which can be any shape. */
@@ -534,9 +617,9 @@ function blend([r, g, b, alpha]: Rgba, behind: Rgb | null): Rgb | null {
   return [mix(r, behind[0]), mix(g, behind[1]), mix(b, behind[2])];
 }
 
-function isUnseen({ text, invisible, back, hiddenBy, boxHiddenBy, tinyBy, opacity, scale, outlines }: Ink): boolean {
+function isUnseen({ text, invisible, back, hiddenBy, boxHiddenBy, indentedBy, clippedBy, tinyBy, opacity, scale, outlines }: Ink): boolean {
   if (opacity < MIN_OPACITY || scale < MIN_SCALE) return true;
-  if (boxHiddenBy !== null || hiddenBy !== null || tinyBy !== null) return true;
+  if (boxHiddenBy !== null || hiddenBy !== null || indentedBy !== null || clippedBy !== null || tinyBy !== null) return true;
   if (outlines.some((color) => back === null || contrast(color, back) >= MIN_CONTRAST)) return false;
   if (invisible) return true;
   return text !== null && back !== null && contrast(text, back) < MIN_CONTRAST;

@@ -13,8 +13,8 @@ export interface InjectionHit {
 
 /** Characters of context kept around a match for the report. */
 const EXCERPT_RADIUS = 60;
-/** Each lookup reads the whole shown text, so after this many a passage counts as not shown. */
-const MAX_SHOWN_LOOKUPS = 500;
+/** Characters read to look passages up in the shown text. Past it, a passage counts as not shown. */
+const LOOKUP_BUDGET = 100_000_000;
 
 /**
  * Scan every text that people are not shown for manipulation patterns
@@ -102,15 +102,33 @@ function passageAround(text: string, start: number, end: number): { start: numbe
 function shownLookup(shownText: string): (passage: string) => boolean {
   const known = new Map<string, boolean>();
   let shown: string | undefined;
+  let budget = LOOKUP_BUDGET;
   return (passage) => {
     const answer = known.get(passage);
     if (answer !== undefined) return answer;
-    if (known.size >= MAX_SHOWN_LOOKUPS) return false;
+    if (budget <= 0) return false;
     shown ??= squash(shownText);
-    const isShown = shown.includes(passage);
+    budget -= shown.length + passage.length;
+    const isShown = contains(shown, passage);
     known.set(passage, isShown);
     return isShown;
   };
+}
+
+/** Knuth–Morris–Pratt: includes() takes quadratic time where both texts repeat themselves. */
+function contains(text: string, part: string): boolean {
+  if (part.length > text.length) return false;
+  /** For each length of a partial match, the longest shorter one that ends at the same place. */
+  const shorter = new Uint32Array(part.length + 1);
+  const extend = (matched: number, code: number) => {
+    let length = matched;
+    while (length > 0 && part.charCodeAt(length) !== code) length = shorter[length] ?? 0;
+    return part.charCodeAt(length) === code ? length + 1 : 0;
+  };
+  for (let index = 1; index < part.length; index += 1) shorter[index + 1] = extend(shorter[index] ?? 0, part.charCodeAt(index));
+  let matched = 0;
+  for (let index = 0; index < text.length && matched < part.length; index += 1) matched = extend(matched, text.charCodeAt(index));
+  return matched === part.length;
 }
 
 /**

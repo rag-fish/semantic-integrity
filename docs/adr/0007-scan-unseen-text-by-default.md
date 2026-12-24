@@ -88,7 +88,13 @@ an unusual one (`revert-layer`, `color-mix()`, `calc()`), and hidden if either h
 
 A value that cannot be resolved (`var()`, a background image or gradient, or
 `calc()` where nothing else sets the property) counts as shown, and so does an element that an animation fades or
-scales in. Treating them as hidden would scan whole ordinary articles.
+scales in, once or in a cycle of 1 to 60 seconds. Treating them as hidden would scan whole ordinary articles.
+
+Two readings can go wrong the other way and scan text that people do see: text
+whose background is a photo, or a layer drawn by a pseudo-element or by a placed
+neighbour. Which text such a layer lies behind depends on the layout. If the scan
+trusted it, any page could declare a layer that shows nothing. Such text only
+matters if it also matches a pattern, for example a quoted attack in white on a dark layer.
 
 ### 3. Exceptions
 
@@ -164,6 +170,7 @@ read without their linked stylesheets.
 - Table cells narrowed by `table-layout: fixed`, and text clipped beside or below the padding
   that keeps a box without height open
 - Text covered by another element, or on an image of the same color
+- The visible end of a box up to 3,000px wide that is partly in view: text at its hidden end passes
 - CSS values over 1,000 characters, which are left out because reading them can be slow
 - SVG text in the color of the shape behind it, or placed outside the drawing
 - `@import`, the `media` and `title` of linked sheets, CSS masks, unusual `clip-path` shapes, and text hidden by the size of its container

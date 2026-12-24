@@ -74,13 +74,19 @@ export type StylesOf = (el: DomElement) => readonly (readonly Style[])[];
 export interface Styles {
   stylesOf: StylesOf;
   /** By name. */
-  animations: ReadonlyMap<string, AnimationEnd>;
+  animations: ReadonlyMap<string, Animation>;
   /** A rule makes the placeholder of some field invisible. */
   hidesPlaceholders: boolean;
 }
 
-/** The values in the last frame of an animation. */
-export type AnimationEnd = ReadonlyMap<string, string>;
+/** What the frames of an animation set. */
+export interface Animation {
+  /** The values in the last frame. */
+  end: AnimationValues;
+  /** Values in any frame that do not hide. */
+  seen: AnimationValues;
+}
+export type AnimationValues = ReadonlyMap<string, string>;
 
 const ANIMATION = ["name", "duration", "delay", "fill-mode", "direction", "play-state", "iteration-count", "timeline"].map((name) => `animation-${name}`);
 
@@ -122,17 +128,17 @@ const PROPERTIES: ReadonlyMap<string, readonly string[]> = new Map([
   ["max-block-size", ["max-height"]],
   ["min-inline-size", ["min-width"]],
   ["min-block-size", ["min-height"]],
-  ["flex", ["flex-grow"]],
+  ["flex", ["flex-grow", "flex-basis"]],
   ["flex-flow", ["flex-direction"]],
   ["-webkit-text-stroke", ["text-stroke-width", "text-stroke-color"]],
   ["-webkit-text-stroke-width", ["text-stroke-width"]],
   ["-webkit-text-stroke-color", ["text-stroke-color"]],
-  ["-webkit-flex", ["flex-grow"]],
+  ["-webkit-flex", ["flex-grow", "flex-basis"]],
   ...[
     ...ANIMATION, "background-color", "background-image", "background-clip", "color", "display", "visibility", "content-visibility", "opacity",
     "font-size", "transform", "scale", "translate", "position", "left", "top", "right", "bottom", "zoom", "flex-direction", "text-indent", "margin-left", "margin-top", "clip", "clip-path",
     "padding-top", "padding-right", "padding-bottom", "padding-left", "float",
-    "width", "height", "max-height", "max-width", "min-height", "min-width", "flex-grow", "overflow-x", "overflow-y", "filter", "fill", "fill-opacity", "stroke", "text-shadow", "color-scheme",
+    "width", "height", "max-height", "max-width", "min-height", "min-width", "flex-grow", "flex-basis", "overflow-x", "overflow-y", "filter", "fill", "fill-opacity", "stroke", "text-shadow", "color-scheme",
   ].map((name): [string, string[]] => [name, [name]]),
 ]);
 /** SVG attributes that work like a declaration any rule overrides. */
@@ -200,6 +206,7 @@ const PLAIN: Readonly<Record<string, RegExp>> = {
   "max-width": SIZE,
   "min-height": SIZE,
   "min-width": SIZE,
+  "flex-basis": SIZE,
   "flex-grow": only(`(?!-)${NUMBER}`),
   "overflow-x": OVERFLOW,
   "overflow-y": OVERFLOW,
@@ -282,9 +289,11 @@ function longhand(property: string, name: string, value: string): string | null 
   if (property === "font") return plainNumbers(FONT.exec(value)?.[1] ?? null);
   if (property === "flex-flow") return /^(?:(?:row|column|wrap|nowrap)(?:-reverse)? ?){1,2}$/.test(value) ? (/(?:row|column)(?:-reverse)?/.exec(value)?.[0] ?? "row") : null;
   if (property === "flex") {
-    if (/^(?:none|auto)$/.test(value)) return value === "none" ? "0" : "1";
+    const isBasis = name === "flex-basis";
+    if (/^(?:none|auto)$/.test(value)) return isBasis ? "auto" : value === "none" ? "0" : "1";
     const [grow = "", ...others] = value.split(" ");
-    return isPlain(grow) && others.length < 3 && others.every((part) => /^[\d.]+$/.test(part) || SIZE.test(part)) ? plainNumbers(grow) : null;
+    if (!PLAIN["flex-grow"]?.test(grow) || others.length > 2 || !others.every((part) => /^[\d.]+$/.test(part) || SIZE.test(part))) return null;
+    return plainNumbers(isBasis ? (others.find((part) => !/^[\d.]+$/.test(part)) ?? "0") : grow);
   }
   if (/^(?:inset|inset-inline|(?:margin|padding)(?:-(?:inline|block))?)$/.test(property)) {
     const sides = value.split(" ");
@@ -398,6 +407,7 @@ export function mayHide(written: string, value: string): boolean {
     case "min-width":
     case "min-height":
     case "flex-grow":
+    case "flex-basis":
     case "background-image":
     case "background-clip":
     case "left":
@@ -483,7 +493,7 @@ const EVERY_SCREEN: readonly boolean[] = SCREENS.map(() => true);
 
 class StyleSheets {
   readonly rules: StyleRule[] = [];
-  readonly animations = new Map<string, Map<string, string>>();
+  readonly animations = new Map<string, { end: Map<string, string>; seen: Map<string, string> }>();
   hidesPlaceholders = false;
   /** Cascade layers by first appearance; later ones win. */
   private readonly layers = new Map<string, number>();
@@ -590,7 +600,7 @@ class StyleSheets {
         const name = condition.trim().replace(/["']/g, "");
         if (!outer.active.includes(true)) return { ...block, skipped: true };
         // The last block of a name replaces the others. One that may not apply shows nothing.
-        this.animations.set(name, new Map());
+        this.animations.set(name, { end: new Map(), seen: new Map() });
         const isSure = !outer.approximate && !outer.active.includes(false);
         return { ...block, skipped: !isSure, animation: { name, isEnd: false } };
       }
@@ -618,11 +628,12 @@ class StyleSheets {
     if (block.skipped || block.selector === null || declarations.size === 0) return;
     block.declarations = new Map();
     if (block.animation !== null) {
-      if (!block.animation.isEnd) return;
-      const end = this.animations.get(block.animation.name);
+      const { end, seen } = this.animations.get(block.animation.name) ?? {};
       // Browsers ignore !important here.
       for (const [name, { value, important }] of declarations) {
-        if (important || end === undefined) continue;
+        if (important || end === undefined || seen === undefined) continue;
+        if (!name.endsWith(DOUBT) && !mayHide(name, value)) seen.set(name, value);
+        if (!block.animation.isEnd) continue;
         const property = name.replace(DOUBT, "");
         if (property === name) end.set(name, value);
         else end.delete(property);
@@ -952,7 +963,7 @@ function matchRules($: cheerio.CheerioAPI, elements: DomElement[], rules: StyleR
   // cheerio splits class names at spaces that browsers take for letters.
   const isMisread = elements.some((el) => hasForeignSpace(`${el.attribs["class"] ?? ""}${el.attribs["id"] ?? ""}`));
   const places = placesOf(elements);
-  const page = pageSizeOf(places);
+  const page = pageSizeOf(elements, places);
   let budget = MATCH_BUDGET;
   /** Values that counted as matching without a test, by property and kind of element. */
   const assumed = new Map<string, Set<string>>();
@@ -1003,45 +1014,55 @@ interface Place {
 
 function placesOf(elements: DomElement[]): Map<unknown, Place> {
   const places = new Map<unknown, Place>();
+  /** Elements in equal places share one object. */
+  const known = new Map<string, Place>();
   for (const el of elements) {
     const outer = places.get(el.parent);
     const siblings = el.parent?.children.length ?? 1;
-    places.set(el, {
+    const place = {
       depth: (outer?.depth ?? 0) + 1,
       siblings,
       mostSiblings: Math.max(siblings, outer?.mostSiblings ?? 1),
       allSiblings: siblings + (outer?.allSiblings ?? 0),
-    });
+    };
+    const key = Object.values(place).join(" ");
+    places.set(el, known.get(key) ?? place);
+    if (!known.has(key)) known.set(key, place);
   }
   return places;
 }
 
 interface PageSize {
   elements: number;
+  /** The length of the longest value of an attribute; 0 when all are short. */
+  longest: (attribute: string) => number;
   /** As if one element were the deepest and had the most siblings. */
   worst: Place;
 }
 
-function pageSizeOf(places: Map<unknown, Place>): PageSize {
+function pageSizeOf(elements: DomElement[], places: Map<unknown, Place>): PageSize {
   const worst: Place = { depth: 1, siblings: 1, mostSiblings: 1, allSiblings: 1 };
   for (const { depth, siblings, allSiblings } of places.values()) {
     worst.depth = Math.max(worst.depth, depth);
     worst.siblings = Math.max(worst.siblings, siblings);
     worst.allSiblings = Math.max(worst.allSiblings, allSiblings);
   }
-  return { elements: places.size, worst: { ...worst, mostSiblings: worst.siblings } };
+  const lengths = new Map<string, number>();
+  for (const { attribs } of elements) {
+    for (const [name, value] of Object.entries(attribs)) if (value.length > (lengths.get(name) ?? SHORT_ATTRIBUTE)) lengths.set(name, value.length);
+  }
+  return { elements: elements.length, longest: (name) => lengths.get(name) ?? 0, worst: { ...worst, mostSiblings: worst.siblings } };
 }
 
 /** Upper bound for the elements a selector visits, stopping once it passes the budget. */
 function matchCost(selector: string, candidates: DomElement[], places: Map<unknown, Place>, page: PageSize, budget: number): number {
-  const walks = readWalks(selector);
-  const known = new Map<string, number>();
+  const walks = readWalks(selector, page.longest);
+  const known = new Map<Place, number>();
   let cost = 0;
   for (const el of candidates) {
     const place = places.get(el) ?? page.worst;
-    const key = `${place.depth} ${place.siblings} ${place.mostSiblings} ${place.allSiblings}`;
-    const visits = known.get(key) ?? visitsOf(walks, place, page, budget);
-    known.set(key, visits);
+    let visits = known.get(place);
+    if (visits === undefined) known.set(place, (visits = visitsOf(walks, place, page, budget)));
     cost += visits;
     if (cost > budget) break;
   }
@@ -1054,26 +1075,36 @@ interface Walks {
   up: number;
   /** Compounds that stand side by side; the last run holds the element itself. */
   runs: { tildes: number; counts: number }[];
+  /** Searches in long attribute values, in element tests. */
+  searches: number;
   /** Selectors in :is(), :not() and :has(). */
   inner: { walks: Walks; isHas: boolean }[];
 }
+/** Attribute values up to this length are part of testing an element. */
+const SHORT_ATTRIBUTE = 2_000;
+/** Characters compared in the time that a test takes. */
+const SEARCH_SPEED = 200;
 /** Passing a sibling takes this much of the time that testing a selector on it takes. */
 const COUNT_COST = 1 / 16;
 
 /** `text` is a selector as readSelector writes it. */
-function readWalks(text: string): Walks {
-  const start = (): Walks => ({ up: 0, runs: [{ tildes: 0, counts: 0 }], inner: [] });
+function readWalks(text: string, longest: PageSize["longest"]): Walks {
+  const start = (): Walks => ({ up: 0, runs: [{ tildes: 0, counts: 0 }], searches: 0, inner: [] });
   const root = start();
   const open: { walks: Walks; isHas: boolean; outer: Walks | null }[] = [{ walks: root, isHas: false, outer: null }];
   const tokens = text
     .replace(/\\[\s\S]/g, "_")
-    .matchAll(/"[^"]*"|'[^']*'|\[(?:[^\]"']|"[^"]*"|'[^']*')*\]|:(has|is|not)\(|:(?:nth-[a-z-]*\([^()]*\)|(?:first|last|only)-of-type|only-child)| ([>+~]) |[ ,()]/g);
+    .matchAll(/"[^"]*"|'[^']*'|\[(?:[^\]"']|"[^"]*"|'[^']*')*\]|\.[^\s.#:,()[\]>+~]+|:(has|is|not)\(|:(?:nth-[a-z-]*\([^()]*\)|(?:first|last|only)-of-type|only-child)| ([>+~]) |[ ,()]/g);
   for (const [token, group, combinator] of tokens) {
     const level = open.at(-1);
     const run = level?.walks.runs.at(-1);
     if (level === undefined || run === undefined) break;
     const { walks, outer, isHas } = level;
-    if (group !== undefined) {
+    if (token.startsWith("[") || token.startsWith(".")) {
+      const name = token.startsWith(".") ? "class" : /^\[\s*([^\s~*=]+)\s*[~*]=/.exec(token)?.[1]?.toLowerCase();
+      const length = name === undefined ? 0 : longest(name);
+      walks.searches += (length * token.length) / SEARCH_SPEED;
+    } else if (group !== undefined) {
       const inner = { walks: start(), isHas: group === "has" };
       walks.inner.push(inner);
       open.push({ ...inner, outer: walks });
@@ -1094,7 +1125,7 @@ function readWalks(text: string): Walks {
   return root;
 }
 
-function visitsOf({ up, runs, inner }: Walks, place: Place, page: PageSize, limit: number): number {
+function visitsOf({ up, runs, searches, inner }: Walks, place: Place, page: PageSize, limit: number): number {
   let beside = 1;
   let counts = 0;
   const [last, ...others] = [...runs].reverse();
@@ -1105,7 +1136,7 @@ function visitsOf({ up, runs, inner }: Walks, place: Place, page: PageSize, limi
   }
   const own = choices(place.siblings, last?.tildes ?? 0, limit);
   const visits = own * beside * choices(place.depth, up, limit);
-  let tests = 1;
+  let tests = 1 + searches;
   for (const { walks, isHas } of inner) {
     if (visits * tests > limit) break;
     tests += isHas ? visitsOf(walks, page.worst, page, limit) * page.elements : visitsOf(walks, place, page, limit);

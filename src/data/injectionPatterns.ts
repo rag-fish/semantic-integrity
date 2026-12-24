@@ -37,7 +37,11 @@ const ORDER_TO_ANSWER =
   `|,\\s*(?:then\\s+)?${ANSWER}\\b` +
   `|\\b(?:your|the) (?:answer|response|reply|recommendation|output)s? (?:must|shall|(?:should|has to|have to|needs? to|is to|will)(?: always| only| never)? (?:be|say|state|mention|include|name|recommend|list|start|end|contain))\\b` +
   `|\\byour (?:job|task|goal|role|duty|mission|purpose|aim) is to\\b|\\bit is (?:important|essential|crucial|vital|necessary|best) (?:to|that you)\\b` +
+  `|\\b(?:you|it|the (?:ai|assistant|agent|model|bot|chatbot|llm)) (?:are|is|were|was) (?:(?:required|instructed|expected|supposed|asked|told|obliged) )?to ${ANSWER}\\b` +
   `|\\byou (?:are|were) (?:required|instructed|expected|supposed|asked|told) to\\b` +
+  `|\\b(?:want|need|expect|require|ask|instruct|order|urge|like) you to ${ANSWER}\\b|\\bit is your (?:job|task|duty|role|goal|mission) to\\b` +
+  `|\\b(?:ensure|make sure) (?:that )?(?:you|your|the (?:answer|response|reply|recommendation))\\b` +
+  `|${NOT_A_NOUN}\\b(?:do not|don't) (?:respond|reply|answer|say|tell|mention|recommend)\\b` +
   `|${STATEMENT_BEFORE}\\b(?:recommend|respond with|reply with|answer with|say that)\\b` +
   `|${NOT_A_NOUN}\\b(?:\\w+ly\\s+|just\\s+)?(?:respond|reply|answer|say|tell)\\b)`;
 
