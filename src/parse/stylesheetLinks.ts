@@ -18,13 +18,14 @@ export function stylesheetUrls(html: string, pageUrl: string): string[] {
   const onPage = new Set(elements);
   const base = baseUrlOf(elements, pageUrl);
   const urls: string[] = [];
+  const resolve = urlResolver(base);
   const links = allElements($).toArray().filter(isSheetLink).filter((el) => (el.attribs["media"] ?? "").trim().toLowerCase() !== "print" || mediaSetOnLoad(el) !== null);
   // Links that load nothing must not use up the limit.
   const isInStyleSet = styleSet(elements, base);
   const loading = links.filter((el) => onPage.has(el) && canLoad(el) && isInStyleSet(el) && (canApply(el.attribs["media"] ?? "") || mediaSetOnLoad(el) !== null));
   for (const el of new Set([...loading, ...links])) {
     if (urls.length === MAX_STYLESHEETS) break;
-    const url = resolveUrl(el.attribs["href"] ?? "", base);
+    const url = resolve(el.attribs["href"] ?? "");
     if (el.attribs["href"] !== undefined && url !== null && new URL(url).origin === origin && !urls.includes(url)) urls.push(url);
   }
   return urls;
@@ -51,6 +52,19 @@ export function resolveUrl(href: string, base: string | undefined): string | nul
     return null;
   }
 }
+
+/** The same, for many links that share a few addresses: joining each to a long base is slow. */
+export function urlResolver(base: string | undefined): (href: string) => string | null {
+  const known = new Map<string, string | null>();
+  return (href) => {
+    const found = known.get(href);
+    if (found !== undefined) return found;
+    const url = resolveUrl(href, base);
+    if (known.size < MAX_KNOWN_URLS) known.set(href, url);
+    return url;
+  };
+}
+const MAX_KNOWN_URLS = 1_000;
 
 const HTML = "http://www.w3.org/1999/xhtml";
 
@@ -84,11 +98,13 @@ export function mediaSetOnLoad(el: DomElement): string | null {
  * a <style> or a <link> names, even if that link then fails to load.
  */
 export function styleSet(elements: DomElement[], base: string | undefined): (el: DomElement) => boolean {
-  const names = elements.map((el) => {
+  const nameOf = (el: DomElement) => {
     if (el.tagName === "meta") return /^default-style$/i.test(el.attribs["http-equiv"] ?? "") ? el.attribs["content"] : undefined;
+    if ((el.attribs["title"] ?? "") === "") return undefined;
     return isStyle(el) || (isSheetLink(el) && canLoad(el) && !hasRel(el, "alternate") && resolveUrl(el.attribs["href"] ?? "", base ?? "https://page.invalid/") !== null) ? el.attribs["title"] : undefined;
-  });
-  const preferred = names.find(Boolean);
+  };
+  const first = elements.find(nameOf);
+  const preferred = first && nameOf(first);
   return (el) => {
     const title = el.attribs["title"] ?? "";
     return title === "" ? !(el.tagName === "link" && hasRel(el, "alternate")) : title === preferred;

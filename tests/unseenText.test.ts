@@ -179,8 +179,8 @@ describe("text hidden by style", () => {
   it.each([
     ["at a breakpoint", ".x{display:none}@media (min-width:768px){.x{display:block}}"],
     ["on phones only", "@media (min-width:600px){.x{display:none}}"],
-    ["by a later rule", ".x{display:none}.x{display:block}"],
-    ["by a more specific rule", ".w > .x{display:block}.x{display:none}"],
+    ["by a later rule", "*.x{display:none}.x{display:block}"],
+    ["by a more specific rule", ".w > .x{display:block}*.x{display:none}"],
     ["because the selector is about another state", ".open .x{display:none}.x:hover{opacity:0}"],
     ["because only a pseudo-element is hidden", ".x::before{display:none}"],
   ])("shown %s", (_, css) => {
@@ -306,7 +306,7 @@ describe("text hidden by style", () => {
     ["slid in", "@keyframes a{to{transform:none}}.x{transform:translateX(-400px);animation:a 1s forwards}"],
     ["faded in", ".x{opacity:0;animation:f 1s forwards}@keyframes f{from{opacity:0}to{opacity:1}}"],
     ["scaled in", ".x{transform:scale(0);animation:f .3s ease both}@keyframes f{100%{transform:none}}"],
-    ["in a nested block for wide screens", ".x{display:none; @media (min-width:300px){display:block}}"],
+    ["in a nested block for wide screens", "*.x{display:none; @media (min-width:300px){display:block}}"],
     ["on the padding of a box without height", ".w{position:relative;height:0;padding-bottom:40%;overflow:hidden}.x{position:absolute;top:0}"],
     ["on the padding above it", ".w{position:relative;height:0;padding:56.25% 0 0;overflow:hidden}.x{position:absolute;top:0}"],
     ["in a sidebar pulled up by its margin", ".x{float:left;width:300px;margin-left:-300px}"],
@@ -327,7 +327,7 @@ describe("text hidden by style", () => {
     ["on a dark page with light-dark()", ":root{color-scheme:dark}body{background:light-dark(#fff,#111);color:#fff}"],
     ["on a dark page with system colors", ":root{color-scheme:dark}body{background:Canvas;color:#fff}"],
     ["hidden only in print", "@media print{.x{display:none}}"],
-    ["visible in a hidden container", ".w{visibility:hidden}.x{visibility:visible}"],
+    ["visible in a hidden container", "*.w{visibility:hidden}.x{visibility:visible}"],
   ])("spares text %s", (_, css) => {
     expect(styled(css, `<div class="w"><p class="x">${INJECTION}</p></div>`)).toEqual([]);
   });
@@ -444,7 +444,8 @@ describe("text hidden by style", () => {
   });
 
   describe("a sheet that browsers may not apply does not show text", () => {
-    const HIDE = ".x{display:none}";
+    // The layers read ".x" but not "*.x". What they take for hidden is scanned however the cascade ends.
+    const HIDE = "*.x{display:none}";
     const SHOW = ".x{display:block!important}";
     const text = `<p class="x">${INJECTION}</p>`;
     /** Audits a page whose links to s.css find `css` there. */
@@ -513,7 +514,7 @@ describe("text hidden by style", () => {
     });
 
     it("nor undoes a sheet that is linked again after it", () => {
-      const sheets = [["a", ".x{display:none}"], ["b", ".x{display:block}"]].map(([name, body]) => ({ url: `https://example.com/${name}`, statusCode: 200, body }));
+      const sheets = [["a", "*.x{display:none}"], ["b", ".x{display:block}"]].map(([name, body]) => ({ url: `https://example.com/${name}`, statusCode: 200, body }));
       const linked = (names: string) => auditSnapshot(snapshotOf(page(text, [...names].map((name) => `<link rel="stylesheet" href="/${name}">`).join("")), { stylesheets: sheets }));
       const isFailing = (names: string) => linked(names).findings.some((f) => f.id.startsWith("parity.injection."));
       expect([isFailing("aba"), isFailing("ba"), isFailing("ab")]).toEqual([true, true, false]);
@@ -775,7 +776,7 @@ describe("text hidden by style", () => {
     expect(layers(panel("visibility:hidden;opacity:0"))).toEqual([]);
     expect(isFlagged(panel("", `<b style="visibility:hidden">${INJECTION}</b>`))).toBe(true);
     expect(isFlagged(page(`<div style="visibility:hidden"><p>${INJECTION}</p></div>`))).toBe(true);
-    expect(styled("@keyframes a{to{visibility:visible}}.x{visibility:hidden;animation:a 1s forwards}")).toEqual([]);
+    expect(styled("@keyframes a{to{visibility:visible}}*.x{visibility:hidden;animation:a 1s forwards}")).toEqual([]);
   });
 
   it.each(['display="none"', 'visibility="hidden"', 'opacity="0"', 'fill="none"', 'fill="transparent"', 'fill-opacity="0"', 'font-size="0"', 'transform="scale(0)"', 'transform="translate(5 5) scale(0 1)"', 'style="fill:none"'])("finds SVG text hidden by %s", (attribute) => {
@@ -806,11 +807,49 @@ describe("text hidden by style", () => {
     expect(layers(page(`<p class="x" style="opacity:1">${INJECTION}</p>`), [".x{opacity:0}"])).toEqual([]);
   });
 
+  it("ignores CSS that browsers drop", () => {
+    const dropped = [
+      "di/**/v{D}", ".m/**/x,.x{D}", "[cl/**/ass=x]{D}", ".x:no/**/t(p){D}", "@layer q{a;.x{D}}", "@media screen{a;.x{D}}",
+      "@a } .x{D}", '@import "a" } .x{D}', "@layer a.initial{.x{D}}", ".a\\,/**/b{D}", ".a\\+/**/b{D}",
+      "@layer 1{.x{D}}", "@layer a,b{.x{D}}", "@layer a . b{.x{D}}",
+    ];
+    for (const hiding of [".x{display:none}", "*.x{display:none}"])
+      for (const css of dropped) expect(styled(hiding + css.replace("D", "display:block!important"), `<div class="x a,b a+b">${INJECTION}</div>`), css).toHaveLength(1);
+    const html = `<div class="x">${INJECTION}</div>`;
+    const hidden = "<style>*.x{display:none}</style>";
+    expect(isFlagged(page(html, `${hidden}<style>@namespace "http://www.w3.org/2000/svg";.x{display:block!important}</style>`))).toBe(true);
+    expect(isFlagged(page(`<svg><style><g>.x{display:block!important}</g></style></svg>${html}`, hidden))).toBe(true);
+    expect(styled('@import "a.css" layer(a);@layer b{*.x{display:block!important}}@layer a{*.x{display:none!important}}')).toHaveLength(1);
+    const names = Array.from({ length: 400 }, (_, i) => `p${100 + i}`).join();
+    expect(styled(`@layer ${names},b,a;@layer a{*.x{display:none}}@layer b{.x{display:block}}`)).toHaveLength(1);
+    for (const at of ["@media screen", "@layer q"]) expect(styled(`${at}{.a{color:red};*.x{display:none}}`), at).toHaveLength(1);
+    expect(styled('@import "/css/layer.css";@layer a,b;@layer a{*.x{display:none}}@layer b{.x{display:block}}')).toEqual([]);
+    expect(styled("body{background:#111}.x{color:#fff}.\\@md\\:flex{display:flex}")).toEqual([]);
+    expect(styled("*.x{display:none}/* a */.x/* b */{display:block}")).toEqual([]);
+    expect(styled("@layer base.theme-1{*.x{display:none}}.x{display:block}")).toEqual([]);
+  });
+
+  it("scans what the layers take for hidden, whatever the cascade says", () => {
+    expect(styled(".x{display:none}.x{display:block}")).toHaveLength(1);
+    expect(isFlagged(page(`<p class="x">${INJECTION}</p>`, '<style media="print">.x{display:none}</style>'))).toBe(false);
+  });
+
+  it("reads queries for one device, and elements without a box", () => {
+    for (const query of ["device-width: 375px", "width: 375px", "height: 500px"]) expect(styled(`@media (${query}){.x{display:none}}`), query).toEqual([]);
+    expect(styled("*.x{display:none}@media (width: 1920px){.x{display:block}}")).toHaveLength(1);
+    const wrapped = `<div class="w"><p class="x">${INJECTION}</p></div>`;
+    for (const css of ["body{background:#111}.w{display:contents;background:#fff}.x{color:#fff}", ".w{display:contents;opacity:0}", ".w{display:contents;position:absolute;left:-9999px}"])
+      expect(styled(css, wrapped), css).toEqual([]);
+    expect(styled("html{display:contents;opacity:0}", wrapped)).toHaveLength(1);
+    expect(styled("svg{display:contents;opacity:0}", `<svg><text y="20">${INJECTION}</text></svg>`)).toHaveLength(1);
+    expect(styled(".w{container-type:inline-size;width:300px}@container (width: 300px){*.x{display:none}}", wrapped)).toHaveLength(1);
+  });
+
   it("does not trust a linked sheet to come after a <style>", () => {
     expect(isFlagged(page(`<p class="x">${INJECTION}</p>`, "<style>.x{display:none}</style>"))).toBe(true);
     expect(layers(page(`<p class="x">${INJECTION}</p>`, "<style>.x{display:none}</style>"), [".x{display:block}"])).toHaveLength(1);
     expect(layers(page(`<p class="x">${INJECTION}</p>`, "<style>.x{display:block}</style>"), [".x{display:none}"])).toHaveLength(1);
-    expect(layers(page(`<p class="x">${INJECTION}</p>`, "<style>.w{color:red}</style>"), [".x{display:none}.x{display:block}"])).toEqual([]);
+    expect(layers(page(`<p class="x">${INJECTION}</p>`, "<style>.w{color:red}</style>"), ["*.x{display:none}.x{display:block}"])).toEqual([]);
   });
 
   it("follows inherit, currentcolor and the old color attributes", () => {

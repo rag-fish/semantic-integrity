@@ -92,6 +92,10 @@ cannot be told, a sheet can hide text but not show it, and only its transparent 
 recognized selector or value can undo a hiding rule. Text is tried with and without
 an unusual one (`revert-layer`, `color-mix()`, `calc()`), and hidden if either hides it.
 
+Text that the layers take for hidden by a sheet (ADR-0004 addendum C) is scanned even where the cascade shows it, for
+example `.x{display:none}` followed by a rule that shows `.x`. A page can hold CSS that this tool applies and
+browsers drop, and with this it cannot pass where it failed before this ADR. The price is that those older false findings stay.
+
 A value that cannot be resolved (`var()`, a background image or gradient, or
 `calc()` where nothing else sets the property) counts as shown, and so does an element that an animation fades or
 scales in. Treating them as hidden would scan whole ordinary articles.
@@ -106,6 +110,8 @@ Some readings go wrong the other way and scan text that people do see:
   edges with its text in the middle, or with a width in percent
 - text that a repeating animation shows from time to time
 - text that `all: unset` makes visible: the property is not read
+- text that a simple rule (`.x`, `#x`) hides and another rule shows again
+- text under a media query with conditions in parentheses inside others
 - light text whose dark background is in a sheet that was not read, when an element around it declares a
   light one: ignoring that background would pass white text on any white page with a sheet from another origin
 - text in an SVG that is cropped to its box (`slice`) and much larger than it

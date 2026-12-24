@@ -2,8 +2,8 @@ import { createHash } from "node:crypto";
 import type * as cheerio from "cheerio";
 import type { FetchedResource, SheetHashes } from "../types.js";
 import { canApply, type StyleSheet } from "./cssCascade.js";
-import { elementsInside, rawText, type DomElement } from "./dom.js";
-import { baseUrlOf, canLoad, hasRel, isLateLink, isSheetLink, isStyle, mediaSetOnLoad, resolveUrl, styleSet } from "./stylesheetLinks.js";
+import { elementsInside, type DomElement } from "./dom.js";
+import { baseUrlOf, canLoad, hasRel, isLateLink, isSheetLink, isStyle, mediaSetOnLoad, styleSet, urlResolver } from "./stylesheetLinks.js";
 
 export interface PageSheets {
   sheets: StyleSheet[];
@@ -22,10 +22,22 @@ export function pageSheets($: cheerio.CheerioAPI, linked: readonly (string | Fet
   const isInStyleSet = styleSet(elements, base);
   const styles = elements.filter((el) => isStyle(el) && isInStyleSet(el)).map((el): StyleSheet => {
     const media = isLateLink(el) ? mediaSetOnLoad(el) : (el.attribs["media"] ?? "");
-    return { css: rawText(el), media: media ?? "", isUnsure: media === null };
+    return { css: ownText(el), media: media ?? "", isUnsure: media === null };
   });
 
-  const urlOf = (el: DomElement) => resolveUrl(el.attribs["href"] ?? "", base);
+  const resolve = urlResolver(base);
+  const readUrls = new Set(linked.map((sheet) => (typeof sheet === "string" ? null : sheet.url)));
+  const known = new Map<DomElement, string | null>();
+  /** The address of a sheet that was read, "" for any other and null for none. */
+  const urlOf = (el: DomElement) => {
+    let url = known.get(el);
+    if (url === undefined) {
+      url = resolve(el.attribs["href"] ?? "");
+      if (url !== null && !readUrls.has(url)) url = "";
+      known.set(el, url);
+    }
+    return url;
+  };
   // Browsers load nothing from an address that cannot be read.
   const canReach = (el: DomElement) => canLoad(el) && (pageUrl === undefined || urlOf(el) !== null);
   const links = elements.filter((el) => isSheetLink(el) && canReach(el) && isInStyleSet(el));
@@ -42,8 +54,7 @@ export function pageSheets($: cheerio.CheerioAPI, linked: readonly (string | Fet
     .map(({ position, ...sheet }) => sheet);
   const bare = linked.filter((sheet) => typeof sheet === "string").map((css): StyleSheet => ({ css, media: "", isLinked: true }));
 
-  const readUrls = new Set(linked.map((sheet) => (typeof sheet === "string" ? null : sheet.url)));
-  const isRead = (el: DomElement) => bare.length > 0 || readUrls.has(urlOf(el));
+  const isRead = (el: DomElement) => bare.length > 0 || (urlOf(el) ?? "") !== "";
   const mayColor = (el: DomElement) => !FONTS_ONLY.test((el.attribs["href"] ?? "").trim());
   const hasUnread =
     [...styles, ...read].some(({ isUnsure }) => isUnsure) ||
@@ -52,6 +63,11 @@ export function pageSheets($: cheerio.CheerioAPI, linked: readonly (string | Fet
     elements.some((el) => isStylePreload(el) && canReach(el) && mayColor(el) && canApply(el.attribs["media"] ?? "") && !isRead(el));
 
   return { sheets: [...styles, ...bare, ...read], hasUnread };
+}
+
+/** In an SVG, a <style> can hold elements, whose text is no CSS. */
+function ownText(el: DomElement): string {
+  return el.children.map((child) => (child.type === "text" ? child.data : "")).join("");
 }
 
 /** The sheet for every medium it is linked for, at the first such link, which orders its layers, and at the last. */

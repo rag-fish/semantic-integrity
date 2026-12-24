@@ -14,6 +14,7 @@ import {
   unwrapTemplate,
   type DomElement,
 } from "./dom.js";
+import type { HiddenByStyle } from "./hiddenStyle.js";
 import { loadHtml, newCopyBudget, type CopyBudget } from "./loadHtml.js";
 import { isTabPanel } from "./tabPanels.js";
 
@@ -190,6 +191,14 @@ function revealableIds(elements: cheerio.Cheerio<DomElement>): Set<string> {
     if (ref.length > 1) ids.add(ref.slice(1));
   });
   return ids;
+}
+
+/** The elements inside <body> that the layers take for hidden by a sheet, for the injection scan. */
+export function hiddenBySheets($: cheerio.CheerioAPI, cssRules: CssHidingRules): Map<DomElement, HiddenByStyle> {
+  const cssHidden = findCssHidden(elementsInside($, "body"), cssRules);
+  if (cssHidden.size === 0) return new Map();
+  const revealable = revealableIds(allElements($));
+  return new Map([...cssHidden].filter(([el]) => !isTabPanel(el) && !revealable.has(el.attribs["id"] ?? "")).map(([el, { kind, source }]) => [el, { kind, selector: source }]));
 }
 
 /**

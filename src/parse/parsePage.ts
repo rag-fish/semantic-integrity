@@ -1,8 +1,9 @@
 import type * as cheerio from "cheerio";
 import type { FetchedResource, Heading, ParsedPage, RenderingHint, WebMcpSignals } from "../types.js";
+import { canApply } from "./cssCascade.js";
 import { parseCssHidingRules } from "./cssHiding.js";
 import { addSpaceAfter, allElements, BLOCK_ELEMENTS, elementsInside, indexText, rawText, removeElements, type DomElement } from "./dom.js";
-import { extractHiddenBlocks, extractMeta } from "./extractMachineLayers.js";
+import { extractHiddenBlocks, extractMeta, hiddenBySheets } from "./extractMachineLayers.js";
 import { loadHtml, newCopyBudget } from "./loadHtml.js";
 import { pageSheets } from "./pageSheets.js";
 import { extractReferencePriceTexts } from "./referencePrices.js";
@@ -45,7 +46,7 @@ export function parsePage(html: string, options: ParseOptions = {}): ParsedPage 
   const linked = options.stylesheets ?? [];
   // Reads the page as it was sent, so it comes before every change below.
   const { sheets, hasUnread } = pageSheets($, linked, options.pageUrl);
-  const { unseen, shown } = collectPageText($, sheets, hasUnread);
+  const { unseen, shown } = collectPageText($, sheets, { hasUnreadSheet: hasUnread, hiddenForLayers: hiddenBySheets($, parseCssHidingRules(sheets.filter(({ media }) => canApply(media)).map(({ css }) => css))) });
 
   addSpaceAfter($, elements.filter(BLOCK_ELEMENTS));
   const meta = extractMeta($);
@@ -53,7 +54,8 @@ export function parsePage(html: string, options: ParseOptions = {}): ParsedPage 
   // so the visible text below is what a person actually sees.
   const inlineCss = elements.filter("style").toArray().map(rawText);
   const linkedCss = linked.map((sheet) => (typeof sheet === "string" ? sheet : (sheet.body ?? "")));
-  const hiddenBlocks = extractHiddenBlocks($, parseCssHidingRules([...inlineCss, ...linkedCss]), copyBudget);
+  const cssRules = parseCssHidingRules([...inlineCss, ...linkedCss]);
+  const hiddenBlocks = extractHiddenBlocks($, cssRules, copyBudget);
 
   removeElements(allElements($).filter("script, style, noscript, template"));
   const visibleElements = allElements($);

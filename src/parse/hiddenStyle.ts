@@ -78,17 +78,21 @@ export function judgeStyles(elements: DomElement[], { stylesOf, animations }: St
   };
   const animated: AnimatedValues = new Map();
   const settledStyles = new Map<readonly Style[], readonly Style[]>();
-  const settled = (styles: readonly Style[]) => {
-    if (animations.size === 0) return styles;
-    const known = settledStyles.get(styles) ?? styles.map((style) => settle(style, animations, animated));
-    settledStyles.set(styles, known);
+  const boxless = new Map<readonly Style[], readonly Style[]>();
+  const settled = (el: DomElement, styles: readonly Style[]) => {
+    const isBoxless = styles.some(hasNoBox) && !KEEPS_BOX.has(el.tagName) && !el.namespace?.endsWith("/svg");
+    if (animations.size === 0 && !isBoxless) return styles;
+    const cache = isBoxless ? boxless : settledStyles;
+    const read = (style: Style) => (animations.size === 0 ? style : settle(style, animations, animated));
+    const known = cache.get(styles) ?? styles.map((style) => (isBoxless ? withoutBox(read(style)) : read(style)));
+    cache.set(styles, known);
     return known;
   };
 
   let budget = UNCERTAIN_BUDGET;
   const judgeOnScreen = (el: DomElement, written: readonly Style[], outer: Ink | null): ScreenVerdict => {
     budget -= written.length - 1;
-    const styles = budget < 0 && written.length > 1 ? UNREAD_STYLES : settled(written);
+    const styles = budget < 0 && written.length > 1 ? UNREAD_STYLES : settled(el, written);
     const box = { flex: outer?.flex ?? null, isItem: outer?.isItem ?? false, isDrawn: isDrawn(el), isField: el.tagName === "input" || el.tagName === "textarea", layout: defaultLayout(el) };
     const reason = firstOf(styles, verdictIn(box));
     const around = outer ?? (isDark || styles.some(asksForDark) ? darkPage : lightPage);
@@ -128,6 +132,18 @@ export function judgeStyles(elements: DomElement[], { stylesOf, animations }: St
   }
   return { hidden, textHidden, invisible };
 }
+
+function hasNoBox(style: Style): boolean {
+  return style.get("display")?.value === "contents";
+}
+
+/** Without a box, nothing that would paint, move or fade it matters. */
+function withoutBox(style: Style): Style {
+  return hasNoBox(style) ? new Map([...style].filter(([name]) => !BOX_ONLY.test(name))) : style;
+}
+/** Browsers read `contents` as another value on these. */
+const KEEPS_BOX = new Set(["html", "input", "textarea", "select", "button", "img", "video", "audio", "canvas", "iframe", "object", "embed", "meter", "progress", "svg"]);
+const BOX_ONLY = /^(?:opacity|filter|position|left|right|top|bottom|clip|clip-path|transform|scale|translate|background-.*)$/;
 
 /** An element on one screen. */
 interface ScreenVerdict {

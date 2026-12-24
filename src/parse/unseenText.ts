@@ -55,15 +55,25 @@ const NUMBER_FIELD = /^(?:number|date|time|month|week|datetime-local)$/;
 const FORMATTING = /^(?:a|abbr|b|bdi|br|cite|code|del|em|font|i|ins|kbd|mark|q|s|small|span|strong|sub|sup|time|u|var)$/i;
 /** No pattern matches less than this ("[INST]"). */
 const MIN_LENGTH = 6;
+export interface PageTextOptions {
+  /** A linked sheet was not read, so the page may have a background nobody declared. */
+  hasUnreadSheet?: boolean;
+  /**
+   * What the layers take for hidden is scanned even where the cascade shows it:
+   * a page can hold CSS that this tool applies and browsers drop.
+   */
+  hiddenForLayers?: ReadonlyMap<DomElement, HiddenByStyle>;
+}
+
 /** Pages inside pages (srcdoc, noscript): deeper ones are read as plain text. */
 const MAX_PAGE_DEPTH = 3;
 const MAX_JSON_DEPTH = 3;
 
-export function collectPageText($: cheerio.CheerioAPI, sheets: readonly StyleSheet[], hasUnreadSheet = false): PageText {
+export function collectPageText($: cheerio.CheerioAPI, sheets: readonly StyleSheet[], options: PageTextOptions = {}): PageText {
   const root = $.root()[0];
   if (root === undefined) return { unseen: [], shown: "" };
   const collector = new Collector();
-  const shownElements = collector.readText(root, $, sheets, hasUnreadSheet);
+  const shownElements = collector.readText(root, $, sheets, options);
   collector.readMarkup(root, shownElements, 0);
   return { unseen: collector.unseen, shown: collector.shown.join("") };
 }
@@ -146,7 +156,7 @@ class Collector {
   }
 
   /** Sort the text of the page into shown and unseen. Returns the elements that are shown. */
-  readText(root: DomNode, $: cheerio.CheerioAPI, sheets: readonly StyleSheet[], hasUnreadSheet: boolean): Set<DomElement> {
+  readText(root: DomNode, $: cheerio.CheerioAPI, sheets: readonly StyleSheet[], { hasUnreadSheet = false, hiddenForLayers = new Map() }: PageTextOptions): Set<DomElement> {
     // <html> itself is not "inside" it.
     const elements = htmlAnd(elementsInside($, "html"), root);
     const styles = resolveStyles($, elements, sheets);
@@ -161,6 +171,7 @@ class Collector {
       if (kind === "hidden" || kind === "offscreen") hiding.set(el, { kind, selector: null });
       else if (hidden.has(el)) hiding.set(el, hidden.get(el) as HiddenByStyle);
       else if (isClosed) hiding.set(el, { kind: "hidden", selector: null });
+      else if (hiddenForLayers.has(el)) hiding.set(el, hiddenForLayers.get(el) as HiddenByStyle);
     }
     // Nobody can open a <details> without its <summary>.
     for (const el of elements) {

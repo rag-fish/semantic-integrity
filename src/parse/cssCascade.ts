@@ -539,6 +539,8 @@ class StyleSheets {
   private readonly quirks: boolean;
   private isLinked = false;
   private isUnsure = false;
+  /** After "@namespace", a selector may match no HTML element. */
+  private hasNamespace = false;
   private nestingBudget = NESTING_BUDGET;
   /** False when it depends on the screen or on an unread condition. */
   private isLayerOrderKnown = true;
@@ -550,6 +552,7 @@ class StyleSheets {
       this.isUnsure = isUnsure;
       this.canImport = true;
       const { active, approximate } = evaluateMedia(media);
+      this.hasNamespace = false;
       if (active.includes(true)) this.read(cleanCss(css), active, approximate || isUnsure);
     }
     if (this.isLayerOrderKnown) return;
@@ -564,6 +567,7 @@ class StyleSheets {
     const root: Block = { selector: null, declarations: new Map(), active, approximate, layer: "", skipped: false, animation: null };
     const open: Block[] = [root];
     let start = 0;
+    let isAfterJunk = false;
     scanCss(css, (char, index) => {
       if (char !== "{" && char !== "}" && char !== ";") return;
       const block = open.at(-1) ?? root;
@@ -572,13 +576,17 @@ class StyleSheets {
       const source = open.length === 1 ? written.replace(HTML_COMMENT, "") : written;
       const isAtRule = /^\s*@/.test(source.slice(0, 100).replaceAll(COMMENT, " "));
       // Between rules, a stray ";" or "}" is part of the next selector and makes it invalid.
-      if (open.length === 1 && char !== "{" && !(char === ";" && isAtRule)) return;
+      if (open.length === 1 && (char === "}" || (char === ";" && !isAtRule))) return;
       start = index + 1;
+      // Inside "@media", browsers differ on whether it takes the next rule with it.
+      if (char === ";" && !isAtRule && block.selector === null) isAfterJunk = true;
       if (char === "{") {
         this.canImport = false;
         // What comes before a nested rule loses to it.
         this.flush(block);
-        open.push(this.open(source, block));
+        const inner = this.open(source, block);
+        open.push(isAfterJunk ? { ...inner, approximate: true } : inner);
+        isAfterJunk = false;
         return;
       }
       if (isAtRule) this.readStatement(source, block);
@@ -598,8 +606,17 @@ class StyleSheets {
   /** "@layer a, b;" only sets the order. */
   private readStatement(source: string, block: Block): void {
     if (this.canImport && !this.isUnsure && /^\s*@import\s*(?:url\(|["'])/i.test(source.slice(0, 100).replaceAll(COMMENT, " "))) this.hasImport = true;
+    // It takes its place in the order even if the sheet does not load.
+    const start = source.slice(0, 2 * MAX_PRELUDE).replaceAll(COMMENT, " ").trimStart();
+    if (this.canImport && /^@import\s*(?:url\([^)]*\)|"[^"]*"|'[^']*')\s*layer\b/i.test(start)) this.isLayerOrderKnown = false;
+    if (/^@(?:namespace\b|[\w-]*\\)/i.test(start)) this.hasNamespace = true;
+    if (/^@layer\b/i.test(start) && source.length > MAX_PRELUDE) this.isLayerOrderKnown = false;
     const names = /^\s*@layer\s+([^]*)$/i.exec(source.slice(0, MAX_PRELUDE).replaceAll(COMMENT, " "))?.[1];
     if (names === undefined || block.skipped) return;
+    if (!names.split(",").every(isLayerName)) {
+      this.isLayerOrderKnown = false;
+      return;
+    }
     for (const name of names.split(",")) this.registerLayer([block.layer, name.trim()].filter(Boolean).join("."), block);
   }
 
@@ -620,7 +637,7 @@ class StyleSheets {
     }
     if (atRule === "") {
       const selector = this.nest(prelude, outer.selector);
-      return { ...block, ...selector, approximate: outer.approximate || selector.approximate };
+      return { ...block, ...selector, approximate: outer.approximate || selector.approximate || JOINING_COMMENT.test(prelude) };
     }
     const query = (result: MediaResult) => ({
       ...block,
@@ -633,13 +650,14 @@ class StyleSheets {
       case "container":
         // Which container it is, and whether there is one, is not evaluated.
         if (/\b(?:not|or)\b/i.test(condition)) return { ...block, approximate: true };
+        if (/\(\s*(?:width|height|inline-size)\s*:/i.test(condition)) return { ...block, approximate: true };
         return { ...query(evaluateMedia(condition.replace(/^\s*(?!not\b)[\w-]+\s+(?=\()/i, "").replace(/inline-size/gi, "width"))), approximate: true };
       case "supports":
         if (UNSUPPORTED.test(condition.trim())) return { ...block, skipped: true };
         return { ...block, approximate: outer.approximate || !SUPPORTED.test(condition.trim()) };
       case "layer": {
         const layer = [outer.layer, condition.trim() || `(${this.layers.size})`].filter(Boolean).join(".");
-        if (layer.length > MAX_LAYER) {
+        if (layer.length > MAX_LAYER || (condition.trim() !== "" && !isLayerName(condition))) {
           this.isLayerOrderKnown = false;
           return { ...block, approximate: true };
         }
@@ -713,7 +731,7 @@ class StyleSheets {
     const layer = this.layerRank(block.layer);
     for (const [index, selector] of selectors.entries()) {
       if (typeof selector === "string" || selector.never) continue;
-      const approximate = !isTrusted || block.approximate || selector.approximate;
+      const approximate = !isTrusted || this.hasNamespace || block.approximate || selector.approximate;
       const kept = approximate ? hidingOnly(declarations, this.isUnsure) : declarations;
       if (kept.size === 0) continue;
       this.rules.push({ selector, source: sources[index] ?? "", declarations: kept, active: block.active, approximate, layer, order: this.rules.length, isLinked: this.isLinked });
@@ -743,6 +761,13 @@ class StyleSheets {
     this.ranks.set(name, rank);
     return rank;
   }
+}
+
+/** Names beside a comment stay two names. */
+const JOINING_COMMENT = new RegExp(`(?:\\\\[^]|[^\\s,>+~{}${COMMENT}])${COMMENT}+[^\\s,>+~{}${COMMENT}]`);
+/** Browsers drop a block with another name, or this tool cannot tell. */
+function isLayerName(name: string): boolean {
+  return name.trim().split(".").every((part) => /^-?[a-z_][\w-]*$/i.test(part) && !/^(?:initial|inherit|unset|revert|revert-layer|default)$/i.test(part));
 }
 
 /** Features every current browser has; a show rule under another condition is not trusted. */
@@ -831,6 +856,7 @@ function readChoice(query: string, width: number, height: number): boolean | nul
 
 const SIZE_IN_QUERY = "(\\d+(?:\\.\\d+)?|\\.\\d+)(px|r?em)?";
 const LIMIT = new RegExp(`^(min|max)-(?:device-)?(width|height) ?: ?${SIZE_IN_QUERY}$`);
+const EXACT = new RegExp(`^(?:device-)?(width|height) ?: ?${SIZE_IN_QUERY}$`);
 const RANGE = new RegExp(`^(?:${SIZE_IN_QUERY} ?(<=?|>=?) ?)?(width|height)(?: ?(<=?|>=?) ?${SIZE_IN_QUERY})?$`);
 const ASPECT_RATIO = /^(?:(min|max)-)?(?:device-)?aspect-ratio ?: ?(\d+(?:\.\d+)?|\.\d+)(?: ?\/ ?(\d+(?:\.\d+)?|\.\d+))?$/;
 /** Features with the values that a visitor's browser has, then its other valid values. */
@@ -865,6 +891,9 @@ function mediaFeature(part: string, isFirst: boolean, width: number, height: num
     if (value === null) return "invalid";
     return limit[1] === "min" ? size >= value : size <= value;
   }
+  const exact = EXACT.exec(feature);
+  // Hardly any window has exactly the size of a screen.
+  if (exact) return toPixels(exact[2], exact[3]) === null ? "invalid" : toPixels(exact[2], exact[3]) === (exact[1] === "width" ? width : height) ? null : false;
   const range = RANGE.exec(feature);
   if (range) {
     const size = range[4] === "width" ? width : height;
