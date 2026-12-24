@@ -7,7 +7,11 @@
 
 /** Tabs and line breaks: one space, so page text cannot start a line of its own. */
 const LINE_BREAKS = /[\t\n\v\f\r\u2028\u2029]+/g;
-/** C0 and C1 controls, DEL, and bidirectional overrides and isolates, which reorder a line. */
+/**
+ * C0 and C1 controls, DEL, and bidirectional overrides and isolates, which
+ * reorder a line. The marks U+061C, U+200E and U+200F stay: Arabic and Hebrew
+ * text uses them, and they only affect the neutral characters beside them.
+ */
 const CONTROLS = /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g;
 /** The subset that JSON.stringify leaves raw. */
 const RAW_IN_JSON = /[\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g;
