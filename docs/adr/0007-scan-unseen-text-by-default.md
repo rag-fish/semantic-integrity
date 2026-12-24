@@ -114,6 +114,8 @@ Some readings go wrong the other way and scan text that people do see:
   or content under `[v-cloak]`: the audit runs no scripts
 - a shown passage repeated as Markdown with a link in it, or as Markdown outside JSON (`text/markdown`, `data-*`)
 - a shown Markdown heading `## System: …` in JSON with text on the next line, without a blank line between
+- a white placeholder in a dark field, and white text that a `filter` makes visible (`drop-shadow()`, `invert()`)
+- text of less than 0.07rem on a page with a much larger root font size: `rem` is read as 16px
 - text that `all: unset` makes visible: the property is not read
 - text that a simple rule (`.x`, `#x`) hides and another rule shows again
 - text under a media query with conditions in parentheses inside others

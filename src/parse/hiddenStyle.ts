@@ -575,7 +575,6 @@ function inkOf(el: DomElement, style: Style, outer: Ink): Ink {
   if (scale !== 1) ink = isDrawn(el) ? { ...ink, unit: ink.unit * scale } : { ...ink, scale: ink.scale * scale };
   const scheme = declared(style.get("color-scheme"));
   if (scheme !== undefined) ink = { ...ink, isDark: isOnlyDark(scheme) };
-  ink = { ...ink, outlines: outlinesOf(style, ink) };
   const visibility = declared(style.get("visibility"));
   if (visibility !== undefined) ink = { ...ink, hiddenBy: /^(?:hidden|collapse)$/.test(visibility) ? because(style, "visibility") : null };
   const indent = declared(style.get("text-indent"));
@@ -587,6 +586,7 @@ function inkOf(el: DomElement, style: Style, outer: Ink): Ink {
     const isTiny = ink.unit === 1 ? size !== null && size <= 1 : (size ?? MAX_UNKNOWN_SIZE) * ink.unit <= MIN_DRAWN_SIZE;
     ink = { ...ink, size, tinyBy: isTiny ? because(style, "font-size") : null };
   }
+  ink = { ...ink, outlines: outlinesOf(style, ink) };
   // SVG text is painted with fill, not color.
   if (el.tagName === "svg") ink = { ...ink, text: null, invisible: false, back: null, clip: null, hasStroke: false };
   if (el.tagName === "foreignObject") return { ...ink, invisible: false };
@@ -660,8 +660,10 @@ function isNear(offset: string): boolean {
   return Math.abs(toPixels(offset)) < MIN_OFFSET;
 }
 
-function isStroke(width: string): boolean {
+/** `size` is the font size, null when it is not known. */
+function isStroke(width: string, size: number | null): boolean {
   const known = VARIABLE.test(width) ? lengthsBesideVariables(width)[0] ?? "medium" : width;
+  if (/[\d.]em$/.test(known)) return Number.parseFloat(known) * (size ?? MAX_UNKNOWN_SIZE) >= MIN_STROKE;
   return /^[a-z]+$/.test(known) || toPixels(known) >= MIN_STROKE;
 }
 
@@ -678,7 +680,7 @@ function outlinesOf(style: Style, outer: Ink): readonly Rgb[] {
   const [width, shadow] = [declared(style.get("text-stroke-width")), declared(style.get("text-shadow"))];
   if (width === undefined && shadow === undefined) return outer.outlines;
   const colors: (string | undefined)[] = [];
-  if (width !== undefined && isStroke(width)) colors.push(style.get("text-stroke-color")?.value);
+  if (width !== undefined && isStroke(width, outer.size)) colors.push(style.get("text-stroke-color")?.value);
   colors.push(...nearShadows(shadow ?? ""));
   // An unknown color counts as one that can be seen on any background.
   if (colors.some((color) => color !== undefined && VARIABLE.test(color))) colors.push("#000", "#fff");

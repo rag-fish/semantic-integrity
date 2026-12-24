@@ -77,8 +77,8 @@ export interface Styles {
   stylesOf: StylesOf;
   /** By name. */
   animations: ReadonlyMap<string, AnimationValues>;
-  /** A rule makes the placeholder of some field invisible. */
-  hidesPlaceholders: boolean;
+  /** Fields whose placeholder a rule makes invisible. */
+  placeholderHidden: ReadonlySet<DomElement>;
   /** A sheet asks for another one, which is not read. */
   hasImport: boolean;
 }
@@ -532,7 +532,8 @@ class StyleSheets {
   /** Nothing but statements came before. */
   private canImport = true;
   private readonly standardAnimations = new Set<string>();
-  hidesPlaceholders = false;
+  /** Rules that make a placeholder invisible, each with the selector of the field. */
+  readonly placeholderRules: StyleRule[] = [];
   /** Cascade layers by first appearance; later ones win. */
   private readonly layers = new Map<string, number>();
   private readonly ranks = new Map<string, readonly number[]>();
@@ -726,7 +727,14 @@ class StyleSheets {
     const selectors = sources.map((source) => readSelector(source, this.quirks));
     // One invalid selector takes the whole rule with it.
     if (selectors.includes("invalid")) return;
-    if (!this.hidesPlaceholders && sources.some((source) => /:placeholder$|input-placeholder$/i.test(source))) this.hidesPlaceholders = isInvisible(declarations);
+    if (sources.some((source) => PLACEHOLDER.test(source)) && isInvisible(declarations)) {
+      for (const source of sources.filter((written) => PLACEHOLDER.test(written))) {
+        const field = source.replace(PLACEHOLDER, "");
+        const selector = readSelector(/[\w\])*-]$/.test(field) ? field : `${field}*`, this.quirks);
+        if (typeof selector === "string" || selector.never) continue;
+        this.placeholderRules.push({ selector, source, declarations: HIDDEN, active: block.active, approximate: true, layer: [], order: this.placeholderRules.length, isLinked: this.isLinked });
+      }
+    }
     const isTrusted = sources.every(isPlainSelector);
     const layer = this.layerRank(block.layer);
     for (const [index, selector] of selectors.entries()) {
@@ -776,7 +784,11 @@ const SUPPORTED = new RegExp(`^${FEATURE}$`, "i");
 /** For browsers that nobody uses any more. */
 const UNSUPPORTED = new RegExp(`^(?:not\\s*${FEATURE}|\\(\\s*-ms-[^()]*\\))$`, "i");
 
-/** For a placeholder, whose field is not looked up: does it vanish on a white field? */
+/** Stands for whatever hides the placeholder, so that the rule counts even where its selector is not evaluated. */
+const HIDDEN: Declarations = new Map([["display", { value: "none", important: true }]]);
+const PLACEHOLDER = /::?(?:[a-z-]{1,20}input-)?placeholder$/i;
+
+/** Does a placeholder with these declarations vanish on a white field? */
 function isInvisible(declarations: Declarations): boolean {
   return [...declarations].some(([name, { value }]) => {
     if (name !== "color" && name !== "text-fill") return HIDES_PLACEHOLDER.test(name) && mayHide(name, value) && !/^\d{2,}(?:\.\d+)?%$/.test(value);
@@ -942,7 +954,7 @@ export interface StyleSheet {
 export function resolveStyles($: cheerio.CheerioAPI, elements: DomElement[], sheets: readonly StyleSheet[]): Styles {
   // parse5 records whether the page lacks a modern doctype; class and id names then ignore case.
   const quirks = $.root()[0]?.["x-mode"] === "quirks";
-  const { rules, animations, hidesPlaceholders, hasImport } = new StyleSheets(sheets, quirks);
+  const { rules, animations, placeholderRules, hasImport } = new StyleSheets(sheets, quirks);
   const matches = matchRules($, elements, rules, quirks);
   const known = new Map<string, readonly (readonly Style[])[]>();
   let budget = CASCADE_BUDGET;
@@ -973,7 +985,8 @@ export function resolveStyles($: cheerio.CheerioAPI, elements: DomElement[], she
     if (key !== null) known.set(key, styles);
     return styles;
   };
-  return { stylesOf, animations, hidesPlaceholders, hasImport };
+  const placeholderHidden = new Set(placeholderRules.length === 0 ? [] : matchRules($, elements, placeholderRules, quirks).keys());
+  return { stylesOf, animations, placeholderHidden, hasImport };
 }
 
 /** Declarations to copy for one more element with these uncertain styles; 0 when there is only one style. */

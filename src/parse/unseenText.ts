@@ -99,7 +99,7 @@ class Collector {
   readonly unseen: UnseenText[] = [];
   readonly shown: string[] = [];
   private readonly seen = new Set<string>();
-  private hidesPlaceholders = false;
+  private placeholderHidden: ReadonlySet<DomElement> = new Set();
 
   /** For all pages inside this one together. The layers parse <noscript> again, with the budget of the page. */
   private readonly copyBudget = newCopyBudget();
@@ -114,8 +114,8 @@ class Collector {
 
   /** A string as written, and as the HTML it may be: without tags, which can stand in the middle of a phrase, and entities. */
   private addString(where: string | (() => string), written: string, isInJson = false): void {
-    // In JSON, a paragraph of Markdown is a passage of its own. The marks between them are as long as the spaces in the text.
-    const marked = (isInJson ? written.split(/\n\s*\n/) : [written]).map((paragraph) => collapse(paragraph)).filter(Boolean).join(TEXT_BREAK);
+    // In JSON, a paragraph of Markdown is a passage of its own, and so is the line that opens or closes a block of code. The marks between them are as long as the spaces in the text.
+    const marked = (isInJson ? written.replace(/^[ \t>]*(?:```|~~~).*$/gm, "\n$&\n").split(/\n\s*\n/) : [written]).map((paragraph) => collapse(paragraph)).filter(Boolean).join(TEXT_BREAK);
     const text = marked.replaceAll(TEXT_BREAK, " ");
     const source = isInJson ? "json" : "string";
     const asWritten: Markup = { breaks: [], tags: [], isHtml: true };
@@ -177,7 +177,7 @@ class Collector {
     // <html> itself is not "inside" it.
     const elements = htmlAnd(elementsInside($, "html"), root);
     const styles = resolveStyles($, elements, sheets);
-    this.hidesPlaceholders = styles.hidesPlaceholders;
+    this.placeholderHidden = styles.placeholderHidden;
     const isBackgroundKnown = !hasUnreadSheet && !styles.hasImport;
     const { hidden, invisible, ...closed } = judgeStyles(elements, styles, { isBackgroundKnown });
     const hiding = new Map<DomElement, HiddenByStyle>();
@@ -344,7 +344,7 @@ class Collector {
     }
     for (const [name, value] of Object.entries(el.attribs)) {
       if (value.length < MIN_LENGTH || CODE_ATTRIBUTE.test(name)) continue;
-      if (shownElements.has(el) && isShownValue(el, name) && !(name === "placeholder" && this.hidesPlaceholders)) {
+      if (shownElements.has(el) && isShownValue(el, name) && !(name === "placeholder" && this.placeholderHidden.has(el))) {
         this.shown.push(TEXT_BREAK, value, TEXT_BREAK);
         continue;
       }
