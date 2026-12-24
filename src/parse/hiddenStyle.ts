@@ -663,7 +663,7 @@ function isNear(offset: string): boolean {
 /** `size` is the font size, null when it is not known. */
 function isStroke(width: string, size: number | null): boolean {
   const known = VARIABLE.test(width) ? lengthsBesideVariables(width)[0] ?? "medium" : width;
-  if (/[\d.]em$/.test(known)) return Number.parseFloat(known) * (size ?? MAX_UNKNOWN_SIZE) >= MIN_STROKE;
+  if (/[\d.]em$/.test(known)) return Number.parseFloat(known) * (size ?? 16) >= MIN_STROKE;
   return /^[a-z]+$/.test(known) || toPixels(known) >= MIN_STROKE;
 }
 

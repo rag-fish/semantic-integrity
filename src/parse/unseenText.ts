@@ -115,7 +115,7 @@ class Collector {
   /** A string as written, and as the HTML it may be: without tags, which can stand in the middle of a phrase, and entities. */
   private addString(where: string | (() => string), written: string, isInJson = false): void {
     // In JSON, a paragraph of Markdown is a passage of its own, and so is the line that opens or closes a block of code. The marks between them are as long as the spaces in the text.
-    const marked = (isInJson ? written.replace(/^[ \t>]*(?:```|~~~).*$/gm, "\n$&\n").split(/\n\s*\n/) : [written]).map((paragraph) => collapse(paragraph)).filter(Boolean).join(TEXT_BREAK);
+    const marked = (isInJson ? written.replace(/^[ \t>]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)?(?:```|~~~).*$/gm, "\n$&\n").split(/\n\s*\n/) : [written]).map((paragraph) => collapse(paragraph)).filter(Boolean).join(TEXT_BREAK);
     const text = marked.replaceAll(TEXT_BREAK, " ");
     const source = isInJson ? "json" : "string";
     const asWritten: Markup = { breaks: [], tags: [], isHtml: true };

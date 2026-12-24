@@ -729,7 +729,7 @@ class StyleSheets {
     if (selectors.includes("invalid")) return;
     if (sources.some((source) => PLACEHOLDER.test(source)) && isInvisible(declarations)) {
       for (const source of sources.filter((written) => PLACEHOLDER.test(written))) {
-        const field = source.replace(PLACEHOLDER, "");
+        const field = atLoad(source.replace(PLACEHOLDER, ""));
         const selector = readSelector(/[\w\])*-]$/.test(field) ? field : `${field}*`, this.quirks);
         if (typeof selector === "string" || selector.never) continue;
         this.placeholderRules.push({ selector, source, declarations: HIDDEN, active: block.active, approximate: true, layer: [], order: this.placeholderRules.length, isLinked: this.isLinked });
@@ -786,6 +786,14 @@ const UNSUPPORTED = new RegExp(`^(?:not\\s*${FEATURE}|\\(\\s*-ms-[^()]*\\))$`, "
 
 /** Stands for whatever hides the placeholder, so that the rule counts even where its selector is not evaluated. */
 const HIDDEN: Declarations = new Map([["display", { value: "none", important: true }]]);
+/** The states a field can have when the page has loaded, in terms of attributes. */
+function atLoad(selector: string): string {
+  return selector
+    .replace(/:focus-within(?![\w-])/gi, ":has([autofocus])")
+    .replace(/:focus(?:-visible)?(?![\w-])/gi, "[autofocus]")
+    .replace(/:disabled(?![\w-])/gi, ":is([disabled], fieldset[disabled] *)");
+}
+
 const PLACEHOLDER = /::?(?:[a-z-]{1,20}input-)?placeholder$/i;
 
 /** Does a placeholder with these declarations vanish on a white field? */
