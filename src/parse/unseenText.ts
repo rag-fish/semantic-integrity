@@ -53,6 +53,8 @@ const LABELLED_BY_VALUE = /^(?:button|submit|reset)$/;
 const NUMBER_FIELD = /^(?:number|date|time|month|week|datetime-local)$/;
 /** Elements that only format the text around them. */
 const FORMATTING = /^(?:a|abbr|b|bdi|br|cite|code|del|em|font|i|ins|kbd|mark|q|s|small|span|strong|sub|sup|time|u|var)$/i;
+/** Stands in no page text: it is taken out first. */
+const EDGE = "\uFFFF";
 /** No pattern matches less than this ("[INST]"). */
 const MIN_LENGTH = 6;
 export interface PageTextOptions {
@@ -101,6 +103,7 @@ class Collector {
   readonly unseen: UnseenText[] = [];
   readonly shown: string[] = [];
   private readonly seen = new Set<string>();
+  private hiddenForLayers: ReadonlyMap<DomElement, unknown> = new Map();
   private readonly parsed = new Map<string, DomNode>();
   private placeholderHidden: ReadonlySet<DomElement> = new Set();
 
@@ -163,7 +166,7 @@ class Collector {
   }
 
   /** Neighbouring texts, of which only what runs over from one to the next is new. */
-  private addJoined(where: string, texts: string[]): void {
+  private addJoined(where: string, texts: string[], isPart = false): void {
     const seams: number[] = [];
     let text = "";
     for (const whole of texts) {
@@ -172,11 +175,12 @@ class Collector {
       text += part.replace(/\s+/g, (space) => (space.includes(TEXT_BREAK) ? TEXT_BREAK : " "));
       seams.push(text.length);
     }
-    this.unseen.push({ where: cut(where, MAX_LABEL), text, seams });
+    this.unseen.push({ where: cut(where, MAX_LABEL), text, seams, ...(isPart ? { isPart } : {}) });
   }
 
   /** Sort the text of the page into shown and unseen. Returns the elements that are shown. */
   readText(root: DomNode, $: cheerio.CheerioAPI, sheets: readonly StyleSheet[], { hasUnreadSheet = false, hiddenForLayers = new Map() }: PageTextOptions): Set<DomElement> {
+    this.hiddenForLayers = hiddenForLayers;
     // <html> itself is not "inside" it.
     const elements = htmlAnd(elementsInside($, "html"), root);
     const styles = resolveStyles($, elements, sheets);
@@ -273,7 +277,7 @@ class Collector {
         } else if (!isMarkupRead(unit.el)) {
           const shownInside = this.readUnit(unit, hiding, openable, textHidden);
           // What an <svg> does not draw is hidden element by element.
-          const pieces = unit.type === "svg" ? shownInside : piecesOf(unit, new Set(shownInside), (html) => this.textInMarkup(html, isOutOfText));
+          const pieces = unit.type === "svg" ? shownInside : piecesOf(unit, new Set(shownInside), (html) => this.textInMarkup(html));
           for (const piece of pieces.reverse()) stack.push(piece);
         }
       }
@@ -322,11 +326,12 @@ class Collector {
     for (const root of unseenInside.size === 0 ? [] : [el, ...unseenInside]) {
       this.add(label, textOf(root, (inner) => inner !== root && (unseenInside.has(inner) || shown.has(inner) || isCode(inner))), undefined, undefined, true);
     }
-    // As the layers read it: with the text of <noscript> and the like in its place, and without less of what is hidden.
-    this.add(label, this.textWithMarkup(el, (inner) => shown.has(inner)), undefined, undefined, true);
-    this.add(label, this.textWithMarkup(el, (inner) => shown.has(inner) || (inner !== el && isOutOfText(inner))), undefined, undefined, true);
+    // With everything, without what the layers take for hidden, and without all that is.
+    const isOutOfLayers = (inner: DomElement) => inner !== el && (isHiddenByItself(inner) || this.hiddenForLayers.has(inner));
     const isOutOfDrawing = (inner: DomElement) => inner !== el && (isOutOfText(inner) || hiding.has(inner) || (NEVER_DRAWN.has(inner.tagName) && !isRawMarkup(inner)));
-    this.add(label, this.textWithMarkup(el, (inner) => shown.has(inner) || isOutOfDrawing(inner)), undefined, undefined, true);
+    this.addReading(label, el, (inner) => shown.has(inner));
+    this.addReading(label, el, (inner) => shown.has(inner) || isOutOfLayers(inner));
+    this.addReading(label, el, (inner) => shown.has(inner) || isOutOfDrawing(inner));
     return shownInside;
   }
 
@@ -374,22 +379,39 @@ class Collector {
 
   /** Parsed once: hidden elements are read with what is in it, too. */
   private parseMarkup(html: string): DomNode | undefined {
-    const root = this.parsed.get(html) ?? loadHtml(html, this.copyBudget).root()[0];
+    // The parser drops all text after a <frameset>, but whoever reads the source finds it.
+    const root = this.parsed.get(html) ?? loadHtml(html.replace(/<(\/?)frameset/gi, "<$1x-frameset"), this.copyBudget).root()[0];
     if (root !== undefined) this.parsed.set(html, root);
     return root;
   }
 
-  /** The text of raw markup. The breaks around it make it a passage of its own, which people may be shown elsewhere. */
-  private textInMarkup(written: string, isLeftOut: (el: DomElement) => boolean, depth = 0): string {
-    const html = withoutBreaks(written);
-    const root = depth < MAX_PAGE_DEPTH && /[<&]/.test(html) ? this.parseMarkup(html) : undefined;
-    return `${TEXT_BREAK}${root === undefined ? html : this.textWithMarkup(root, isLeftOut, depth + 1)}${TEXT_BREAK}`;
+  /**
+   * An element without what `isLeftOut` takes. What the parser kept as one
+   * string (raw markup, data scripts) is read on its own; here a phrase counts
+   * that runs over its edge.
+   */
+  private addReading(where: string, root: DomNode, isLeftOut: (el: DomElement) => boolean): void {
+    this.add(where, textOf(root, (el) => isLeftOut(el) || isCode(el)), undefined, undefined, true);
+    const pieces = this.textWithKept(root, isLeftOut).split(EDGE);
+    if (pieces.length > 1) this.addJoined(where, pieces, true);
   }
 
-  /** Like textOf, with the text of <noscript> and the like in its place. */
-  private textWithMarkup(root: DomNode, isLeftOut: (el: DomElement) => boolean, depth = 0): string {
-    const read = (data: string, parent: unknown) => (isRawMarkup(parent) ? this.textInMarkup(data, isLeftOut, depth) : data);
-    return collapse(indexTextWithBreaks(root, (el) => isLeftOut(el) || (isCode(el) && !isRawMarkup(el)), read)(root), true);
+  /** As written, with an EDGE on both sides of every string that the parser kept. */
+  private textWithKept(root: DomNode, isLeftOut: (el: DomElement) => boolean, depth = 0): string {
+    const read = (data: string, parent: unknown) => {
+      const text = data.replaceAll(EDGE, "");
+      if (parent === null || !isElement(parent as DomNode) || !isKept(parent as DomElement)) return text;
+      const html = isRawMarkup(parent) ? withoutBreaks(text) : "";
+      const page = depth < MAX_PAGE_DEPTH && /[<&]/.test(html) ? this.parseMarkup(html) : undefined;
+      return `${EDGE}${page === undefined ? text : this.textWithKept(page, isLeftOut, depth + 1)}${EDGE}`;
+    };
+    return indexTextWithBreaks(root, (el) => isLeftOut(el) || (isCode(el) && !isKept(el)), read)(root);
+  }
+
+  /** Raw markup as a passage of its own. */
+  private textInMarkup(html: string): string {
+    const page = /[<&]/.test(html) ? this.parseMarkup(withoutBreaks(html)) : undefined;
+    return `${TEXT_BREAK}${page === undefined ? html : this.textWithKept(page, isOutOfText).replaceAll(EDGE, "")}${TEXT_BREAK}`;
   }
 
   /**
@@ -410,8 +432,8 @@ class Collector {
     for (const node of unseenInside.size === 0 ? [] : [root, ...unseenInside]) {
       this.add(where, textOf(node, (inner) => inner !== node && (unseenInside.has(inner) || isCode(inner))), undefined, undefined, true);
     }
-    this.add(where, this.textWithMarkup(root, () => false), undefined, undefined, true);
-    this.add(where, this.textWithMarkup(root, isOutOfText), undefined, undefined, true);
+    this.addReading(where(), root, () => false);
+    this.addReading(where(), root, isOutOfText);
     this.readMarkup(root, new Set(), pageDepth + 1);
   }
 }
@@ -463,7 +485,16 @@ function isRawMarkup(node: unknown): boolean {
 
 /** Hidden for a reason of its own: it can stand in the middle of a phrase. */
 function isOutOfText(el: DomElement): boolean {
-  return el.tagName === "template" || !["aria-hidden", null].includes(hiddenKind(el.attribs, undefined));
+  return el.tagName === "template" || isHiddenByItself(el);
+}
+
+/** The parser kept its content as one string that is not code. */
+function isKept(el: DomElement): boolean {
+  return isRawMarkup(el) || (el.tagName === "script" && isDataScript(el));
+}
+
+function isHiddenByItself(el: DomElement): boolean {
+  return !["aria-hidden", null].includes(hiddenKind(el.attribs, undefined));
 }
 
 /** Unseen for its name or attributes, whatever is around it. */

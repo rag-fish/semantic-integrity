@@ -196,7 +196,7 @@ others), about 190,000 strings.
 - An audit takes about 1.9 times as long: 0.87 s instead of 0.50 s for the slowest
   page. Hostile shapes (rules times elements, `:has()`, nested CSS,
   chains of combinators, uncertain rules, 150,000 JSON keys) mostly take under 5 s
-  and 7 s at most, and a 4.8 MB page of repeated trigger
+  and 7 s at most, 90,000 `<noscript>` elements about 12 s (5.5 s before), and a 4.8 MB page of repeated trigger
   words about 1.4 times as long as before (7.8 s instead of 5.8 s, more on a busy machine).
 
 **Limits of this evidence.** The pages include few English articles about AI
@@ -205,7 +205,6 @@ read without their linked stylesheets.
 
 ## Not covered
 
-- A word of which a part is inside a `<noscript>` or `<iframe>` (`pre<noscript>vious</noscript>`)
 - Ways to hide text that the table in section 2 does not name, for example animations
   that repeat, 3D scenes and blend modes
 - Styles set by scripts, sheets that an `onload` other than `this.media='all'` loads or switches off, sheets from other origins, sheets beyond the first
