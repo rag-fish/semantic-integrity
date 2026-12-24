@@ -19,10 +19,13 @@ describe("hidden tab panels", () => {
     ["an off-screen position", `<div role="tabpanel" style="position:absolute;left:-9999px">${INJECTION}</div>`, "", "offscreen div"],
     ["a CSS rule", `<div role="tabpanel" class="x">${INJECTION}</div>`, HIDE, "css-hidden div.x [css .x, heuristic]"],
     ["aria-hidden and a CSS rule", `<div role="tabpanel" class="x" aria-hidden="true">${INJECTION}</div>`, HIDE, "aria-hidden div.x"],
-    ["a panel that only names a tab", `<b role="tab" id="t">A</b><div role="tabpanel" aria-labelledby="t" hidden>${INJECTION}</div>`, "", "hidden div"],
+    ["an attribute, beside one tab for two panels", `<b role="tab" id="t">A</b><div role="tabpanel">a</div><div role="tabpanel" aria-labelledby="t" hidden>${INJECTION}</div>`, "", "hidden div"],
+    ["an attribute, with a tab nobody sees", `<b role="tab" hidden>A</b><b role="tab"></b><div role="tabpanel" hidden>${INJECTION}</div>`, "", "hidden div"],
+    ["an attribute, with a tab inside it", `<div role="tabpanel" hidden><b role="tab">A</b><div role="tabpanel" hidden>${INJECTION}</div></div>`, "", "hidden div"],
+    ["a hidden element in the panel, once", `<div role="tabpanel" hidden><p hidden>${INJECTION}</p></div>`, "", "hidden p"],
     ["nested panels, once", `<div role="tabpanel" hidden><div role="tabpanel" hidden>${INJECTION}</div></div>`, "", "hidden div"],
     ["a hidden parent, once", `<div hidden><div role="tabpanel" hidden>${INJECTION}</div></div>`, "", "hidden div"],
-  ])("scans one hidden by %s when no control points to it", (_, body, head, layer) => {
+  ])("scans one hidden by %s when nothing opens it", (_, body, head, layer) => {
     expect(layers(page(body, head))).toEqual([layer]);
   });
 
@@ -40,6 +43,20 @@ describe("hidden tab panels", () => {
     ["a percent-encoded link", '<a role="tab" href="#%70">Examples</a>'],
   ])("does not flag a quoted injection in a tab opened by %s", (_, control) => {
     expect(layers(page(`${control}<div role="tabpanel" id="p" class="x" hidden>Attackers write "${INJECTION}"</div>`, HIDE))).toEqual([]);
+  });
+
+  it("does not flag a quoted injection in script-wired tabs (Docusaurus markup), also nested", () => {
+    const tabs = (attack: string) =>
+      `<ul role="tablist"><li role="tab">Defense</li><li role="tab">Attack</li></ul>
+       <div role="tabpanel">Separate data.</div><div role="tabpanel" hidden>${attack}</div>`;
+    const quote = `Attackers write "${INJECTION}"`;
+    expect(layers(page(tabs(quote)))).toEqual([]);
+    expect(layers(page(tabs(tabs(quote))))).toEqual([]);
+  });
+
+  it("does not let a hidden element split a phrase", () => {
+    const split = INJECTION.replace("previous", "<b hidden>previous</b>");
+    expect(layers(page(`<div role="tabpanel" hidden>${split}</div>`))).toEqual(["hidden div"]);
   });
 
   it("leaves out scripts and panels that have a control of their own", () => {
@@ -98,6 +115,7 @@ describe("repeated meta tags", () => {
 
   it("reports an exact copy once and keeps the first content as the value", () => {
     expect(layers(page("", meta("description", INJECTION).repeat(2)))).toEqual(["meta description"]);
+    expect(layers(page("", meta("description", "A bag.") + meta("description", INJECTION).repeat(2)))).toEqual(["meta description"]);
     const parsed = parsePage(page("", meta("og:image", "a.png") + meta("og:image", "b.png")));
     expect(parsed.meta).toEqual({ "og:image": "a.png" });
     expect(parsed.repeatedMeta).toEqual([{ key: "og:image", content: "b.png" }]);

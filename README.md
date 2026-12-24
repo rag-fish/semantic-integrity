@@ -362,7 +362,9 @@ be refused too. Check the bot manager's settings for verified AI crawlers.
   catch common phrasings addressed to AI systems, not every possible attack.
   Full-width letters and zero-width characters are seen through; look-alike
   letters from other alphabets and other languages are not. Only non-visible layers
-  are scanned, so an article *about* prompt injection is never flagged.
+  are scanned, so an article *about* prompt injection is not flagged for its
+  visible text. An example in an inactive tab is only flagged when the HTML
+  has no tab or control for it.
 - **Only the root `/llms.txt` is probed.** The spec also allows subpath
   files. At most 10 listed links are checked for reachability.
 - **Page-type detection is heuristic.** The decisive signals are printed so a

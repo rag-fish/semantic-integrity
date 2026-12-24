@@ -284,6 +284,9 @@ first one wins.
   page points to its id (`aria-controls`, `data-target`, `data-bs-target`, or
   a link whose fragment is the id), its text is also scanned for injection.
   Scripts, styles and hidden parts with a control of their own are left out.
+- Panels are not scanned either when there is a shown `role="tab"` with text for
+  every panel. Docusaurus and others write no ids or `aria-controls` in the
+  HTML. Tabs inside a hidden panel only count for the panels in it.
 - The first `<meta>` of a name is still the page's value for every check.
   Later ones with another content are scanned for injection.
 
@@ -291,14 +294,14 @@ Neither adds a layer, a claim or words to the ratio, so a score changes only
 when an injection is found.
 
 **Precision.** A page that quotes an injection inside an inactive tab is not
-flagged when the tab has a control in the HTML, as the ARIA tabs pattern asks
-for. `aria-labelledby` on the panel does not count as a control: it would be
-as easy to add as the role.
+flagged when its tab is in the HTML. It is flagged when the tabs themselves are
+created by script. Principle 3 of PRODUCT.md (precision over recall) decided
+this: a page can add a visible tab to pass, as it can add a link.
 
 A panel with `aria-hidden="true"` is scanned as an `aria-hidden` block, as
 before, even with a control, unless an attribute or inline style hides it.
 
 **Not covered.** A page can still add a link or `aria-controls` that names the
-hidden element, or give an element hidden by CSS a class such as `menu` or the
+hidden element, add a visible tab for its panel, or give an element hidden by CSS a class such as `menu` or the
 role `dialog`, `menu` or `tooltip`. Meta tags with an empty `property`, or with
 only `itemprop` or `http-equiv`, are not read.

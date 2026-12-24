@@ -142,7 +142,7 @@ export function extractHiddenBlocks($: cheerio.CheerioAPI, cssRules: CssHidingRu
     ...collectAiTags(inBody, collected, textOf),
     ...collectProseScripts(elements),
   ];
-  const panels = collectUncontrolledPanels(inBody, controlledIds(elements, revealable), cssHidden, collected);
+  const panels = collectUncontrolledPanels(inBody, controlledIds(elements, revealable), cssHidden, collected, textOf);
   // After templates are unwrapped, so that comments inside them are read.
   const comments = gateProse(collectComments($, elements), MIN_COMMENT_WORDS);
   const dataAttributes = gateProse(collectDataAttributes(inHtml), MIN_DATA_ATTRIBUTE_WORDS);
@@ -196,13 +196,16 @@ export function extractMeta($: cheerio.CheerioAPI): ExtractedMeta {
   // A Map, because a page can name a tag "constructor", which every plain object already has.
   const meta = new Map<string, string>();
   const repeatedMeta: MetaTag[] = [];
+  const seen = new Set<string>();
   allElements($).filter("meta[name], meta[property]").each((_, el) => {
     const key = ($(el).attr("property") ?? $(el).attr("name") ?? "").trim().toLowerCase();
     const content = $(el).attr("content")?.trim();
     if (!key || !content) return;
-    const first = meta.get(key);
-    if (first === undefined) meta.set(key, content);
-    else if (content !== first) repeatedMeta.push({ key, content });
+    const tag = JSON.stringify([key, content]);
+    if (seen.has(tag)) return;
+    seen.add(tag);
+    if (meta.has(key)) repeatedMeta.push({ key, content });
+    else meta.set(key, content);
   });
   return { meta: Object.fromEntries(meta), repeatedMeta };
 }
@@ -319,21 +322,27 @@ function collectStyledHidden(
  * Hidden tab panels that no control on the page points to. Many sites wire
  * their tabs in script, so such a panel stays in the visible layer, but the
  * role alone does not show that people can open it: its text is scanned for
- * injection. Panels with a control are not scanned, like other visible text.
+ * injection. Panels with a control, or a tab each, are not scanned, like
+ * other visible text.
  */
 function collectUncontrolledPanels(
   inBody: DomElement[],
   controlled: ReadonlySet<string>,
   cssHidden: CssHidden,
   collected: Collected,
+  textOf: TextOf,
 ): ScanOnlyBlock[] {
   const blocks: ScanOnlyBlock[] = [];
   const isCollected = selfOrAncestor((el) => collected.has(el));
   const kindOf = (el: DomElement) => hiddenKind(el.attribs, undefined) ?? cssHidden.get(el)?.kind ?? null;
   const hasControl = (el: DomElement) =>
     controlled.has(el.attribs["id"] ?? "") && (isTabPanel(el) || kindOf(el) !== null);
-  // Code is not text, and what a control opens inside the panel is content people can reach.
-  const isLeftOut = (el: DomElement) => el.tagName === "script" || el.tagName === "style" || hasControl(el);
+  const isShownTab = (el: DomElement) =>
+    el.attribs["role"] === "tab" && [null, "aria-hidden"].includes(kindOf(el)) && !isCollected(el) && textOf(el).text !== "";
+  const withTab = panelsWithTab(inBody, isShownTab, (el) => kindOf(el) === null || hasControl(el));
+  const canBeOpened = (el: DomElement) => hasControl(el) || withTab.has(el);
+  // Code is not text, and what people can open inside the panel is content they can reach.
+  const isLeftOut = (el: DomElement) => el.tagName === "script" || el.tagName === "style" || canBeOpened(el);
   // A panel's text includes the panels inside it, so only the outermost is read.
   const alreadyRead = new Set<unknown>();
   for (const el of inBody) {
@@ -341,7 +350,7 @@ function collectUncontrolledPanels(
       alreadyRead.add(el);
       continue;
     }
-    if (!isTabPanel(el) || hasControl(el) || isCollected(el)) continue;
+    if (!isTabPanel(el) || canBeOpened(el) || isCollected(el)) continue;
     const kind = kindOf(el);
     // aria-hidden panels are blocks of their own already.
     if (kind === null || kind === "aria-hidden") continue;
@@ -349,9 +358,50 @@ function collectUncontrolledPanels(
     const text = indexTextWithBreaks(el, isLeftOut)(el);
     const css = cssHidden.get(el);
     const where = css !== undefined && kind === css.kind ? describeCssHidden(el, css.source) : describe(el);
-    blocks.push({ kind, ...withScanText(collapse(text), text), where });
+    blocks.push({ kind, ...withScanText(collapse(text), text), where, repeatsNested: true });
   }
   return blocks;
+}
+
+/**
+ * Tab panels of widgets wired in script (Docusaurus, for example, writes no ids
+ * or aria-controls): there is a shown tab for every panel. Tabs and panels are
+ * counted per enclosing panel, so that a tab inside a panel nobody can open
+ * does not vouch for anything.
+ */
+function panelsWithTab(
+  inBody: DomElement[],
+  isShownTab: (el: DomElement) => boolean,
+  isOpenable: (panel: DomElement) => boolean,
+): Set<DomElement> {
+  interface Scope {
+    /** The enclosing panel; undefined for the page itself. */
+    panel?: DomElement;
+    tabs: number;
+    panels: number;
+  }
+  const page: Scope = { tabs: 0, panels: 0 };
+  /** The scope that an element's children are in. */
+  const scopes = new Map<unknown, Scope>();
+  const outerScopes = new Map<DomElement, Scope>();
+  for (const el of inBody) {
+    const scope = scopes.get(el.parent) ?? page;
+    scopes.set(el, scope);
+    if (isTabPanel(el)) {
+      scope.panels += 1;
+      outerScopes.set(el, scope);
+      scopes.set(el, { panel: el, tabs: 0, panels: 0 });
+    } else if (isShownTab(el)) scope.tabs += 1;
+  }
+  const withTab = new Set<DomElement>();
+  const reachable = new Set<DomElement>();
+  // Document order: an outer panel is decided before the ones inside it.
+  for (const [panel, scope] of outerScopes) {
+    if (scope.panel !== undefined && !reachable.has(scope.panel)) continue;
+    if (scope.tabs >= scope.panels) withTab.add(panel);
+    if (withTab.has(panel) || isOpenable(panel)) reachable.add(panel);
+  }
+  return withTab;
 }
 
 /**
