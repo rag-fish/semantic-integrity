@@ -90,14 +90,13 @@ export function judgeStyles(elements: DomElement[], { stylesOf, animations }: St
     // An indent that shows only in the blocks inside.
     const indented = ink.indentsBlocks === null ? possible.find(({ indentsBlocks }) => indentsBlocks !== null) : undefined;
     if (indented !== undefined) ink = { ...ink, indentsBlocks: indented.indentsBlocks };
-    if (opened.has(el)) ink = { ...ink, hiddenBy: null, boxHiddenBy: null, indentedBy: null, indentsBlocks: null, opacity: 1, scale: 1, blend: null };
+    if (opened.has(el)) ink = { ...ink, hiddenBy: null, boxHiddenBy: null, indentedBy: null, indentsBlocks: null, opacity: 1, scale: 1, unit: Math.max(ink.unit, 1), tinyBy: null };
     else if (ink.boxHiddenBy === null && reason !== null) ink = { ...ink, boxHiddenBy: reason };
     return { reason, ink, isInvisible: ink.indentedBy !== null || ink.hiddenBy !== null && styles.some((style) => /^(?:hidden|collapse)$/.test(style.get("visibility")?.value ?? "")) };
   };
   /** By styles, by the ink around the element, by kind of element. */
   const judged = new Map<readonly Style[], Map<Ink | null, Map<string, ScreenVerdict>>>();
-  const verdictOnScreen = (el: DomElement, kind: string | null, styles: readonly Style[], outer: Ink | null): ScreenVerdict => {
-    if (kind === null) return judgeOnScreen(el, styles, outer);
+  const verdictOnScreen = (el: DomElement, kind: string, styles: readonly Style[], outer: Ink | null): ScreenVerdict => {
     const byInk = judged.get(styles) ?? new Map<Ink | null, Map<string, ScreenVerdict>>();
     judged.set(styles, byInk);
     const byKind = byInk.get(outer) ?? new Map<string, ScreenVerdict>();
@@ -135,15 +134,23 @@ interface ScreenVerdict {
 const UNKNOWN_REASON: HiddenByStyle = { kind: "hidden", selector: null };
 const UNREAD_STYLES: readonly Style[] = [new Map([["display", { value: "none", important: true, selector: null }]])];
 
-/** What a verdict reads of an element beside its styles; null when that is long. */
-function kindOf(el: DomElement, isOpened: boolean): string | null {
+/** What a verdict reads of an element beside its styles. */
+function kindOf(el: DomElement, isOpened: boolean): string {
   const { attribs } = el;
-  const colors = ["bgcolor", "background", "color", "text", "link"].map((name) => attribs[name] ?? null);
-  if (colors.some((color) => color !== null && color.length > 30)) return null;
-  if (el.tagName === "svg") colors.push(...["viewBox", "width", "height"].map((name) => attribs[name]?.slice(0, 100) ?? null));
+  const names = el.tagName === "svg" ? ["viewBox", "width", "height"] : ["bgcolor", "background", "color", "text", "link"];
+  const values = names.map((name) => shortAttribute(el, name) ?? null);
+  // Colors that long are not read, and drawings that differ only there count as one.
   const isButton = /^(?:button|submit|reset)$/i.test(attribs["type"] ?? "");
-  return JSON.stringify([el.tagName, el.namespace, attribs["href"] !== undefined, attribs["popover"] !== undefined, isButton, isOpened, ...colors]);
+  return JSON.stringify([el.tagName, el.namespace, attribs["href"] !== undefined, attribs["popover"] !== undefined, isButton, isOpened, ...values]);
 }
+
+/** Colors and sizes are short; a longer value stands for one that cannot be read. */
+function shortAttribute(el: DomElement, name: string): string | undefined {
+  const value = el.attribs[name]?.trim();
+  return value !== undefined && value.length > MAX_ATTRIBUTE ? TOO_LONG : value;
+}
+const MAX_ATTRIBUTE = 50;
+const TOO_LONG = "long";
 
 /** On <html>: a page that also supports light colors is drawn in those. */
 function asksForDark(style: Style): boolean {
@@ -186,8 +193,15 @@ const INLINE_TAGS = new Set(
   "a abbr acronym b bdi bdo big cite code data del dfn em font i ins kbd label mark nobr q s samp small span strike strong sub sup time tt u var".split(" "),
 );
 
+/** Browsers ignore transforms on parts of an SVG text. */
+const TEXT_PARTS = new Set(["tspan", "textPath"]);
+
+function isNamespaced(node: DomElement["parent"]): boolean {
+  return node !== null && "namespace" in node && (node as DomElement).namespace?.endsWith("/svg") === true;
+}
+
 function isDrawn(el: DomElement): boolean {
-  return el.tagName !== "svg" && el.namespace?.endsWith("/svg") === true;
+  return el.tagName !== "svg" && isNamespaced(el);
 }
 
 /** By its tag alone. */
@@ -251,14 +265,13 @@ function hiddenReason(style: Style, box: Box): HiddenByStyle | null {
   if (moved !== undefined) return because(style, moved, "offscreen");
   // Above the window, where nobody can scroll.
   if (get("position") === "fixed" && toPixels(get("bottom")) > 3_000) return because(style, "bottom", "offscreen");
-  // "left: 50%; margin-left: -400px" centers a wide element.
-  const isCentered = isPositioned && /^(?:[3-6]\d|70)(?:\.\d+)?%$/.test(get("left")) && isOnScreen(style);
-  if (!isCentered && isMovedAway(style, "margin-left", least, isInline)) return because(style, "margin-left", "offscreen");
+  const isAnchored = isPositioned && isMovedFromAnchor(style);
+  if (!isAnchored && isMovedAway(style, "margin-left", least, isInline)) return because(style, "margin-left", "offscreen");
   // Pulling a section over the one before it is ordinary layout, up to a point.
   if (isInline) return null;
   if (isMovedAway(style, "margin-top", MIN_FLOW_OFFSET)) return because(style, "margin-top", "offscreen");
-  if (get("translate").split(" ").some((offset, axis) => isShiftedAway(style, offset, axis))) return because(style, "translate", "offscreen");
-  return shiftsOf(get("transform")).some(([offset, axis]) => isShiftedAway(style, offset, axis)) ? because(style, "transform", "offscreen") : null;
+  if (get("translate").split(" ").some((offset, axis) => !(isAnchored && axis === 0) && isShiftedAway(style, offset, axis))) return because(style, "translate", "offscreen");
+  return shiftsOf(get("transform")).some(([offset, axis]) => !(isAnchored && axis === 0) && isShiftedAway(style, offset, axis)) ? because(style, "transform", "offscreen") : null;
 }
 
 /** Values that animations give, by the declarations that start them. */
@@ -294,9 +307,12 @@ function animatedValues(lists: ReadonlyMap<string, string[]>, animations: Styles
     const times = [toSeconds(at("delay")), toSeconds(at("duration")) * Number(count)];
     // A time in a variable counts for what it shows, not for what it hides.
     const seconds = times.reduce((sum, time) => sum + (time || 0), 0);
-    const stays = /^(?:forwards|both)$/.test(at("fill-mode")) && at("direction") === "normal" && /^[1-9]\d*$/.test(count);
+    const stays = /^(?:forwards|both)$/.test(at("fill-mode")) && /^[1-9]\d*$/.test(count);
     if (!stays) continue;
-    for (const [property, value] of animation) {
+    const isEven = /[02468]$/.test(count);
+    const isReversed = { normal: false, reverse: true, alternate: isEven, "alternate-reverse": !isEven }[at("direction")];
+    if (isReversed === undefined) continue;
+    for (const [property, value] of animation[isReversed ? "first" : "last"]) {
       const isInTime = mayHide(property, value) ? times.every((time) => !Number.isNaN(time)) && seconds <= MAX_FADE : seconds <= MAX_REVEAL;
       // An element that is not displayed runs no animation.
       if (isInTime && property !== "content-visibility" && (property !== "display" || value === "none")) result.set(property, value);
@@ -335,12 +351,15 @@ function isMovedAway(style: Style, name: string, least: number, isInline = false
   const shift = toPixels(written);
   if (!(shift < 0)) return false;
   // Padding on the same side puts the content back in its place.
-  const moved = shift + (name.startsWith("margin") ? paddingSize(style.get(name.replace("margin", "padding"))?.value ?? "") : 0);
-  // Sections are often pulled up over a part of the window.
-  if (/v(?:w|h|i|b|min|max)$/.test(written)) return name === "margin-top" ? moved < -MAX_SCREEN : isFarAway(written) && moved <= -least;
+  const side = name.replace("margin-", "");
+  const isPadded = name !== side || (/^(?:left|top)$/.test(name) && !(toPixels(style.get(`margin-${name}`)?.value ?? "") < 0));
+  const moved = shift + (isPadded ? paddingSize(style.get(`padding-${side}`)?.value ?? "") : 0);
   const size = isInline ? 0 : knownSize(style, /left|right/.test(name) ? "width" : "height");
   // Ordinary columns begin at different places, but a box that ends this far out is never in view.
-  if (moved + size <= -MIN_GAP && /left$/.test(name) && size > 0) return true;
+  const isOut = moved + size <= -MIN_GAP && /left$/.test(name) && size > 0;
+  // Sections are often pulled up over a part of the window.
+  if (/v(?:w|h|i|b|min|max)$/.test(written)) return name === "margin-top" ? moved < -MAX_SCREEN : isFarAway(written) && (moved <= -least || isOut);
+  if (isOut) return true;
   return moved <= -least && moved + size <= 0;
 }
 
@@ -368,11 +387,18 @@ function paddingSize(value: string): number {
   return (value.endsWith("%") ? Number.parseFloat(value) * 10 : toPixels(value)) || 0;
 }
 
-/** Of an element at "left: 50%" with a negative margin, is some part on a desktop screen? */
-function isOnScreen(style: Style): boolean {
-  const left = (Number.parseFloat(style.get("left")?.value ?? "") / 100) * 1_920;
-  const width = toPixels(style.get("width")?.value ?? "");
-  return left + toPixels(style.get("margin-left")?.value ?? "") + (Number.isNaN(width) ? 0 : width) > 0;
+/**
+ * "left: 50%; margin-left: -400px" centers a wide element, and "left: 100%"
+ * with its width as a negative margin or translation puts it at the right edge.
+ */
+function isMovedFromAnchor(style: Style): boolean {
+  const get = (name: string) => style.get(name)?.value ?? "";
+  const share = /^[\d.]+%$/.test(get("left")) ? Number.parseFloat(get("left")) : 0;
+  if (share < 30 || share > 100) return false;
+  const offsets = [get("margin-left"), get("translate").split(" ")[0] ?? "", ...shiftsOf(get("transform")).filter(([, axis]) => axis === 0).map(([offset]) => offset)];
+  const end = offsets.reduce((sum, offset) => sum + (toPixels(offset) || 0), toPixels(get("width")) || 0);
+  // Some part of it is on a desktop screen, or it ends behind its anchor.
+  return share <= 70 ? (share / 100) * MAX_SCREEN + end > 0 : end >= 0;
 }
 
 /** How much a filter leaves of the text; 1 when it does not say. */
@@ -425,14 +451,18 @@ const isScaledAway = remembered((transform: string): boolean => {
     const isSmall = (value: number | undefined) => value !== undefined && value < MIN_SCALE;
     if (/^scale(?:x|y)?$/.test(name) && values.some(isSmall)) return true;
     if (name === "scale3d" && values.slice(0, 2).some(isSmall)) return true;
-    // Turned so that it is seen from the side.
-    if (/^rotate[xy]$/.test(name) && Math.abs(Math.cos((toDegrees(list.trim()) * Math.PI) / 180)) < MIN_SCALE / 2) return true;
+    if (/^rotate[xy]$/.test(name) && isTurnedAway(list)) return true;
     if (name === "matrix3d" && ((isSmall(values[0]) && isSmall(values[1])) || (isSmall(values[4]) && isSmall(values[5])))) return true;
     // matrix(a, b, c, d, …): an axis is lost when both of its factors are small.
     if (name === "matrix" && ((isSmall(values[0]) && isSmall(values[1])) || (isSmall(values[2]) && isSmall(values[3])))) return true;
   }
   return false;
 });
+
+/** Turned so that it is seen from the side. */
+function isTurnedAway(angle: string): boolean {
+  return Math.abs(Math.cos((toDegrees(angle.trim()) * Math.PI) / 180)) < MIN_SCALE / 2;
+}
 
 function toDegrees(angle: string): number {
   return Number.parseFloat(angle) * (angle.endsWith("turn") ? 360 : angle.endsWith("grad") ? 0.9 : angle.endsWith("rad") ? 180 / Math.PI : 1);
@@ -441,10 +471,12 @@ function toDegrees(angle: string): number {
 /** How much a transform shrinks or enlarges, where it is plainly written. */
 const scaleOf = remembered((transform: string): number => {
   const factors = transformParts(transform).flatMap(([name, list]) => {
-    const values = list.split(",", 6).map((factor) => fraction(factor.trim()));
+    const values = list.split(",", 16).map((factor) => fraction(factor.trim()));
     if (/^scale[xy]?$/.test(name)) return Math.min(...values);
-    const [a = 1, b = 0, c = 0, d = 1] = values;
-    return name === "matrix" ? Math.min(Math.hypot(a, b), Math.hypot(c, d)) : [];
+    if (name === "scale3d") return Math.min(...values.slice(0, 2));
+    if (/^rotate[xy]$/.test(name)) return isTurnedAway(list) ? 0 : 1;
+    const [a = 1, b = 0, c = 0, d = 1] = name === "matrix3d" ? [values[0], values[1], values[4], values[5]] : values;
+    return name.startsWith("matrix") ? Math.min(Math.hypot(a, b), Math.hypot(c, d)) : [];
   });
   return factors.reduce((product, factor) => product * (Number.isNaN(factor) ? 1 : factor), 1);
 });
@@ -457,8 +489,6 @@ interface Ink {
   back: Rgb | null;
   /** A background clipped to the text, which shows through transparent letters; its color is null when it cannot be known. */
   clip: { color: Rgb | null } | null;
-  /** How the element is mixed with the declared background behind it. */
-  blend: { mix: Mix; behind: Rgb } | null;
   /** Colors of an outline or a shadow, which show a text that has no color of its own. */
   outlines: readonly Rgb[];
   /** The page asks for the browser's dark colors. */
@@ -491,7 +521,7 @@ interface Ink {
 }
 
 const BLACK: Rgb = [0, 0, 0];
-const PAGE_INK: Ink = { text: BLACK, invisible: false, back: [255, 255, 255], link: [0, 0, 238], clip: null, blend: null, outlines: [], isDark: false, indentedBy: null, indentsBlocks: null, hiddenBy: null, boxHiddenBy: null, hasStroke: false, opacity: 1, scale: 1, unit: 1, flex: null, isItem: false, size: 16, tinyBy: null };
+const PAGE_INK: Ink = { text: BLACK, invisible: false, back: [255, 255, 255], link: [0, 0, 238], clip: null, outlines: [], isDark: false, indentedBy: null, indentsBlocks: null, hiddenBy: null, boxHiddenBy: null, hasStroke: false, opacity: 1, scale: 1, unit: 1, flex: null, isItem: false, size: 16, tinyBy: null };
 /** With "color-scheme: dark", as Chromium draws it. */
 const DARK_PAGE_INK: Ink = { ...PAGE_INK, text: [255, 255, 255], back: [18, 18, 18], link: [158, 158, 255], isDark: true };
 const DARK_BUTTON_BACK: Rgb = [107, 107, 107];
@@ -513,8 +543,8 @@ function inkOf(el: DomElement, style: Style, outer: Ink): Ink {
   const opacity = (fraction(get("opacity")) || 1) * filterOpacity(get("filter"));
   if (opacity < 1) ink = { ...ink, opacity: ink.opacity * opacity };
   const factors = get("scale").split(" ").map(fraction).filter((factor) => !Number.isNaN(factor));
-  const scale = (isInline ? 1 : scaleOf(get("transform")) * Math.min(1, ...factors)) * (fraction(get("zoom")) || 1);
-  if (el.tagName === "svg") ink = { ...ink, unit: ink.unit * unitOfDrawing(el, style) };
+  const scale = (isInline || TEXT_PARTS.has(el.tagName) ? 1 : scaleOf(get("transform")) * (factors.length > 0 ? Math.min(...factors) : 1)) * (fraction(get("zoom")) || 1);
+  if (el.tagName === "svg") ink = { ...ink, unit: ink.unit * unitOfDrawing(el, style, isNamespaced(el.parent)) };
   if (scale !== 1) ink = isDrawn(el) ? { ...ink, unit: ink.unit * scale } : { ...ink, scale: ink.scale * scale };
   const scheme = declared(style.get("color-scheme"));
   if (scheme !== undefined) ink = { ...ink, isDark: isOnlyDark(scheme) };
@@ -527,13 +557,8 @@ function inkOf(el: DomElement, style: Style, outer: Ink): Ink {
   const writtenSize = style.get("font-size")?.value;
   const size = writtenSize === undefined && CONTROL_TAGS.has(el.tagName) ? CONTROL_SIZE : fontSize(writtenSize, outer.size);
   if (size !== outer.size || ink.unit !== outer.unit) {
-    const isTiny = size !== null && size * ink.unit <= (ink.unit === 1 ? 1 : MIN_DRAWN_SIZE);
+    const isTiny = ink.unit === 1 ? size !== null && size <= 1 : (size ?? PAGE_INK.size ?? 16) * ink.unit <= MIN_DRAWN_SIZE;
     ink = { ...ink, size, tinyBy: isTiny ? because(style, "font-size") : null };
-  }
-  const mix = MIXES.get(get("mix-blend-mode"));
-  // Nothing is mixed with the window itself, which a page without a background shows.
-  if (mix !== undefined && outer.blend === null && outer.back !== null && outer.back !== PAGE_INK.back && outer.back !== DARK_PAGE_INK.back) {
-    ink = { ...ink, blend: { mix, behind: outer.back } };
   }
   // SVG text is painted with fill, not color.
   if (el.tagName === "svg") ink = { ...ink, text: null, invisible: false, back: null, clip: null, hasStroke: false };
@@ -558,21 +583,22 @@ function inkOf(el: DomElement, style: Style, outer: Ink): Ink {
       outlines: [],
     };
   }
-  if (el.tagName === "body") ink = { ...ink, link: solid(legacyColor(el.attribs["link"]), ink.isDark) ?? ink.link };
+  if (el.tagName === "body") ink = { ...ink, link: solid(legacyColor(shortAttribute(el, "link")), ink.isDark) ?? ink.link };
 
-  const background = style.get("background-color")?.value ?? legacyColor(el.attribs["bgcolor"]);
+  const background = style.get("background-color")?.value ?? legacyColor(shortAttribute(el, "bgcolor"));
   const image = style.get("background-image")?.value ?? (el.attribs["background"] === undefined ? "" : "url(");
   const isUnknown = /url\(|gradient\(|image|var\(/.test(image);
   if (isUnknown || (background !== undefined && background !== "currentcolor")) {
     const back = isUnknown ? null : paint(background ?? "", outer.back, ink.isDark);
-    if (get("background-clip").includes("text")) ink = { ...ink, clip: { color: back } };
+    const isClipped = get("background-clip").includes("text");
     // What covers most of the background behind it also covers what is clipped to the text there.
-    else ink = { ...ink, back, clip: !isUnknown && (colorIn(background ?? "", ink.isDark)?.[3] ?? 0) < 0.5 ? outer.clip : null };
+    const clip = !isUnknown && (colorIn(background ?? "", ink.isDark)?.[3] ?? 0) < 0.5 ? outer.clip : null;
+    ink = { ...ink, back: isClipped ? outer.back : back, clip: clip ?? (isClipped ? { color: back } : null) };
   }
 
   const fill = style.get("text-fill")?.value;
   const written = fill === undefined || fill === "currentcolor" ? style.get("color")?.value : fill;
-  const attribute = el.tagName === "font" ? el.attribs["color"] : el.tagName === "body" ? el.attribs["text"] : undefined;
+  const attribute = el.tagName === "font" ? shortAttribute(el, "color") : el.tagName === "body" ? shortAttribute(el, "text") : undefined;
   const text = written ?? legacyColor(attribute);
   if (text !== undefined && /^(?:inherit|unset|currentcolor)$/.test(text)) ink = { ...ink, text: outer.text, invisible: outer.invisible };
   else if (text !== undefined && !text.startsWith("revert")) {
@@ -596,15 +622,17 @@ function paintSvg(ink: Ink, style: Style): Ink {
 const MIN_STROKE = 0.5;
 const MAX_SHADOWS = 10;
 
+/** Colors of the shadows that are near the text. */
+const nearShadows = remembered((shadows: string): (string | undefined)[] =>
+  splitCss(shadows, ",").slice(0, MAX_SHADOWS).map((shadow) => readShadow(shadow.trim())).filter((shadow) => (shadow?.offsets ?? []).every((offset) => Math.abs(toPixels(offset)) < MIN_OFFSET)).map((shadow) => shadow?.color),
+);
+
 function outlinesOf(style: Style, outer: Ink): readonly Rgb[] {
   const [width, shadow] = [declared(style.get("text-stroke-width")), declared(style.get("text-shadow"))];
   if (width === undefined && shadow === undefined) return outer.outlines;
   const colors: (string | undefined)[] = [];
   if (width !== undefined && (/^[a-z]+$/.test(width) || toPixels(width) >= MIN_STROKE)) colors.push(style.get("text-stroke-color")?.value);
-  for (const source of splitCss(shadow ?? "", ",").slice(0, MAX_SHADOWS)) {
-    const { offsets = [], color } = readShadow(source.trim()) ?? {};
-    if (offsets.every((offset) => Math.abs(toPixels(offset)) < MIN_OFFSET)) colors.push(color);
-  }
+  colors.push(...nearShadows(shadow ?? ""));
   return colors.map((color) => (color === undefined ? null : parseColor(color, outer.isDark))).flatMap((color) => (color === null || color[3] < 0.5 ? [] : [[color[0], color[1], color[2]] as Rgb]));
 }
 
@@ -624,9 +652,13 @@ function declared(style: StyleValue | undefined): string | undefined {
   return style.value;
 }
 
+const [colorInLight, colorInDark] = [false, true].map((isDark) =>
+  remembered((value: string): Rgba | null => parseColor(value, isDark) ?? splitWords(value).slice(0, 12).map((word) => parseColor(word, isDark)).find((color) => color !== null) ?? null),
+) as [(value: string) => Rgba | null, (value: string) => Rgba | null];
+
 /** A shorthand holds the color among other words. */
 function colorIn(value: string, isDark: boolean): Rgba | null {
-  return parseColor(value, isDark) ?? splitWords(value).slice(0, 12).map((word) => parseColor(word, isDark)).find((color) => color !== null) ?? null;
+  return isDark ? colorInDark(value) : colorInLight(value);
 }
 
 function paint(value: string, behind: Rgb | null, isDark: boolean): Rgb | null {
@@ -643,55 +675,43 @@ function blend([r, g, b, alpha]: Rgba, behind: Rgb | null): Rgb | null {
   return [mix(r, behind[0]), mix(g, behind[1]), mix(b, behind[2])];
 }
 
-/** What a channel becomes, both from 0 to 1. Other modes leave white on white as it is, and are not computed. */
-type Mix = (over: number, under: number) => number;
-const MIXES: ReadonlyMap<string, Mix> = new Map<string, Mix>([
-  ["difference", (over, under) => Math.abs(over - under)],
-  ["exclusion", (over, under) => over + under - 2 * over * under],
-  ["multiply", (over, under) => over * under],
-  ["screen", (over, under) => over + under - over * under],
-  ["darken", Math.min],
-  ["lighten", Math.max],
-]);
-
-/** The text and what is behind it as they are drawn. */
-function drawn(text: Rgb, back: Rgb, blended: Ink["blend"]): [text: Rgb, back: Rgb] {
-  if (blended === null) return [text, back];
-  const { mix, behind } = blended;
-  const mixed = (color: Rgb): Rgb => {
-    const [r, g, b] = color.map((channel, index) => 255 * mix(channel / 255, (behind[index] ?? 0) / 255)) as [number, number, number];
-    return [r, g, b];
-  };
-  // The same background means that the element has none of its own to mix.
-  return [mixed(text), back === behind ? back : mixed(back)];
-}
-
-/** Pixels in a unit of what is inside: an <svg> fits its viewBox into its own size. */
-function unitOfDrawing(el: DomElement, style: Style): number {
-  const [, , ...units] = (el.attribs["viewBox"] ?? "").trim().split(/[\s,]+/, 4).map(Number);
-  if (units.length < 2 || units.some(Number.isNaN)) return 1;
-  if (units.some((unit) => unit <= 0)) return 0;
-  const scales = ["width", "height"].flatMap((name, index) => {
-    const written = toPixels(style.get(name)?.value ?? el.attribs[name]?.trim().toLowerCase() ?? "");
-    const most = toPixels(style.get(`max-${name}`)?.value ?? "");
-    const size = Number.isNaN(most) ? written : Math.min(Number.isNaN(written) ? most : written, most);
-    const unit = size / (units[index] ?? 1);
-    return Number.isNaN(unit) ? [] : [unit];
-  });
+/**
+ * Pixels in a unit of what is inside: an <svg> fits its viewBox into its own
+ * size. Text is only taken to be enlarged where that is plain.
+ */
+function unitOfDrawing(el: DomElement, style: Style, isNested: boolean): number {
+  const viewBox = VIEW_BOX.exec(shortAttribute(el, "viewBox") ?? "");
+  const [width = 0, height = 0] = viewBox?.slice(1).map(Number) ?? [];
+  // Browsers ignore a viewBox with a negative size, and draw nothing in one of no size.
+  if (viewBox === null) return shortAttribute(el, "viewBox") === TOO_LONG ? 0 : 1;
+  if ( !(width >= 0) || !(height >= 0)) return 1;
+  if (width === 0 || height === 0) return 0;
+  const units = [drawnSize(el, style, "width") / width, drawnSize(el, style, "height") / height].filter((unit) => !Number.isNaN(unit));
   // Without a size of its own, it is as wide as what it is in.
-  return scales.length > 0 ? Math.min(...scales) : ASSUMED_WIDTH / (units[0] ?? 1);
+  const unit = units.length > 0 ? Math.min(...units) : ASSUMED_WIDTH / width;
+  return isNested ? Math.min(unit, 1) : unit;
+}
+const VIEW_BOX = /^\s*[+-]?[\d.]+(?:e[+-]?\d+)?(?:\s*,\s*|\s+)[+-]?[\d.]+(?:e[+-]?\d+)?(?:\s*,\s*|\s+)([+-]?[\d.]+(?:e[+-]?\d+)?)(?:\s*,\s*|\s+)([+-]?[\d.]+(?:e[+-]?\d+)?)\s*$/i;
+
+/** Of an <svg>, in pixels; NaN when it is not known. */
+function drawnSize(el: DomElement, style: Style, name: "width" | "height"): number {
+  const read = (value: string | undefined) => (value === undefined ? Number.NaN : value === TOO_LONG ? 0 : value.endsWith("%") && name === "width" ? Number.parseFloat(value) * (ASSUMED_WIDTH / 100) : toPixels(value));
+  let size = read(style.get(name)?.value ?? shortAttribute(el, name)?.toLowerCase());
+  const [least, most] = [read(style.get(`min-${name}`)?.value), read(style.get(`max-${name}`)?.value)];
+  if (!Number.isNaN(most)) size = Number.isNaN(size) ? most : Math.min(size, most);
+  return Number.isNaN(least) || Number.isNaN(size) ? size : Math.max(size, least);
 }
 const ASSUMED_WIDTH = 1_000;
 /** Pixels, for text that a drawing shrinks. */
 const MIN_DRAWN_SIZE = 1.6;
 
-function isUnseen({ text, invisible, back, clip, blend: blended, hiddenBy, boxHiddenBy, indentedBy, tinyBy, opacity, scale, outlines }: Ink): boolean {
+function isUnseen({ text, invisible, back, clip, hiddenBy, boxHiddenBy, indentedBy, tinyBy, opacity, scale, outlines }: Ink): boolean {
   if (opacity < MIN_OPACITY || scale < MIN_SCALE) return true;
   if (boxHiddenBy !== null || hiddenBy !== null || indentedBy !== null || tinyBy !== null) return true;
   if (outlines.some((color) => back === null || contrast(color, back) >= MIN_CONTRAST)) return false;
   const color = invisible ? clip?.color : text;
   if (color === undefined) return true;
-  return color !== null && back !== null && contrast(...drawn(color, back, blended)) < MIN_CONTRAST;
+  return color !== null && back !== null && contrast(color, back) < MIN_CONTRAST;
 }
 
 function contrast(one: Rgb, other: Rgb): number {

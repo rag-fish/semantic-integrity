@@ -54,6 +54,8 @@ describe("hostile input is read in linear time", () => {
     ["nested media queries", `<style>${"@media (min-width:1px){".repeat(20_000)}</style>`],
     ["hidden and shown elements in turn", `<style>.h{color:#fff}.v{color:#000}</style>${"<span class=h>x</span><span class=h>y<span class=v>".repeat(240)}${"a<b></b>".repeat(100_000)}`],
     ["addresses that are never closed", `<style>${'.a{background:url( "x'.repeat(100_000)}</style><style>${"url(' ".repeat(100_000)}</style>`],
+    ["chains of any element", `<style>${`${Array(100).fill("*").join("+")}{color:red}`.repeat(40)}${`${Array(100).fill("*").join("~")}{color:red}`.repeat(40)}</style>${"<i>x</i>".repeat(20_000)}`],
+    ["long values and color attributes", `<style>p{text-shadow:${"1px 1px,".repeat(120)}1px 1px;background:${"0 ".repeat(480)}}</style>${`<p bgcolor=${"a".repeat(60)}></p>`.repeat(30_000)}${many(30_000, (i) => `<p style="left:${i}px"></p>`)}`],
     ["nested layers", `<style>${"@layer a{".repeat(40_000)}</style>`],
     ["nested selectors that repeat their parent", `<style>${"a".repeat(900)}{${`${"&".repeat(1000)}{color:red}`.repeat(100)}}</style>`],
     ["long shadows", `<p style="text-shadow:${",".repeat(990)}">x</p>`.repeat(1000)],

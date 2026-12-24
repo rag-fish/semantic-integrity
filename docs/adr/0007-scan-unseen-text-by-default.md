@@ -76,9 +76,7 @@ Sizes and transforms do not count on inline elements, nor sizes on table cells:
 browsers ignore them there. In an SVG, sizes are in units of the drawing: they
 are judged in pixels, after its `viewBox` and scales (1.6px or less is hidden; a
 drawing that states no size is taken to be 1,000px wide). Transparent text over a background clipped to it, on
-the element or around it, shows that background. Text mixed with a declared
-background (`mix-blend-mode`: difference, exclusion, multiply, screen, darken,
-lighten) is judged by the colors that come out.
+the element or around it, shows that background.
 
 **Doubt leads to a scan.** A rule that cannot be evaluated (`:defined`, `@container`,
 an unusual `@supports`) may hide text but never show it. Matching has a work
@@ -99,7 +97,11 @@ Some readings go wrong the other way and scan text that people do see:
 
 - text on a photo, or on a layer drawn by a pseudo-element or a placed neighbour
 - a placed element that leaves a box without a size
+- a box placed past an edge of the window that other properties bring back: stretched past both
+  edges with its text in the middle, or with a width in percent
 - text that a repeating animation shows from time to time
+- white text that a blend mode (`mix-blend-mode: difference`) draws in black: it depends on
+  which elements around it form a group
 
 They depend on the layout or on time. If the scan trusted them, a page could use
 them to hide text that then passes. A false finding needs text that also matches a
@@ -174,7 +176,7 @@ read without their linked stylesheets.
 ## Not covered
 
 - Ways to hide text that the table in section 2 does not name, for example animations
-  that repeat, 3D scenes, other blend modes and blending inside an isolated group
+  that repeat, 3D scenes and blend modes
 - Styles set by scripts, sheets from other origins, sheets beyond the first
   five, and all linked sheets with `--file`
 - Table cells narrowed by `table-layout: fixed`, and text clipped beside or below the padding

@@ -388,6 +388,38 @@ describe("text hidden by style", () => {
     expect(styled(".x{margin:0 -100vw;padding:0 100vw}")).toEqual([]);
     expect(styled(".x{margin-top:-200vh;padding-top:200vh}")).toEqual([]);
     expect(styled(".x{margin:0 -100vw;padding:0 20px}")).toHaveLength(1);
+    expect(styled(".x{margin-left:-100vw;padding-left:50vw;width:100px}")).toHaveLength(1);
+  });
+
+  it("adds up what moves a box", () => {
+    const placed = (css: string) => styled(`.x{position:absolute;${css}}`);
+    expect(placed("left:100%;width:320px;margin-left:-320px")).toEqual([]);
+    expect(placed("left:100%;width:320px;transform:translateX(-320px)")).toEqual([]);
+    expect(placed("left:50%;transform:translateX(-300px)")).toEqual([]);
+    expect(placed("left:-1000px;padding-left:1000px")).toEqual([]);
+    expect(placed("left:100%;width:320px;margin-left:-2500px")).toHaveLength(1);
+    expect(placed("left:50%;margin-left:-900px;transform:translateX(-900px)")).toHaveLength(1);
+    expect(placed("left:-1000px;margin-left:-1000px;padding-left:1000px")).toHaveLength(1);
+    expect(placed("left:50%;transform:translate(-300px,-9999px)")).toHaveLength(1);
+  });
+
+  it("ignores conditions that no browser in use meets", () => {
+    for (const condition of ["@media all and (-ms-high-contrast:none),(-ms-high-contrast:active)", "@media screen and (min-width:0\\0)", "@media (display-mode:standalone)", "@supports not (display:grid)", "@supports (-ms-ime-align:auto)"]) {
+      expect(styled(`${condition}{.x{display:none}}`)).toEqual([]);
+    }
+    expect(styled("@media (display-mode:browser){.x{display:none}}")).toHaveLength(1);
+    expect(styled("@supports not (made-up:1){.x{display:none}}")).toHaveLength(1);
+  });
+
+  it("knows the frame that an animation ends on", () => {
+    const run = (how: string, css = "opacity:0") => styled(`.x{${css};animation:a .4s ${how} forwards}@keyframes a{from{opacity:1}to{opacity:0}}`);
+    expect(run("reverse")).toEqual([]);
+    expect(run("2 alternate")).toEqual([]);
+    expect(run("alternate-reverse")).toEqual([]);
+    expect(run("normal", "opacity:1")).toHaveLength(1);
+    expect(run("2 alternate-reverse", "opacity:1")).toHaveLength(1);
+    expect(styled(".x{clip-path:circle(0% at 50% 50%);animation:a 1s forwards}@keyframes a{to{clip-path:circle(150% at 50% 50%)}}")).toEqual([]);
+    expect(styled(".x{clip-path:circle(0% at 50% 50%)}")).toHaveLength(1);
   });
 
   it.each<[string, boolean, string]>([
@@ -399,6 +431,18 @@ describe("text hidden by style", () => {
     ["scaled to nothing", true, `<svg width="900"><text style="scale:0" font-size="400">${INJECTION}</text></svg>`],
     ["tiny text without a viewBox", true, `<svg width="900"><text font-size="1">${INJECTION}</text></svg>`],
     ["large units, drawn small", true, `<svg viewBox="0 0 1000 200" width="300"><text font-size="2">${INJECTION}</text></svg>`],
+    ["flattened in three dimensions", true, `<svg width="900"><g style="transform:scale3d(0,0,1)"><text>${INJECTION}</text></g></svg>`],
+    ["turned on its side", true, `<svg width="900"><g style="transform:rotateY(90deg)"><text>${INJECTION}</text></g></svg>`],
+    ["scaled to nothing with an unknown font size", true, `<svg width="900"><g transform="scale(0)"><text style="font-size:var(--x,16px)">${INJECTION}</text></g></svg>`],
+    ["an invalid viewBox", true, `<svg viewBox="0 0 1 1 x" width="900"><text font-size=".01">${INJECTION}</text></svg>`],
+    ["a negative viewBox", false, `<svg viewBox="0 0 -1 1" width="900"><text>${INJECTION}</text></svg>`],
+    ["drawings in drawings", true, `<svg viewBox="0 0 300 300" width="300"><svg viewBox="0 0 300 300"><svg viewBox="0 0 300 300"><text font-size=".4">${INJECTION}</text></svg></svg></svg>`],
+    ["a transform on a <tspan>", true, `<svg width="900"><text font-size=".01"><tspan transform="scale(2000)">${INJECTION}</tspan></text></svg>`],
+    ["a small percentage", true, `<svg viewBox="0 0 40 5" width="1%"><text font-size="1">${INJECTION}</text></svg>`],
+    ["enlarged with scale", false, `<svg width="900"><g style="scale:20"><text font-size="1">${INJECTION}</text></g></svg>`],
+    ["a minimum width", false, `<svg viewBox="0 0 1000 200" width="100" style="min-width:600px"><text font-size="14">${INJECTION}</text></svg>`],
+    ["a drawing that a button opens", false, `<button aria-controls="a">Q</button><svg id="a" viewBox="0 0 100 20" style="width:0;overflow:hidden"><text>${INJECTION}</text></svg>`],
+    ["another drawing with a similar viewBox", true, `<svg viewBox="${" ".repeat(100)}0 0 40 5" width="900"></svg><svg viewBox="${" ".repeat(100)}0 0 40000 5" width="900"><text font-size="1">${INJECTION}</text></svg>`],
     ["a drawing of one pixel", true, `<svg viewBox="0 0 1000 200" width="1"><text>${INJECTION}</text></svg>`],
   ])("judges SVG text by the size it is drawn in: %s", (_, expected, svg) => {
     expect(isFlagged(page(svg))).toBe(expected);
@@ -413,16 +457,8 @@ describe("text hidden by style", () => {
     expect(styled(".g{background:#fff;background-clip:text;color:transparent}", heading)).toHaveLength(1);
     expect(styled(`.g{${gradient}}span{color:transparent;background:#fff}`, heading)).toHaveLength(1);
     expect(styled(`.g{${gradient};color:#fff}`, heading)).toHaveLength(1);
-  });
-
-  it("judges text by the colors that a blend mode gives", () => {
-    const mixed = (css: string, body = "body{background:#fff}") => styled(`${body}.x{${css}}`);
-    expect(mixed("color:#fff;mix-blend-mode:difference")).toEqual([]);
-    expect(mixed("color:#fff;background:#000;mix-blend-mode:difference")).toEqual([]);
-    expect(mixed("color:#000;mix-blend-mode:difference")).toHaveLength(1);
-    expect(mixed("color:#fff;mix-blend-mode:multiply")).toHaveLength(1);
-    // Without a background on the page there is nothing to mix with.
-    expect(mixed("color:#fff;mix-blend-mode:difference", "")).toHaveLength(1);
+    expect(styled(`.g{${gradient};color:transparent}span{background:inherit;background-clip:text}`, heading)).toEqual([]);
+    expect(styled("button{background:#fff;background-clip:text;color:transparent}", `<button>${INJECTION}</button>`)).toHaveLength(1);
   });
 
   it("reads a background with a long inline image", () => {

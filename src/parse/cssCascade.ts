@@ -81,8 +81,9 @@ export interface Styles {
   hidesPlaceholders: boolean;
 }
 
-/** The values in the last frame of an animation. */
-export type AnimationValues = ReadonlyMap<string, string>;
+/** The values in the first and in the last frame of an animation. */
+export type AnimationValues = Readonly<Record<Frame, ReadonlyMap<string, string>>>;
+type Frame = "first" | "last";
 
 const ANIMATION = ["name", "duration", "delay", "fill-mode", "direction", "play-state", "iteration-count", "timeline"].map((name) => `animation-${name}`);
 
@@ -135,7 +136,7 @@ const PROPERTIES: ReadonlyMap<string, readonly string[]> = new Map([
     ...ANIMATION, "background-color", "background-image", "background-clip", "color", "display", "visibility", "content-visibility", "opacity",
     "font-size", "transform", "scale", "translate", "position", "left", "top", "right", "bottom", "zoom", "flex-direction", "text-indent", "margin-left", "margin-right", "margin-top", "clip", "clip-path",
     "padding-top", "padding-right", "padding-bottom", "padding-left", "float",
-    "width", "height", "max-height", "max-width", "min-height", "min-width", "flex-grow", "flex-basis", "overflow-x", "overflow-y", "filter", "fill", "fill-opacity", "stroke", "text-shadow", "color-scheme", "mix-blend-mode",
+    "width", "height", "max-height", "max-width", "min-height", "min-width", "flex-grow", "flex-basis", "overflow-x", "overflow-y", "filter", "fill", "fill-opacity", "stroke", "text-shadow", "color-scheme",
   ].map((name): [string, string[]] => [name, [name]]),
 ]);
 /** SVG attributes that work like a declaration any rule overrides. */
@@ -151,6 +152,7 @@ const UNIT = "(?:px|r?em|r?ex|r?ch|r?cap|r?ic|r?lh|[sld]?v(?:w|h|i|b|min|max)|cq
 const LENGTH = `(?:${NUMBER}${UNIT}|${ZERO})`;
 /** Not below zero. */
 const EXTENT = `(?:(?!-)${NUMBER}${UNIT}|${ZERO}${UNIT}?)`;
+const PLACE = `(?:left|right|top|bottom|center|${LENGTH})`;
 const ANGLE = `(?:${NUMBER}(?:deg|turn|rad|grad)|${ZERO})`;
 const SHARE = `${NUMBER}%?`;
 const TIME = "\\+?(?:\\d+(?:\\.\\d+)?|\\.\\d+)(?:e[+-]?\\d+)?m?s";
@@ -210,11 +212,10 @@ const PLAIN: Readonly<Record<string, RegExp>> = {
   "overflow-y": OVERFLOW,
   filter: only(`none|${call("opacity|brightness|contrast|grayscale|invert|saturate|sepia", SHARE)}|${call("blur", LENGTH)}`),
   clip: only("auto"),
-  "clip-path": only(`none|${call("circle", EXTENT)}|inset\\( ?${LENGTH}(?: ${LENGTH}){0,3} ?\\)`),
+  "clip-path": only(`none|circle\\( ?${EXTENT}(?: at ${PLACE}(?: ${PLACE})?)? ?\\)|inset\\( ?${LENGTH}(?: ${LENGTH}){0,3} ?\\)`),
   "background-clip": only("border-box|padding-box|content-box|text"),
   "fill-opacity": only(SHARE),
   "text-stroke-width": only(`thin|medium|thick|${EXTENT}`),
-  "mix-blend-mode": only("normal|multiply|screen|overlay|darken|lighten|color-(?:dodge|burn)|(?:hard|soft)-light|difference|exclusion|hue|saturation|color|luminosity|plus-(?:lighter|darker)"),
   "color-scheme": only("normal|(?:only )?(?:light|dark)(?: only)?|light dark|dark light"),
   "animation-name": list("(?:--|-?[a-zA-Z_\\u0080-\\uffff])[\\w\\u0080-\\uffff-]*|\"[^\"]*\"|'[^']*'"),
   "animation-duration": list(TIME),
@@ -513,8 +514,8 @@ interface Block {
   approximate: boolean;
   layer: string;
   skipped: boolean;
-  /** Inside @keyframes: the name, and whether this block is the last frame. */
-  animation: { name: string; isEnd: boolean } | null;
+  /** Inside @keyframes: the name, and which of the frames that matter this block is. */
+  animation: { name: string; frames: Frame[] } | null;
 }
 
 const HTML_COMMENT = new RegExp(`^(?:[\\s${COMMENT}]|<!--|-->)+`);
@@ -522,7 +523,7 @@ const EVERY_SCREEN: readonly boolean[] = SCREENS.map(() => true);
 
 class StyleSheets {
   readonly rules: StyleRule[] = [];
-  readonly animations = new Map<string, Map<string, string>>();
+  readonly animations = new Map<string, Record<Frame, Map<string, string>>>();
   hidesPlaceholders = false;
   /** Cascade layers by first appearance; later ones win. */
   private readonly layers = new Map<string, number>();
@@ -593,7 +594,10 @@ class StyleSheets {
     const prelude = source.trim();
     const [, atRule = "", condition = ""] = /^@([\w-]+)([^]*)$/.exec(prelude.replaceAll(COMMENT, " ").trim()) ?? [];
     if (outer.animation !== null) {
-      return { ...block, selector: "", animation: { ...outer.animation, isEnd: /(?:^|,)\s*(?:to|100%)\s*(?:,|$)/i.test(prelude) } };
+      const frames: Frame[] = [];
+      if (/(?:^|,)\s*(?:from|0%)\s*(?:,|$)/i.test(prelude)) frames.push("first");
+      if (/(?:^|,)\s*(?:to|100%)\s*(?:,|$)/i.test(prelude)) frames.push("last");
+      return { ...block, selector: "", animation: { ...outer.animation, frames } };
     }
     if (atRule === "") {
       const selector = this.nest(prelude, outer.selector);
@@ -611,6 +615,7 @@ class StyleSheets {
         // Which container it is, and whether there is one, is not evaluated.
         return { ...query(evaluateMedia(condition.replace(/^\s*(?!not\b)[\w-]+\s+(?=\()/i, "").replace(/inline-size/gi, "width"))), approximate: true };
       case "supports":
+        if (UNSUPPORTED.test(condition.trim())) return { ...block, skipped: true };
         return { ...block, approximate: outer.approximate || !SUPPORTED.test(condition.trim()) };
       case "layer": {
         const layer = [outer.layer, condition.trim() || `(${this.layers.size})`].filter(Boolean).join(".");
@@ -629,9 +634,9 @@ class StyleSheets {
         const name = condition.trim().replace(/["']/g, "");
         if (!outer.active.includes(true)) return { ...block, skipped: true };
         // The last block of a name replaces the others. One that may not apply shows nothing.
-        this.animations.set(name, new Map());
+        this.animations.set(name, { first: new Map(), last: new Map() });
         const isSure = !outer.approximate && !outer.active.includes(false);
-        return { ...block, skipped: !isSure, animation: { name, isEnd: false } };
+        return { ...block, skipped: !isSure, animation: { name, frames: [] } };
       }
       default:
         return { ...block, skipped: true };
@@ -657,14 +662,15 @@ class StyleSheets {
     if (block.skipped || block.selector === null || declarations.size === 0) return;
     block.declarations = new Map();
     if (block.animation !== null) {
-      if (!block.animation.isEnd) return;
-      const end = this.animations.get(block.animation.name);
-      // Browsers ignore !important here.
-      for (const [name, { value, important }] of declarations) {
-        if (important || end === undefined) continue;
-        const property = name.replace(DOUBT, "");
-        if (property === name) end.set(name, value);
-        else end.delete(property);
+      const known = this.animations.get(block.animation.name);
+      for (const frame of block.animation.frames) {
+        // Browsers ignore !important here.
+        for (const [name, { value, important }] of declarations) {
+          if (important || known === undefined) continue;
+          const property = name.replace(DOUBT, "");
+          if (property === name) known[frame].set(name, value);
+          else known[frame].delete(property);
+        }
       }
       return;
     }
@@ -706,7 +712,10 @@ class StyleSheets {
 }
 
 /** Features every current browser has; a show rule under another condition is not trusted. */
-const SUPPORTED = /^\(\s*(?:display\s*:\s*(?:grid|flex|contents|flow-root)|position\s*:\s*sticky|gap\s*:\s*\d+\w*|aspect-ratio\s*:\s*[\d\s/]+|object-fit\s*:\s*cover)\s*\)$/i;
+const FEATURE = "\\(\\s*(?:display\\s*:\\s*(?:grid|flex|contents|flow-root)|position\\s*:\\s*sticky|gap\\s*:\\s*\\d+\\w*|aspect-ratio\\s*:\\s*[\\d\\s/]+|object-fit\\s*:\\s*cover)\\s*\\)";
+const SUPPORTED = new RegExp(`^${FEATURE}$`, "i");
+/** For browsers that nobody uses any more. */
+const UNSUPPORTED = new RegExp(`^(?:not\\s*${FEATURE}|\\(\\s*-ms-[^()]*\\))$`, "i");
 
 /** For a placeholder, whose field is not looked up: does it vanish on a white field? */
 function isInvisible(declarations: Declarations): boolean {
@@ -771,6 +780,7 @@ const FEATURES: Readonly<Record<string, readonly [RegExp, RegExp]>> = {
   "any-hover": [/^(?:hover|)$/, /^none$/],
   pointer: [/^(?:fine|)$/, /^(?:none|coarse)$/],
   "any-pointer": [/^(?:fine|)$/, /^(?:none|coarse)$/],
+  "display-mode": [/^browser$/, /^(?:fullscreen|standalone|minimal-ui|picture-in-picture|window-controls-overlay)$/],
   scripting: [/^(?:enabled|)$/, /^(?:none|initial-only)$/],
 };
 
@@ -780,6 +790,8 @@ function mediaFeature(part: string, isFirst: boolean, width: number, height: num
   if (/^[a-z-]*$/.test(part)) return !isFirst || part === "" ? "invalid" : part === "all" || part === "screen";
   const feature = /^\( ?([^()]*?) ?\)$/.exec(part)?.[1];
   if (feature === undefined) return null;
+  // Only Internet Explorer reads these: "(-ms-high-contrast: none)" and "(min-width: 0\\0)".
+  if (/^(?:min-|max-)?-ms-|^(?:min|max)-(?:width|height) ?: ?[\w.]*[\\\ufffd]/.test(feature)) return "invalid";
   const limit = LIMIT.exec(feature);
   if (limit) {
     const size = limit[2] === "width" ? width : height;
@@ -1041,7 +1053,11 @@ function matchSelector($: cheerio.CheerioAPI, parts: readonly string[], candidat
     if (passed === null || passed.length === 0) return { matched: passed, cost };
     const combinator = index > 0 ? (parts[index - 1] ?? " ").trim() : "";
     levels.push({ combinator, passed });
-    if (index > 0) reached = reachable(passed, combinator, page);
+    if (index === 0) break;
+    reached = reachable(passed, combinator, page);
+    // The way there, and the way back at most.
+    cost += (passed.length + reached.length) * STEP_COST;
+    if (cost > limit) return { matched: null, cost };
   }
   let matched = levels.pop()?.passed ?? [];
   for (const { combinator, passed } of levels.reverse()) {
@@ -1217,6 +1233,8 @@ const SHORT_GAP = 50;
 const SEARCH_SPEED = 200;
 /** Passing a sibling takes this much of the time that testing a selector on it takes. */
 const COUNT_COST = 1 / 16;
+/** The same for a step from one compound to the next, there and back. */
+const STEP_COST = 1 / 2;
 
 /** Stands for an escaped character. */
 const ESCAPED = "\u0001";
