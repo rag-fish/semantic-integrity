@@ -189,6 +189,8 @@ export interface Markup {
   breaks: number[];
   /** Tags that say something themselves, as attributes do. */
   tags: { start: number; end: number }[];
+  /** The text is as written, with tags and entities. */
+  isHtml: boolean;
 }
 
 /**

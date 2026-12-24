@@ -68,7 +68,7 @@ function firstMatch(pattern: RegExp | undefined, readings: Reading[], source: Pi
       if (end <= judgedUpTo[kind] || (seams !== undefined && !crossesSeam(seams, start, end))) continue;
       const around = passageAround(text, start, end, markup?.breaks ?? []);
       const written = text.slice(around.start, around.end);
-      const passage = squash(markup !== undefined && kind === "text" ? decodeEntities(written.replace(TAG, "")) : written);
+      const passage = squash(markup?.isHtml === true && kind === "text" ? decodeEntities(written.replace(TAG, "")) : written);
       if (accepts(passage)) return { start, end, passage };
       judgedUpTo[kind] = around.end;
     }
@@ -117,6 +117,8 @@ function shownLookup(shownText: string): (passage: string) => boolean {
   let shown: string | undefined;
   let budget = LOOKUP_BUDGET;
   return (passage) => {
+    // Nothing but tags and invisible characters.
+    if (passage === "") return false;
     const answer = known.get(passage);
     if (answer !== undefined) return answer;
     if (budget <= 0) return false;

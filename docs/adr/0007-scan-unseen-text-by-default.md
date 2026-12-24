@@ -103,6 +103,7 @@ Some readings go wrong the other way and scan text that people do see:
   negative margin, at `left: 50%` with a translation in pixels, stretched past both
   edges with its text in the middle, or with a width in percent
 - text that a repeating animation shows from time to time
+- text that `all: unset` makes visible: the property is not read
 - text in an SVG that is cropped to its box (`slice`) and much larger than it
 - white text that a blend mode (`mix-blend-mode: difference`) draws in black: it depends on
   which elements around it form a group
@@ -185,6 +186,7 @@ read without their linked stylesheets.
   five, and all linked sheets with `--file`
 - Table cells narrowed by `table-layout: fixed`, and text clipped beside or below the padding
   that keeps a box without height open
+- Text that `all` hides by undoing what showed it
 - Text in the color of an undeclared background on a page with a sheet that was not read
 - Text covered by another element, or on an image of the same color
 - The visible end of a box up to 3,000px wide that is partly in view: text at its hidden end passes

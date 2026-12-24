@@ -79,6 +79,8 @@ export interface Styles {
   animations: ReadonlyMap<string, AnimationValues>;
   /** A rule makes the placeholder of some field invisible. */
   hidesPlaceholders: boolean;
+  /** A sheet asks for another one, which is not read. */
+  hasImport: boolean;
 }
 
 /** The values in the first and in the last frame of an animation. */
@@ -139,7 +141,6 @@ const PROPERTIES: ReadonlyMap<string, readonly string[]> = new Map([
     "width", "height", "max-height", "max-width", "min-height", "min-width", "flex-grow", "flex-basis", "overflow-x", "overflow-y", "filter", "fill", "fill-opacity", "stroke", "text-shadow", "color-scheme",
   ].map((name): [string, string[]] => [name, [name]]),
 ]);
-const LONGHANDS = [...new Set([...PROPERTIES.values()].flat())];
 /** SVG attributes that work like a declaration any rule overrides. */
 const PRESENTATION = ["display", "visibility", "opacity", "font-size", "fill", "fill-opacity", "stroke"];
 
@@ -258,12 +259,12 @@ function presentationOf(el: DomElement): Declarations {
 }
 
 /** The last valid one wins, unless it is less important. */
-function addDeclaration(into: Declarations, source: string, resets = { left: 1 }): void {
+function addDeclaration(into: Declarations, source: string): void {
   const colon = source.indexOf(":");
   if (colon === -1 || colon > 100) return;
   const isSpace = new RegExp(`^[\\s${COMMENT}]+|[\\s${COMMENT}]+$`, "g");
   const property = source.slice(0, colon).replace(isSpace, "").toLowerCase();
-  const names = property === "all" ? LONGHANDS : PROPERTIES.get(property);
+  const names = PROPERTIES.get(property);
   if (names === undefined) return;
   const written = source.slice(colon + 1).replaceAll(COMMENT, " ").replace(/\s+/g, " ").trim();
   const important = / ?! ?important$/i.test(written);
@@ -271,11 +272,8 @@ function addDeclaration(into: Declarations, source: string, resets = { left: 1 }
   // Keyframe names are the only values here that heed the case.
   const whole = names.includes("animation-name") ? value : value.toLowerCase();
   if (whole === "" || whole.includes("!") || whole.length > MAX_VALUE) return;
-  if (property === "all" && !/^(?:inherit|initial|unset|revert|revert-layer)$/i.test(whole)) return;
-  // Every "all" is as large as dozens of declarations. Without it, what hides the text stays.
-  if (property === "all" && --resets.left < 0) return;
   for (const name of names) {
-    const plain = property === "all" ? (GLOBAL_KEYWORD.test(whole) ? whole : null) : longhand(property, name, whole);
+    const plain = longhand(property, name, whole);
     const known = into.get(name);
     if (plain === null) {
       into.set(name + DOUBT, { value: whole, important });
@@ -526,12 +524,13 @@ interface Block {
 const HTML_COMMENT = new RegExp(`^(?:[\\s${COMMENT}]|<!--|-->)+`);
 const EVERY_SCREEN: readonly boolean[] = SCREENS.map(() => true);
 
-const MAX_RESETS = 20_000;
-
 class StyleSheets {
   readonly rules: StyleRule[] = [];
   readonly animations = new Map<string, Record<Frame, Map<string, string>>>();
-  private readonly resets = { left: MAX_RESETS };
+  /** A sheet asks for another one, which is not read. */
+  hasImport = false;
+  /** Nothing but statements came before. */
+  private canImport = true;
   private readonly standardAnimations = new Set<string>();
   hidesPlaceholders = false;
   /** Cascade layers by first appearance; later ones win. */
@@ -547,6 +546,7 @@ class StyleSheets {
     this.quirks = quirks;
     for (const { css, media, isLinked } of sheets) {
       this.isLinked = isLinked === true;
+      this.canImport = true;
       const { active, approximate } = evaluateMedia(media);
       if (active.includes(true)) this.read(cleanCss(css), active, approximate);
     }
@@ -573,13 +573,14 @@ class StyleSheets {
       if (open.length === 1 && char !== "{" && !(char === ";" && isAtRule)) return;
       start = index + 1;
       if (char === "{") {
+        this.canImport = false;
         // What comes before a nested rule loses to it.
         this.flush(block);
         open.push(this.open(source, block));
         return;
       }
       if (isAtRule) this.readStatement(source, block);
-      else if (!block.skipped && block.selector !== null) addDeclaration(block.declarations, source, this.resets);
+      else if (!block.skipped && block.selector !== null) addDeclaration(block.declarations, source);
       if (char === "}") {
         this.flush(block);
         open.pop();
@@ -587,12 +588,14 @@ class StyleSheets {
     });
     // Browsers close what a sheet leaves open.
     const last = open.at(-1);
-    if (last !== undefined && last.selector !== null && !last.skipped) addDeclaration(last.declarations, css.slice(start), this.resets);
+    if (last !== undefined && last.selector !== null && !last.skipped) addDeclaration(last.declarations, css.slice(start));
+    if (open.length === 1) this.readStatement(css.slice(start), root);
     for (const block of open.reverse()) this.flush(block);
   }
 
   /** "@layer a, b;" only sets the order. */
   private readStatement(source: string, block: Block): void {
+    if (this.canImport && /^\s*@import\s*(?:url\(|["'])/i.test(source.slice(0, 100).replaceAll(COMMENT, " "))) this.hasImport = true;
     const names = /^\s*@layer\s+([^]*)$/i.exec(source.slice(0, MAX_PRELUDE).replaceAll(COMMENT, " "))?.[1];
     if (names === undefined || block.skipped) return;
     for (const name of names.split(",")) this.registerLayer([block.layer, name.trim()].filter(Boolean).join("."), block);
@@ -627,6 +630,7 @@ class StyleSheets {
         return query(evaluateMedia(condition));
       case "container":
         // Which container it is, and whether there is one, is not evaluated.
+        if (/\b(?:not|or)\b/i.test(condition)) return { ...block, approximate: true };
         return { ...query(evaluateMedia(condition.replace(/^\s*(?!not\b)[\w-]+\s+(?=\()/i, "").replace(/inline-size/gi, "width"))), approximate: true };
       case "supports":
         if (UNSUPPORTED.test(condition.trim())) return { ...block, skipped: true };
@@ -647,12 +651,12 @@ class StyleSheets {
       case "-webkit-keyframes": {
         const name = condition.trim().replace(/["']/g, "");
         if (!outer.active.includes(true)) return { ...block, skipped: true };
+        const isSure = !outer.approximate && !outer.active.includes(false);
         // Browsers prefer the standard form, wherever it stands.
         if (atRule.startsWith("-") && this.standardAnimations.has(name)) return { ...block, skipped: true };
-        if (!atRule.startsWith("-")) this.standardAnimations.add(name);
+        if (!atRule.startsWith("-") && isSure) this.standardAnimations.add(name);
         // The last block of a name replaces the others. One that may not apply shows nothing.
         this.animations.set(name, { first: new Map(), last: new Map() });
-        const isSure = !outer.approximate && !outer.active.includes(false);
         return { ...block, skipped: !isSure, animation: { name, frames: [] } };
       }
       default:
@@ -768,6 +772,11 @@ interface MediaResult {
   approximate: boolean;
 }
 
+/** Can a media query hold on any of the screens? */
+export function canApply(media: string): boolean {
+  return evaluateMedia(media).active.includes(true);
+}
+
 function evaluateMedia(source: string): MediaResult {
   if (source.trim() === "") return { active: EVERY_SCREEN, approximate: false };
   if (source.length > MAX_PRELUDE) return { active: EVERY_SCREEN, approximate: true };
@@ -794,12 +803,13 @@ function evaluateMedia(source: string): MediaResult {
 
 /** "not (…)" and "(…) or (…)"; null when unknown, undefined for any other query. */
 function readChoice(query: string, width: number, height: number): boolean | null | undefined {
-  const isNot = /^not ?\((?!.*\) (?:and|or) )/.test(query);
+  const isNot = /^not \((?!.*\) (?:and|or) )/.test(query);
   const isOr = /^\(.*\) or \(/.test(query) && !query.includes(" and ");
   if (!isNot && !isOr) return undefined;
-  const features = query.replace(/^not ?/, "").split(" or ").map((part) => mediaFeature(part.trim(), false, width, height));
+  const features: (boolean | "invalid" | null)[] = query.replace(/^not /, "").split(" or ").map((part) => (/^\(.*\)$/.test(part) ? mediaFeature(part, false, width, height) : null));
   if (isNot) return typeof features[0] === "boolean" ? !features[0] : features[0] === "invalid" ? false : null;
-  return features.includes(true) ? true : features.includes(null) ? null : false;
+  if (features.includes(null) || features.includes("invalid")) return null;
+  return features.includes(true);
 }
 
 const SIZE_IN_QUERY = "(\\d+(?:\\.\\d+)?|\\.\\d+)(px|r?em)?";
@@ -875,7 +885,7 @@ export interface StyleSheet {
 export function resolveStyles($: cheerio.CheerioAPI, elements: DomElement[], sheets: readonly StyleSheet[]): Styles {
   // parse5 records whether the page lacks a modern doctype; class and id names then ignore case.
   const quirks = $.root()[0]?.["x-mode"] === "quirks";
-  const { rules, animations, hidesPlaceholders } = new StyleSheets(sheets, quirks);
+  const { rules, animations, hidesPlaceholders, hasImport } = new StyleSheets(sheets, quirks);
   const matches = matchRules($, elements, rules, quirks);
   const known = new Map<string, readonly (readonly Style[])[]>();
   let budget = CASCADE_BUDGET;
@@ -906,7 +916,7 @@ export function resolveStyles($: cheerio.CheerioAPI, elements: DomElement[], she
     if (key !== null) known.set(key, styles);
     return styles;
   };
-  return { stylesOf, animations, hidesPlaceholders };
+  return { stylesOf, animations, hidesPlaceholders, hasImport };
 }
 
 /** Declarations to copy for one more element with these uncertain styles; 0 when there is only one style. */

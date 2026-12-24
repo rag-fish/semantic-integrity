@@ -12,7 +12,7 @@ import { fetchPage, fetchRobotsTxt, validateUrl, type FetchOptions } from "./fet
 import { notesForPage, parseLlmsTxt } from "./parse/parseLlmsTxt.js";
 import { parsePage } from "./parse/parsePage.js";
 import { computeScore, verdictOf } from "./score/score.js";
-import { SCHEMA_VERSION, type AuditResult, type Finding, type PageSnapshot, type ParsedPage } from "./types.js";
+import { SCHEMA_VERSION, type AuditResult, type FetchedResource, type Finding, type PageSnapshot, type ParsedPage } from "./types.js";
 
 export type { AuditResult, Finding, LLMReadinessScore, PageSnapshot } from "./types.js";
 export { SCHEMA_VERSION } from "./types.js";
@@ -52,7 +52,7 @@ export async function edgeBlockAdvisoryFor(url: URL, options: FetchOptions = {})
  * This is the seam used by tests and by any caller that supplies its own HTML.
  */
 export function auditSnapshot(snapshot: PageSnapshot): AuditResult {
-  const parsed = parsePage(snapshot.html, { stylesheets: stylesheetBodies(snapshot) });
+  const parsed = parsePage(snapshot.html, { stylesheets: readStylesheets(snapshot).map((sheet) => sheet.body ?? ""), isRead: readLookup(snapshot) });
   const pageType = detectPageType(parsed, snapshot.finalUrl);
 
   const reports = [
@@ -120,11 +120,22 @@ function renderingAdvisories(parsed: ParsedPage): string[] {
   ];
 }
 
-/** Bodies of the linked stylesheets that were fetched successfully. */
-function stylesheetBodies(snapshot: PageSnapshot): string[] {
-  return (snapshot.stylesheets ?? [])
-    .filter((sheet) => sheet.statusCode !== undefined && sheet.statusCode < 300 && sheet.body !== undefined)
-    .map((sheet) => sheet.body ?? "");
+/** The linked stylesheets that were fetched successfully. */
+function readStylesheets(snapshot: PageSnapshot): FetchedResource[] {
+  return (snapshot.stylesheets ?? []).filter((sheet) => sheet.statusCode !== undefined && sheet.statusCode < 300 && sheet.body !== undefined);
+}
+
+/** Tells whether the sheet that an href names is one of them. */
+function readLookup(snapshot: PageSnapshot): (href: string) => boolean {
+  const read = new Set(readStylesheets(snapshot).map(({ url }) => url));
+  return (href) => {
+    try {
+      return read.has(new URL(href, snapshot.finalUrl).toString());
+    } catch {
+      // Browsers load nothing from it either.
+      return true;
+    }
+  };
 }
 
 /** llms.txt notes describing the audited URL, if llms.txt lists it. */

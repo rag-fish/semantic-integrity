@@ -19,20 +19,26 @@ export interface Reading {
 export const TEXT_BREAK = "\u2029";
 /** A tag in a string, with its name. */
 export const TAG = /<\/?([a-z][a-z\d-]*)(?![a-z\d-])[^<>]*>/gi;
-export const ENTITY = /&(?:#\d{1,7}|#x[\da-f]{1,6}|[a-z]{2,6});/i;
+/** Of the names, the semicolon can be missing after the old ones. */
+export const ENTITY = /&(?:#x0*([\da-f]{1,6});?|#0*(\d{1,7});?|(amp|lt|gt|quot|nbsp|laquo|raquo|middot|copy|reg|shy)(?![a-z\d=]);?|([a-z]{2,8});)/i;
 const ENTITIES = new RegExp(ENTITY.source, "gi");
 const NAMED_ENTITIES: ReadonlyMap<string, string> = new Map(
-  Object.entries({ amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: "\u00a0", lsquo: "‘", rsquo: "’", ldquo: "“", rdquo: "”", laquo: "«", raquo: "»", hellip: "…", ndash: "–", mdash: "—", bull: "•", middot: "·", copy: "©", reg: "®", trade: "™", shy: "\u00ad" }),
+  Object.entries({
+    amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: "\u00a0", lsquo: "‘", rsquo: "’", ldquo: "“", rdquo: "”", laquo: "«", raquo: "»", hellip: "…", ndash: "–", mdash: "—", bull: "•", middot: "·",
+    copy: "©", reg: "®", trade: "™", shy: "\u00ad", Tab: "\t", NewLine: "\n", ensp: "\u2002", emsp: "\u2003", thinsp: "\u2009",
+  }),
 );
+/** Browsers read the codes from 128 as Windows-1252. */
+const WINDOWS_1252 = "€\u0081‚ƒ„…†‡ˆ‰Š‹Œ\u008dŽ\u008f\u0090‘’“”•–—˜™š›œ\u009džŸ";
 
 /** The entities that generated HTML uses; rare names stay as they are. */
 export function decodeEntities(text: string): string {
-  return text.replace(ENTITIES, (entity) => {
-    const name = entity.slice(1, -1);
-    if (!name.startsWith("#")) return NAMED_ENTITIES.get(name) ?? entity;
-    const code = /^#x/i.test(name) ? Number.parseInt(name.slice(2), 16) : Number(name.slice(1));
+  return text.replace(ENTITIES, (entity: string, hex: string | undefined, decimal: string | undefined, old: string | undefined, name: string | undefined) => {
+    if (hex === undefined && decimal === undefined) return NAMED_ENTITIES.get(old ?? name ?? "") ?? entity;
+    const code = hex === undefined ? Number(decimal) : Number.parseInt(hex, 16);
     // A page must not be able to write the marker for a break.
-    return code === 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff) ? "\ufffd" : code === 0x2029 ? " " : String.fromCodePoint(code);
+    if (code === 0x2029) return " ";
+    return code === 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff) ? "\ufffd" : (WINDOWS_1252[code - 128] ?? String.fromCodePoint(code));
   });
 }
 

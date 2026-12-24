@@ -59,11 +59,11 @@ const MIN_LENGTH = 6;
 const MAX_PAGE_DEPTH = 3;
 const MAX_JSON_DEPTH = 3;
 
-export function collectPageText($: cheerio.CheerioAPI, sheets: readonly StyleSheet[], { hasUnreadSheet = false } = {}): PageText {
+export function collectPageText($: cheerio.CheerioAPI, sheets: readonly StyleSheet[], hasUnreadSheet = false): PageText {
   const root = $.root()[0];
   if (root === undefined) return { unseen: [], shown: "" };
   const collector = new Collector();
-  const shownElements = collector.readText(root, $, sheets, !hasUnreadSheet);
+  const shownElements = collector.readText(root, $, sheets, hasUnreadSheet);
   collector.readMarkup(root, shownElements, 0);
   return { unseen: collector.unseen, shown: collector.shown.join("") };
 }
@@ -100,27 +100,33 @@ class Collector {
   /** A string as written, and as the HTML it may be: without tags, which can stand in the middle of a phrase, and entities. */
   private addString(where: string | (() => string), written: string): void {
     const text = collapse(written);
-    const asWritten: Markup = { breaks: [], tags: [] };
-    const plain: Markup = { breaks: [], tags: [] };
+    const asWritten: Markup = { breaks: [], tags: [], isHtml: true };
+    const plain: Markup = { breaks: [], tags: [], isHtml: false };
     const parts: string[] = [];
-    let [copied, length] = [0, 0];
+    let [copied, length, endsInSpace] = [0, 0, true];
+    const append = (part: string) => {
+      const collapsed = part.replace(/\s+/g, " ").slice(endsInSpace && /^\s/.test(part) ? 1 : 0);
+      if (collapsed === "") return;
+      parts.push(collapsed);
+      length += collapsed.length;
+      endsInSpace = collapsed.endsWith(" ");
+    };
     for (const { 0: tag, 1: name = "", index } of text.matchAll(TAG)) {
       const isBreaking = BREAKING_TAGS.has(name.toLowerCase());
-      const part = decodeEntities(text.slice(copied, index));
-      parts.push(part, isBreaking || name.toLowerCase() === "br" ? " " : "");
-      length += part.length;
+      append(decodeEntities(text.slice(copied, index)));
       if (isBreaking) {
         asWritten.breaks.push(index);
         plain.breaks.push(length);
       }
-      length += parts.at(-1)?.length ?? 0;
+      if (isBreaking || name.toLowerCase() === "br") append(" ");
       copied = index + tag.length;
       const isBare = /^<\/?[a-z\d]+ ?\/?>$/i.test(tag) && (isBreaking || FORMATTING.test(name));
       if (!isBare) asWritten.tags.push({ start: index, end: copied });
     }
-    if (parts.length === 0 && !ENTITY.test(text)) return this.add(where, text);
+    if (copied === 0 && !ENTITY.test(text)) return this.add(where, text);
     this.add(where, text, asWritten);
-    this.add(where, parts.join("") + decodeEntities(text.slice(copied)), plain);
+    append(decodeEntities(text.slice(copied)));
+    this.add(where, parts.join(""), plain);
   }
 
   /** Neighbouring texts, of which only what runs over from one to the next is new. */
@@ -137,11 +143,12 @@ class Collector {
   }
 
   /** Sort the text of the page into shown and unseen. Returns the elements that are shown. */
-  readText(root: DomNode, $: cheerio.CheerioAPI, sheets: readonly StyleSheet[], isBackgroundKnown: boolean): Set<DomElement> {
+  readText(root: DomNode, $: cheerio.CheerioAPI, sheets: readonly StyleSheet[], hasUnreadSheet: boolean): Set<DomElement> {
     // <html> itself is not "inside" it.
     const elements = htmlAnd(elementsInside($, "html"), root);
     const styles = resolveStyles($, elements, sheets);
     this.hidesPlaceholders = styles.hidesPlaceholders;
+    const isBackgroundKnown = !hasUnreadSheet && !styles.hasImport;
     const { hidden, invisible, ...closed } = judgeStyles(elements, styles, { isBackgroundKnown });
     const hiding = new Map<DomElement, HiddenByStyle>();
     for (const el of elements) {
