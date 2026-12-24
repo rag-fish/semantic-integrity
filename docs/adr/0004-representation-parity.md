@@ -284,9 +284,11 @@ first one wins.
   page points to its id (`aria-controls`, `data-target`, `data-bs-target`, or
   a link whose fragment is the id), its text is also scanned for injection.
   Scripts, styles and hidden parts with a control of their own are left out.
-- Panels are not scanned either when there is a shown `role="tab"` with text for
-  every panel. Docusaurus and others write no ids or `aria-controls` in the
-  HTML. Tabs inside a hidden panel only count for the panels in it.
+- Panels are not scanned either when their widget, the nearest element around
+  them that contains tabs, has a shown and labelled `role="tab"` for every
+  panel. Docusaurus and others write no ids or `aria-controls` in the HTML.
+  Tabs and panels already paired by a control are not counted, and tabs inside
+  a hidden element only count for the panels in it.
 - The first `<meta>` of a name is still the page's value for every check.
   Later ones with another content are scanned for injection.
 

@@ -21,19 +21,29 @@ const EXCERPT_RADIUS = 60;
  */
 export function scanForInjection(parsed: ParsedPage, llmsTxtNotes: string[]): InjectionHit[] {
   const hits: InjectionHit[] = [];
-  const found = new Set<string>();
-  for (const { layer, text, japaneseOnly, repeatsNested } of machineTexts(parsed, llmsTxtNotes)) {
-    // Breaks are spaces to the English patterns, one of which matches at a line start.
-    const spaced = japaneseOnly ? [] : spacedReadings(text.replaceAll(TEXT_BREAK, " "));
-    const unspaced = hasJapanese(text) ? [unspacedReading(text)] : [];
-    for (const { id, description, pattern } of INJECTION_PATTERNS) {
-      const range = firstMatch(pattern, spaced) ?? firstMatch(JAPANESE_INJECTION_PATTERNS[id], unspaced);
-      if (!range) continue;
-      const match = `${id} ${text.slice(range.start, range.end).replace(/\s+/g, " ").trim()}`;
-      if (repeatsNested && found.has(match)) continue;
-      found.add(match);
-      hits.push({ patternId: id, description, layer, excerpt: excerpt(text, range.start, range.end) });
+  for (const machineText of machineTexts(parsed, llmsTxtNotes)) {
+    const { layer, wholeText, nestedTexts = [] } = machineText;
+    const own = scan(machineText);
+    const found = [...own.values()];
+    if (wholeText !== undefined && wholeText !== machineText.text) {
+      // Report only a phrase that takes both parts: the nested blocks are scanned as layers themselves.
+      const nested = new Set(nestedTexts.flatMap((text) => [...scan({ text }).keys()]));
+      for (const [id, hit] of scan({ text: wholeText })) if (!own.has(id) && !nested.has(id)) found.push(hit);
     }
+    hits.push(...found.map((hit) => ({ ...hit, layer })));
+  }
+  return hits;
+}
+
+/** The first match of every pattern in one text, by pattern id. */
+function scan({ text, japaneseOnly }: Pick<MachineText, "text" | "japaneseOnly">): Map<string, Omit<InjectionHit, "layer">> {
+  const hits = new Map<string, Omit<InjectionHit, "layer">>();
+  // Breaks are spaces to the English patterns, one of which matches at a line start.
+  const spaced = japaneseOnly ? [] : spacedReadings(text.replaceAll(TEXT_BREAK, " "));
+  const unspaced = hasJapanese(text) ? [unspacedReading(text)] : [];
+  for (const { id, description, pattern } of INJECTION_PATTERNS) {
+    const range = firstMatch(pattern, spaced) ?? firstMatch(JAPANESE_INJECTION_PATTERNS[id], unspaced);
+    if (range) hits.set(id, { patternId: id, description, excerpt: excerpt(text, range.start, range.end) });
   }
   return hits;
 }
@@ -52,7 +62,8 @@ interface MachineText {
   layer: string;
   text: string;
   japaneseOnly?: boolean | undefined;
-  repeatsNested?: boolean | undefined;
+  wholeText?: string | undefined;
+  nestedTexts?: string[] | undefined;
 }
 
 function machineTexts(parsed: ParsedPage, llmsTxtNotes: string[]): MachineText[] {
@@ -61,7 +72,8 @@ function machineTexts(parsed: ParsedPage, llmsTxtNotes: string[]): MachineText[]
     ...parsed.scanOnlyBlocks.map((block) => ({
       ...blockText(block),
       japaneseOnly: block.japaneseOnly,
-      repeatsNested: block.repeatsNested,
+      wholeText: block.wholeText,
+      nestedTexts: block.nestedTexts,
     })),
     ...stringLeaves(parsed.jsonLd).map((text) => ({ layer: "json-ld", text: text.replaceAll(TEXT_BREAK, " ") })),
     ...Object.entries(parsed.meta).map(([key, text]) => ({ layer: `meta ${key}`, text })),

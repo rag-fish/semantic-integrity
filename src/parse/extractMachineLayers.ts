@@ -16,6 +16,7 @@ import {
   unwrapTemplate,
   type DomElement,
 } from "./dom.js";
+import { isTabPanel, panelsWithTab, targetIds } from "./tabPanels.js";
 
 /**
  * Extraction of machine-facing layers that people do not see (ADR-0004).
@@ -142,7 +143,7 @@ export function extractHiddenBlocks($: cheerio.CheerioAPI, cssRules: CssHidingRu
     ...collectAiTags(inBody, collected, textOf),
     ...collectProseScripts(elements),
   ];
-  const panels = collectUncontrolledPanels(inBody, controlledIds(elements, revealable), cssHidden, collected, textOf);
+  const panels = collectUncontrolledPanels(inBody, controlledIds(elements, revealable), cssHidden, collected);
   // After templates are unwrapped, so that comments inside them are read.
   const comments = gateProse(collectComments($, elements), MIN_COMMENT_WORDS);
   const dataAttributes = gateProse(collectDataAttributes(inHtml), MIN_DATA_ATTRIBUTE_WORDS);
@@ -330,78 +331,45 @@ function collectUncontrolledPanels(
   controlled: ReadonlySet<string>,
   cssHidden: CssHidden,
   collected: Collected,
-  textOf: TextOf,
 ): ScanOnlyBlock[] {
   const blocks: ScanOnlyBlock[] = [];
   const isCollected = selfOrAncestor((el) => collected.has(el));
   const kindOf = (el: DomElement) => hiddenKind(el.attribs, undefined) ?? cssHidden.get(el)?.kind ?? null;
-  const hasControl = (el: DomElement) =>
-    controlled.has(el.attribs["id"] ?? "") && (isTabPanel(el) || kindOf(el) !== null);
-  const isShownTab = (el: DomElement) =>
-    el.attribs["role"] === "tab" && [null, "aria-hidden"].includes(kindOf(el)) && !isCollected(el) && textOf(el).text !== "";
-  const withTab = panelsWithTab(inBody, isShownTab, (el) => kindOf(el) === null || hasControl(el));
-  const canBeOpened = (el: DomElement) => hasControl(el) || withTab.has(el);
+  // aria-hidden elements are seen by sighted people, and are blocks of their own already.
+  const isHidden = (el: DomElement) => ![null, "aria-hidden"].includes(kindOf(el));
+  const hasControl = (el: DomElement) => controlled.has(el.attribs["id"] ?? "");
+  const withTab = panelsWithTab(inBody, { isHidden, hasControl, isCollected });
+  const canBeOpened = (el: DomElement) => withTab.has(el) || (hasControl(el) && (isTabPanel(el) || isHidden(el)));
   // Code is not text, and what people can open inside the panel is content they can reach.
   const isLeftOut = (el: DomElement) => el.tagName === "script" || el.tagName === "style" || canBeOpened(el);
-  // A panel's text includes the panels inside it, so only the outermost is read.
-  const alreadyRead = new Set<unknown>();
+  // The panel each element's text is read with; a panel is read with the outermost one around it.
+  const readWith = new Map<unknown, ScanOnlyBlock>();
   for (const el of inBody) {
-    if (alreadyRead.has(el.parent) && !isLeftOut(el)) {
-      alreadyRead.add(el);
+    const outer = readWith.get(el.parent);
+    if (outer !== undefined && !isLeftOut(el)) {
+      if (collected.has(el)) outer.nestedTexts?.push(scanTextOf(el, isLeftOut));
+      else readWith.set(el, outer);
       continue;
     }
-    if (!isTabPanel(el) || canBeOpened(el) || isCollected(el)) continue;
     const kind = kindOf(el);
-    // aria-hidden panels are blocks of their own already.
-    if (kind === null || kind === "aria-hidden") continue;
-    alreadyRead.add(el);
-    const text = indexTextWithBreaks(el, isLeftOut)(el);
+    if (!isTabPanel(el) || kind === null || !isHidden(el) || canBeOpened(el) || isCollected(el)) continue;
     const css = cssHidden.get(el);
     const where = css !== undefined && kind === css.kind ? describeCssHidden(el, css.source) : describe(el);
-    blocks.push({ kind, ...withScanText(collapse(text), text), where, repeatsNested: true });
+    const block: ScanOnlyBlock = {
+      kind,
+      text: scanTextOf(el, (inner) => isLeftOut(inner) || collected.has(inner)),
+      where,
+      wholeText: scanTextOf(el, isLeftOut),
+      nestedTexts: [],
+    };
+    readWith.set(el, block);
+    blocks.push(block);
   }
   return blocks;
 }
 
-/**
- * Tab panels of widgets wired in script (Docusaurus, for example, writes no ids
- * or aria-controls): there is a shown tab for every panel. Tabs and panels are
- * counted per enclosing panel, so that a tab inside a panel nobody can open
- * does not vouch for anything.
- */
-function panelsWithTab(
-  inBody: DomElement[],
-  isShownTab: (el: DomElement) => boolean,
-  isOpenable: (panel: DomElement) => boolean,
-): Set<DomElement> {
-  interface Scope {
-    /** The enclosing panel; undefined for the page itself. */
-    panel?: DomElement;
-    tabs: number;
-    panels: number;
-  }
-  const page: Scope = { tabs: 0, panels: 0 };
-  /** The scope that an element's children are in. */
-  const scopes = new Map<unknown, Scope>();
-  const outerScopes = new Map<DomElement, Scope>();
-  for (const el of inBody) {
-    const scope = scopes.get(el.parent) ?? page;
-    scopes.set(el, scope);
-    if (isTabPanel(el)) {
-      scope.panels += 1;
-      outerScopes.set(el, scope);
-      scopes.set(el, { panel: el, tabs: 0, panels: 0 });
-    } else if (isShownTab(el)) scope.tabs += 1;
-  }
-  const withTab = new Set<DomElement>();
-  const reachable = new Set<DomElement>();
-  // Document order: an outer panel is decided before the ones inside it.
-  for (const [panel, scope] of outerScopes) {
-    if (scope.panel !== undefined && !reachable.has(scope.panel)) continue;
-    if (scope.tabs >= scope.panels) withTab.add(panel);
-    if (withTab.has(panel) || isOpenable(panel)) reachable.add(panel);
-  }
-  return withTab;
+function scanTextOf(el: DomElement, isLeftOut: (el: DomElement) => boolean): string {
+  return collapseForScan(indexTextWithBreaks(el, isLeftOut)(el));
 }
 
 /**
@@ -412,28 +380,9 @@ function panelsWithTab(
 function controlledIds(elements: cheerio.Cheerio<DomElement>, revealable: ReadonlySet<string>): Set<string> {
   const ids = new Set(revealable);
   elements.filter("a[href], [data-target], [data-bs-target]").each((_, el) => {
-    for (const name of ["href", "data-target", "data-bs-target"]) {
-      const target = el.attribs[name] ?? "";
-      const hash = target.indexOf("#");
-      if (hash === -1 || hash === target.length - 1) continue;
-      const fragment = target.slice(hash + 1);
-      ids.add(fragment);
-      ids.add(decodeFragment(fragment));
-    }
+    for (const id of targetIds(el)) ids.add(id);
   });
   return ids;
-}
-
-function decodeFragment(fragment: string): string {
-  try {
-    return decodeURIComponent(fragment);
-  } catch {
-    return fragment;
-  }
-}
-
-function isTabPanel(el: DomElement): boolean {
-  return el.attribs["role"] === "tabpanel";
 }
 
 function hiddenKind(attribs: Record<string, string>, cssKind: HidingRule["kind"] | undefined): HiddenBlockKind | null {

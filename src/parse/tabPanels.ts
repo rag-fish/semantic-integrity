@@ -1,0 +1,108 @@
+import type { DomElement } from "./dom.js";
+
+/**
+ * Which hidden tab panels can people open? (heuristic, ADR-0004 addendum H)
+ * Every pass is linear in page size, because the page is hostile input.
+ */
+
+/** Text a person can see: not only whitespace, zero-width or other invisible characters. */
+const VISIBLE_TEXT = /[^\s\p{Default_Ignorable_Code_Point}]/u;
+const NOT_TEXT = new Set(["script", "style", "template", "noscript"]);
+const PICTURE_TAGS = new Set(["img", "svg"]);
+
+export function isTabPanel(el: DomElement): boolean {
+  return el.attribs["role"] === "tabpanel";
+}
+
+/** Ids a link or button points to: aria-controls, data-target, data-bs-target, or the fragment of a link. */
+export function targetIds(el: DomElement): string[] {
+  const ids = (el.attribs["aria-controls"] ?? "").split(/\s+/).filter(Boolean);
+  for (const name of ["href", "data-target", "data-bs-target"]) {
+    const target = el.attribs[name] ?? "";
+    const hash = target.indexOf("#");
+    if (hash === -1 || hash === target.length - 1) continue;
+    const fragment = target.slice(hash + 1);
+    ids.push(fragment, decodeFragment(fragment));
+  }
+  return ids;
+}
+
+function decodeFragment(fragment: string): string {
+  try {
+    return decodeURIComponent(fragment);
+  } catch {
+    return fragment;
+  }
+}
+
+export interface PanelTests {
+  /** Hidden from sighted people by itself, not by an ancestor. */
+  isHidden: (el: DomElement) => boolean;
+  /** Some control names the element's id. */
+  hasControl: (el: DomElement) => boolean;
+  /** Already a hidden block, or inside one. */
+  isCollected: (el: DomElement) => boolean;
+}
+
+/** Tabs and panels below one element, without those inside a nested panel or hidden element. */
+interface Count {
+  tabs: number;
+  panels: number;
+}
+
+/**
+ * Panels of widgets wired in script (Docusaurus, for example, writes no ids or
+ * aria-controls). A panel has a tab when the nearest element around it that
+ * contains tabs has at least one for every panel. Tabs and panels that a
+ * control already pairs are not counted.
+ */
+export function panelsWithTab(inBody: DomElement[], { isHidden, hasControl, isCollected }: PanelTests): Set<DomElement> {
+  const hidden = new Set(inBody.filter(isHidden));
+  /** Inside a panel or hidden element, a tab says nothing about the panels outside it. */
+  const isBoundary = (el: DomElement) => isTabPanel(el) || hidden.has(el);
+  const labelled = new Set<unknown>();
+  const counts = new Map<unknown, Count>();
+  // Backwards: children are counted before their parent.
+  for (let index = inBody.length - 1; index >= 0; index -= 1) {
+    const el = inBody[index];
+    if (el === undefined) continue;
+    if (!labelled.has(el) && hasOwnLabel(el)) labelled.add(el);
+    if (labelled.has(el) && !hidden.has(el) && !NOT_TEXT.has(el.tagName)) labelled.add(el.parent);
+    const inside = counts.get(el) ?? { tabs: 0, panels: 0 };
+    const isTab = el.attribs["role"] === "tab" && labelled.has(el) && targetIds(el).length === 0;
+    const isOpenPanel = isTabPanel(el) && !hasControl(el) && !isCollected(el);
+    const tabs = isBoundary(el) ? 0 : inside.tabs + (isTab ? 1 : 0);
+    const panels = isBoundary(el) ? (isOpenPanel ? 1 : 0) : inside.panels;
+    if (tabs === 0 && panels === 0) continue;
+    const around = counts.get(el.parent);
+    if (around === undefined) counts.set(el.parent, { tabs, panels });
+    else {
+      around.tabs += tabs;
+      around.panels += panels;
+    }
+  }
+
+  const withTab = new Set<DomElement>();
+  /** For the children of an element: the nearest widget, unless nobody can open the panel they are in. */
+  const widgets = new Map<unknown, Count | undefined>();
+  const unreachable = new Set<unknown>();
+  // Forwards: an outer panel is decided before the ones inside it.
+  for (const el of inBody) {
+    const outer = widgets.has(el.parent) ? widgets.get(el.parent) : counts.get(el.parent);
+    if (unreachable.has(el.parent)) unreachable.add(el);
+    else if (isTabPanel(el)) {
+      if (outer !== undefined && outer.tabs > 0 && outer.tabs >= outer.panels) withTab.add(el);
+      else if (hidden.has(el) && !hasControl(el)) unreachable.add(el);
+    }
+    const inside = counts.get(el);
+    widgets.set(el, inside !== undefined && inside.tabs > 0 ? inside : isBoundary(el) ? undefined : outer);
+  }
+  return withTab;
+}
+
+/** The element itself has visible text, a picture or an accessible name. */
+function hasOwnLabel(el: DomElement): boolean {
+  if (PICTURE_TAGS.has(el.tagName)) return true;
+  if (VISIBLE_TEXT.test(`${el.attribs["aria-label"] ?? ""}${el.attribs["title"] ?? ""}`)) return true;
+  return el.children.some((node) => node.type === "text" && VISIBLE_TEXT.test(node.data));
+}

@@ -188,11 +188,12 @@ export interface ScanOnlyBlock extends HiddenBlock {
    */
   japaneseOnly?: boolean;
   /**
-   * The text includes elements that have a hidden block of their own. It is
-   * kept whole, so that they cannot split a phrase, but what was already found
-   * in a hidden block is not reported again.
+   * For a tab panel: its text with the hidden elements inside it, which have
+   * blocks of their own and are not part of `text`. A phrase can be split over both.
    */
-  repeatsNested?: boolean;
+  wholeText?: string;
+  /** For a tab panel: the texts of those hidden elements. */
+  nestedTexts?: string[];
 }
 
 /**
