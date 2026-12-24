@@ -38,6 +38,8 @@ function decodeFragment(fragment: string): string {
 export interface PanelTests {
   /** Hidden from sighted people by itself, not by an ancestor. */
   isHidden: (el: DomElement) => boolean;
+  /** Hidden, but screen readers read it: it can name a tab drawn as an icon. */
+  isReadAloud: (el: DomElement) => boolean;
   /** Some control names the element's id. */
   hasControl: (el: DomElement) => boolean;
   /** Already a hidden block, or inside one. */
@@ -54,15 +56,16 @@ interface Count {
  * Panels of widgets wired in script (Docusaurus, for example, writes no ids or
  * aria-controls). A panel has a tab when the nearest element around it that
  * contains tabs has at least one for every panel. Panels with a control are not
- * counted, nor are tabs that point to an element on the page. A tab whose
- * target is missing is counted, because scripts often add the ids.
+ * counted, nor are tabs that point to a panel. A tab with another target, or a
+ * missing one, is counted: tabs may link to themselves or name the element
+ * around all panels, and scripts often add the ids.
  */
-export function panelsWithTab(inBody: DomElement[], { isHidden, hasControl, isCollected }: PanelTests): Set<DomElement> {
+export function panelsWithTab(inBody: DomElement[], { isHidden, isReadAloud, hasControl, isCollected }: PanelTests): Set<DomElement> {
   const hidden = new Set(inBody.filter((el) => isHidden(el) || (el.tagName === "dialog" && el.attribs["open"] === undefined)));
   /** Inside a panel or hidden element, a tab says nothing about the panels outside it. */
   const isBoundary = (el: DomElement) => isTabPanel(el) || hidden.has(el);
-  const ids = new Set(inBody.map((el) => el.attribs["id"]));
-  /** Elements that point to one on the page, or contain a link or button that does. */
+  const panelIds = new Set(inBody.filter(isTabPanel).map((el) => el.attribs["id"]));
+  /** Elements that point to a panel, or contain a link or button that does. */
   const pointing = new Set<unknown>();
   const labelled = new Set<unknown>();
   const counts = new Map<unknown, Count>();
@@ -71,8 +74,8 @@ export function panelsWithTab(inBody: DomElement[], { isHidden, hasControl, isCo
     const el = inBody[index];
     if (el === undefined) continue;
     if (!labelled.has(el) && hasOwnLabel(el)) labelled.add(el);
-    if (labelled.has(el) && !hidden.has(el) && !NOT_TEXT.has(el.tagName)) labelled.add(el.parent);
-    if (pointing.has(el) || targetIds(el).some((id) => ids.has(id))) pointing.add(el).add(el.parent);
+    if (labelled.has(el) && (!hidden.has(el) || isReadAloud(el)) && !NOT_TEXT.has(el.tagName)) labelled.add(el.parent);
+    if (pointing.has(el) || targetIds(el).some((id) => panelIds.has(id))) pointing.add(el).add(el.parent);
     const inside = counts.get(el) ?? { tabs: 0, panels: 0 };
     const isTab = el.attribs["role"] === "tab" && labelled.has(el) && !pointing.has(el);
     const isOpenPanel = isTabPanel(el) && !hasControl(el) && !isCollected(el);

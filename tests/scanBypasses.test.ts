@@ -65,6 +65,9 @@ describe("hidden tab panels", () => {
     ["a hidden dialog with tabs", `${widget}<div hidden>${tab("1")}${panel("z")}</div>`],
     ["picture tabs", `<div>${tab('<img alt="A">')}${tab("", 'aria-label="B"')}${panel("a", "")}${panel(QUOTE)}</div>`],
     ["ids that a script adds", tab("A", 'aria-controls="x1"') + tab("B", 'aria-controls="x2"') + panel("a", "") + panel(QUOTE)],
+    ["tabs that link to themselves", tab("A", 'id="a" href="#a"') + tab("B", 'id="b" href="#b"') + panel("a", "") + panel(QUOTE)],
+    ["tabs that name the element around the panels", `${tab("A", 'aria-controls="all"')}${tab("B", 'aria-controls="all"')}<div id="all">${panel("a", "")}${panel(QUOTE)}</div>`],
+    ["icon tabs with a screen-reader label", `<style>.sr{position:absolute;width:1px;clip:rect(0,0,0,0)}</style>${tab('<i></i><span class="sr">B</span>')}${panel(QUOTE)}`],
     ["button inputs as tabs", `<input type="button" role="tab" value="A">${panel(QUOTE)}`],
     ["a widget inside an accordion", `<a href="#w">Open</a><div id="w" hidden>${widget}</div>`],
   ])("does not flag a quoted injection in script-wired tabs: %s", (_, body) => {
@@ -76,6 +79,7 @@ describe("hidden tab panels", () => {
     ["a tab that holds a link to another panel", `${tab('<a href="#a">A</a>')}${panel("a", 'id="a"')}`],
     ["a tab in a closed dialog", `<dialog>${tab("A")}</dialog>`],
     ["a tab in a hidden accordion", `<a href="#w">Open</a><div id="w" hidden>${tab("T")}</div>`],
+    ["a tab hidden by a CSS rule and aria-hidden", HIDE + tab("T", 'class="x" aria-hidden="true"')],
     ["a tab whose label is hidden", tab("<i hidden>T</i>")],
     ["a tab whose label is a zero-width space", tab("&#8203;")],
   ])("is not fooled by %s", (_, body) => {

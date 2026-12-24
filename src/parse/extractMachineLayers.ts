@@ -334,11 +334,12 @@ function collectUncontrolledPanels(
 ): ScanOnlyBlock[] {
   const blocks: ScanOnlyBlock[] = [];
   const isCollected = selfOrAncestor((el) => collected.has(el));
-  const kindOf = (el: DomElement) => hiddenKind(el.attribs, undefined) ?? cssHidden.get(el)?.kind ?? null;
-  // aria-hidden elements are seen by sighted people, and are blocks of their own already.
+  const kindOf = (el: DomElement) => hiddenKind(el.attribs, cssHidden.get(el)?.kind);
+  // Sighted people see an element that is only aria-hidden.
   const isHidden = (el: DomElement) => ![null, "aria-hidden"].includes(kindOf(el));
+  const isReadAloud = (el: DomElement) => ["sr-only", "offscreen"].includes(kindOf(el) ?? "");
   const hasControl = (el: DomElement) => controlled.has(el.attribs["id"] ?? "");
-  const withTab = panelsWithTab(inBody, { isHidden, hasControl, isCollected });
+  const withTab = panelsWithTab(inBody, { isHidden, isReadAloud, hasControl, isCollected });
   const canBeOpened = (el: DomElement) => withTab.has(el) || (hasControl(el) && (isTabPanel(el) || isHidden(el)));
   // Code is not text, and what people can open inside the panel is content they can reach.
   const isLeftOut = (el: DomElement) => el.tagName === "script" || el.tagName === "style" || canBeOpened(el);
@@ -353,6 +354,8 @@ function collectUncontrolledPanels(
     }
     const kind = kindOf(el);
     if (!isTabPanel(el) || kind === null || !isHidden(el) || canBeOpened(el) || isCollected(el)) continue;
+    // collectStyledHidden made these a block already.
+    if (hiddenKind(el.attribs, undefined) === "aria-hidden") continue;
     const css = cssHidden.get(el);
     const where = css !== undefined && kind === css.kind ? describeCssHidden(el, css.source) : describe(el);
     const block: ScanOnlyBlock = {

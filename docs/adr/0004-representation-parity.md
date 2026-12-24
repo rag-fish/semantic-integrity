@@ -287,8 +287,8 @@ first one wins.
 - Panels are not scanned either when their widget, the nearest element around
   them that contains tabs, has a shown and labelled `role="tab"` for every
   panel. Docusaurus and others write no ids or `aria-controls` in the HTML.
-  Panels with a control are not counted, nor are tabs that point to an element
-  on the page. Tabs inside a hidden element only count for the panels in it.
+  Panels with a control are not counted, nor are tabs that point to a panel.
+  Tabs inside a hidden element only count for the panels in it.
 - The first `<meta>` of a name is still the page's value for every check.
   Later ones with another content are scanned for injection.
 
