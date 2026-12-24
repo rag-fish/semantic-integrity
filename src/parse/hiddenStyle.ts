@@ -139,7 +139,7 @@ function kindOf(el: DomElement, isOpened: boolean): string {
   const { attribs } = el;
   const values =
     el.tagName === "svg"
-      ? ["viewBox", "width", "height", "preserveAspectRatio"].map((name) => shortAttribute(el, name) ?? null)
+      ? ["viewBox", "width", "height"].map((name) => shortAttribute(el, name) ?? null)
       : [attribs["background"] !== undefined, ...["bgcolor", "color", "text", "link"].map((name) => legacyColor(el, name) ?? null)];
   const isButton = /^(?:button|submit|reset)$/i.test(attribs["type"] ?? "");
   return JSON.stringify([el.tagName, el.namespace, attribs["href"] !== undefined, attribs["popover"] !== undefined, isButton, isOpened, ...values]);
@@ -697,12 +697,9 @@ function unitOfDrawing(el: DomElement, style: Style, isNested: boolean): number 
   if (viewBox === null) return shortAttribute(el, "viewBox") === TOO_LONG ? 0 : 1;
   if ( !(width >= 0) || !(height >= 0)) return 1;
   if (width === 0 || height === 0) return 0;
-  const sizes = [drawnSize(el, style, "width"), drawnSize(el, style, "height")] as const;
-  const units = [sizes[0] / width, sizes[1] / height].filter((unit) => !Number.isNaN(unit));
-  // A drawing that fills its box is cropped instead of shrunk.
-  const isCropped = /\sslice$/.test(shortAttribute(el, "preserveAspectRatio") ?? "") && sizes.every((size) => size >= MIN_PADDING);
+  const units = [drawnSize(el, style, "width") / width, drawnSize(el, style, "height") / height].filter((unit) => !Number.isNaN(unit));
   // Without a size of its own, it is as wide as what it is in.
-  const unit = units.length > 0 ? Math[isCropped ? "max" : "min"](...units) : ASSUMED_WIDTH / width;
+  const unit = units.length > 0 ? Math.min(...units) : ASSUMED_WIDTH / width;
   // In another drawing, sizes that are not plain are shares of its units.
   const isPlain = units.length > 0 && !["width", "height"].some((name) => (style.get(name)?.value ?? shortAttribute(el, name) ?? "").endsWith("%"));
   return isNested && !isPlain ? Math.min(unit, 1) : unit;

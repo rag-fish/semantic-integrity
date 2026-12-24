@@ -1,6 +1,6 @@
 import type * as cheerio from "cheerio";
-import { TEXT_BREAK } from "../text/readings.js";
-import type { UnseenText } from "../types.js";
+import { TAG, TEXT_BREAK } from "../text/readings.js";
+import type { Markup, UnseenText } from "../types.js";
 import { resolveStyles, type StyleSheet } from "./cssCascade.js";
 import { BREAKING_TAGS, elementsInside, indexTextWithBreaks, isElement, isParent, rawText, type DomElement, type DomNode } from "./dom.js";
 import { AI_TAG_NAME, describe, hiddenKind } from "./extractMachineLayers.js";
@@ -51,6 +51,8 @@ const TEXT_FIELD = /^(?:|text|search|url|tel|email)$/;
 const LABELLED_BY_VALUE = /^(?:button|submit|reset)$/;
 /** Fields that show only numbers and dates; browsers drop any other value. */
 const NUMBER_FIELD = /^(?:number|date|time|month|week|datetime-local)$/;
+/** Elements that only format the text around them. */
+const FORMATTING = /^(?:a|abbr|b|bdi|br|cite|code|del|em|font|i|ins|kbd|mark|q|s|small|span|strong|sub|sup|time|u|var)$/i;
 /** No pattern matches less than this ("[INST]"). */
 const MIN_LENGTH = 6;
 /** Pages inside pages (srcdoc, noscript): deeper ones are read as plain text. */
@@ -88,25 +90,36 @@ class Collector {
   private readonly seen = new Set<string>();
   private hidesPlaceholders = false;
 
-  private add(where: string | (() => string), text: string): void {
+  private add(where: string | (() => string), text: string, markup?: Markup): void {
     if (text.length < MIN_LENGTH || this.seen.has(text)) return;
     this.seen.add(text);
-    this.unseen.push({ where: cut(typeof where === "string" ? where : where(), MAX_LABEL), text });
+    this.unseen.push({ where: cut(typeof where === "string" ? where : where(), MAX_LABEL), text, ...(markup === undefined ? {} : { markup }) });
   }
 
-  /**
-   * A string. Tags in it can stand in the middle of a phrase, so they are read
-   * apart from the text, which people may be shown without them.
-   */
-  private addString(where: string | (() => string), text: string): void {
-    const tags: string[] = [];
-    const withoutTags = collapse(text).replace(/(?<!<)<\/?([a-z][a-z\d-]*)(?![a-z\d-])[^<>]*>/gi, (tag, written: string) => {
-      const name = written.toLowerCase();
-      if (tag.length > name.length + 3) tags.push(tag);
-      return name === "br" ? " " : BREAKING_TAGS.has(name) ? TEXT_BREAK : "";
-    });
-    this.add(where, collapse(withoutTags, true));
-    this.add(where, tags.join(TEXT_BREAK));
+  /** A string as written, and without the tags in it, which can stand in the middle of a phrase. */
+  private addString(where: string | (() => string), written: string): void {
+    const text = collapse(written);
+    const asWritten: Markup = { breaks: [], tags: [] };
+    const plain: Markup = { breaks: [], tags: [] };
+    const parts: string[] = [];
+    let [copied, length] = [0, 0];
+    for (const { 0: tag, 1: name = "", index } of text.matchAll(TAG)) {
+      const isBreaking = BREAKING_TAGS.has(name.toLowerCase());
+      const part = text.slice(copied, index);
+      parts.push(part, isBreaking || name.toLowerCase() === "br" ? " " : "");
+      length += part.length;
+      if (isBreaking) {
+        asWritten.breaks.push(index);
+        plain.breaks.push(length);
+      }
+      length += parts.at(-1)?.length ?? 0;
+      copied = index + tag.length;
+      const isBare = /^<\/?[a-z\d]+ ?\/?>$/i.test(tag) && (isBreaking || FORMATTING.test(name));
+      if (!isBare) asWritten.tags.push({ start: index, end: copied });
+    }
+    if (parts.length === 0) return this.add(where, text);
+    this.add(where, text, asWritten);
+    this.add(where, parts.join("") + text.slice(copied), plain);
   }
 
   /** Neighbouring texts, of which only what runs over from one to the next is new. */

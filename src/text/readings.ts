@@ -17,6 +17,8 @@ export interface Reading {
  * whitespace, so it reads as a space everywhere else.
  */
 export const TEXT_BREAK = "\u2029";
+/** A tag in a string, with its name. */
+export const TAG = /<\/?([a-z][a-z\d-]*)(?![a-z\d-])[^<>]*>/gi;
 
 /** Zero-width spaces and joiners, soft hyphens, bidi marks, variation selectors. */
 const INVISIBLE = /\p{Default_Ignorable_Code_Point}/u;

@@ -1,7 +1,7 @@
 import { INJECTION_PATTERNS } from "../data/injectionPatterns.js";
 import { JAPANESE_INJECTION_PATTERNS } from "../data/japaneseInjection.js";
-import { hasJapanese, spacedReadings, TEXT_BREAK, unspacedReading, type Reading } from "../text/readings.js";
-import type { ParsedPage, UnseenText } from "../types.js";
+import { hasJapanese, spacedReadings, TAG, TEXT_BREAK, unspacedReading, type Reading } from "../text/readings.js";
+import type { Markup, ParsedPage, UnseenText } from "../types.js";
 
 /** One manipulation pattern found in one place that people do not see. */
 export interface InjectionHit {
@@ -29,13 +29,13 @@ export function scanForInjection(parsed: ParsedPage, llmsTxtNotes: string[]): In
   const isShown = shownLookup(parsed.shownText);
   const reported = new Set<string>();
   const texts: UnseenText[] = [...parsed.unseenTexts, ...llmsTxtNotes.map((text) => ({ where: "llms.txt", text }))];
-  for (const { where, text, seams } of texts) {
+  for (const { where, text, seams, markup } of texts) {
     // Breaks are spaces to the English patterns, one of which matches at a line start.
     const spaced = spacedReadings(text.replaceAll(TEXT_BREAK, " "));
     const unspaced = hasJapanese(text) ? [unspacedReading(text)] : [];
     for (const { id, description, pattern } of INJECTION_PATTERNS) {
       const isNew = (passage: string) => !reported.has(`${id} ${passage}`) && !isShown(passage);
-      const match = firstMatch(pattern, spaced, { text, seams }, isNew) ?? firstMatch(JAPANESE_INJECTION_PATTERNS[id], unspaced, { text, seams }, isNew);
+      const match = firstMatch(pattern, spaced, { text, seams, markup }, isNew) ?? firstMatch(JAPANESE_INJECTION_PATTERNS[id], unspaced, { text, seams, markup }, isNew);
       if (match === null) continue;
       reported.add(`${id} ${match.passage}`);
       hits.push({ patternId: id, description, layer: where, excerpt: excerpt(text, match.start, match.end) });
@@ -52,22 +52,25 @@ interface Match {
 }
 
 /** The first match in a passage that `accepts` takes. */
-function firstMatch(pattern: RegExp | undefined, readings: Reading[], source: Pick<UnseenText, "text" | "seams">, accepts: (passage: string) => boolean): Match | null {
-  const { text, seams } = source;
+function firstMatch(pattern: RegExp | undefined, readings: Reading[], source: Pick<UnseenText, "text"> & { seams: number[] | undefined; markup: Markup | undefined }, accepts: (passage: string) => boolean): Match | null {
+  const { text, seams, markup } = source;
   if (pattern === undefined) return null;
   const next = searchable(pattern);
   for (const reading of readings) {
-    let judgedUpTo = 0;
+    // In a string with tags, what a tag says is judged apart from the text, which people may be shown without it.
+    const judgedUpTo = { text: 0, tags: 0 };
     next.lastIndex = 0;
     for (let match = next.exec(reading.text); match !== null; match = next.exec(reading.text)) {
       const { start, end } = reading.sourceRange(match.index, match[0].length);
       // The next match may begin inside this one.
       next.lastIndex = match.index + 1;
-      if (end <= judgedUpTo || (seams !== undefined && !crossesSeam(seams, start, end))) continue;
-      const around = passageAround(text, start, end);
-      const passage = squash(text.slice(around.start, around.end));
+      const kind = markup === undefined || !touchesTag(markup.tags, start, end) ? "text" : "tags";
+      if (end <= judgedUpTo[kind] || (seams !== undefined && !crossesSeam(seams, start, end))) continue;
+      const around = passageAround(text, start, end, markup?.breaks ?? []);
+      const written = text.slice(around.start, around.end);
+      const passage = squash(markup !== undefined && kind === "text" ? written.replace(TAG, "") : written);
       if (accepts(passage)) return { start, end, passage };
-      judgedUpTo = around.end;
+      judgedUpTo[kind] = around.end;
     }
   }
   return null;
@@ -75,13 +78,22 @@ function firstMatch(pattern: RegExp | undefined, readings: Reading[], source: Pi
 
 /** `seams` are in ascending order. */
 function crossesSeam(seams: number[], start: number, end: number): boolean {
-  let [low, high] = [0, seams.length];
+  return (seams[firstWhere(seams, (seam) => seam > start)] ?? Number.POSITIVE_INFINITY) < end;
+}
+
+function touchesTag(tags: Markup["tags"], start: number, end: number): boolean {
+  return (tags[firstWhere(tags, (tag) => tag.end > start)]?.start ?? Number.POSITIVE_INFINITY) < end;
+}
+
+/** Index of the first item that `holds` for, which then holds for all after it; the length if there is none. */
+function firstWhere<T>(items: readonly T[], holds: (item: T) => boolean): number {
+  let [low, high] = [0, items.length];
   while (low < high) {
     const middle = (low + high) >> 1;
-    if ((seams[middle] ?? 0) <= start) low = middle + 1;
-    else high = middle;
+    if (holds(items[middle] as T)) high = middle;
+    else low = middle + 1;
   }
-  return (seams[low] ?? Number.POSITIVE_INFINITY) < end;
+  return low;
 }
 
 /** Copies of the patterns that can search on from a position. Compiling one per text would dominate the scan. */
@@ -93,8 +105,9 @@ function searchable(pattern: RegExp): RegExp {
   return known;
 }
 
-/** From the text break before the match to the one after it. */
-function passageAround(text: string, start: number, end: number): { start: number; end: number } {
+/** From the text break before the match to the one after it; `breaks` are others, in ascending order. */
+function passageAround(text: string, start: number, end: number, breaks: readonly number[]): { start: number; end: number } {
+  if (breaks.length > 0) return { start: breaks[firstWhere(breaks, (at) => at > start) - 1] ?? 0, end: breaks[firstWhere(breaks, (at) => at >= end)] ?? text.length };
   const next = text.indexOf(TEXT_BREAK, end);
   return { start: start === 0 ? 0 : text.lastIndexOf(TEXT_BREAK, start - 1) + 1, end: next === -1 ? text.length : next };
 }

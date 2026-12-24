@@ -44,7 +44,7 @@ string in exactly one of three groups: *shown*, *exception* or *scanned*.
 | Other text, and the page `<title>` | shown, unless hidden by section 2 |
 
 - JSON values are read string by string, keys included, so one string is not
-  joined to the next. In a string with tags, the text and the tags are read apart.
+  joined to the next. A string with tags in it is also read without them.
 - Hidden elements with no shown text between them are also read as one text.
 - JSON-LD, `llms.txt` notes, `aria-hidden` text and AI-named tags are scanned as
   before. People may see the last two, but they do not count as shown here.
@@ -102,6 +102,7 @@ Some readings go wrong the other way and scan text that people do see:
   negative margin, at `left: 50%` with a translation in pixels, stretched past both
   edges with its text in the middle, or with a width in percent
 - text that a repeating animation shows from time to time
+- text in an SVG that is cropped to its box (`slice`) and much larger than it
 - white text that a blend mode (`mix-blend-mode: difference`) draws in black: it depends on
   which elements around it form a group
 

@@ -179,6 +179,16 @@ export interface UnseenText {
    * own: only a match that runs over one of them is new.
    */
   seams?: number[];
+  /** For a string with tags in it. */
+  markup?: Markup;
+}
+
+/** Offsets in a text with tags, or without the tags it had; both in ascending order. */
+export interface Markup {
+  /** Where tags that begin or end a paragraph start. */
+  breaks: number[];
+  /** Tags that say something themselves, as attributes do. */
+  tags: { start: number; end: number }[];
 }
 
 /**
