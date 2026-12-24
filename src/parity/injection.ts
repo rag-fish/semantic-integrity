@@ -67,7 +67,8 @@ function scanSources(parsed: ParsedPage, reported: Set<string>): InjectionHit[] 
     ...parsed.hiddenBlocks.filter(({ kind }) => ELEMENT_LAYERS.has(kind)).map(({ kind, where, text, scanText = text, scanCut }) => ({ layer: `${kind} ${where}`, text: scanText, cut: scanCut })),
     ...parsed.unseenSources.map(({ where, text }) => ({ layer: where, text, cut: undefined })),
   ];
-  const seen = new Set<string>();
+  // A text that was read as a whole before has nothing new.
+  const seen = new Set(parsed.unseenTexts.filter(({ seams, source }) => seams === undefined && source === undefined).map(({ text }) => text));
   for (const { layer, text, cut } of sources.flatMap(readTwice)) {
     if (seen.has(text)) continue;
     seen.add(text);
