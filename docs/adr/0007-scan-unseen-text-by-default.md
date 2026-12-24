@@ -205,6 +205,7 @@ read without their linked stylesheets.
 
 ## Not covered
 
+- A phrase that runs from a data script into the next hidden element
 - Ways to hide text that the table in section 2 does not name, for example animations
   that repeat, 3D scenes and blend modes
 - Styles set by scripts, sheets that an `onload` other than `this.media='all'` loads or switches off, sheets from other origins, sheets beyond the first

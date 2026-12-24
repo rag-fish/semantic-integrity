@@ -169,10 +169,11 @@ class Collector {
   private addJoined(where: string, texts: string[], isPart = false): void {
     const seams: number[] = [];
     let text = "";
-    for (const whole of texts) {
+    for (const written of texts) {
+      const whole = collapseInside(written);
       // A match over a seam is near it, and the middle was read already.
       const part = whole.length <= 2 * MAX_OVERLAP ? whole : `${whole.slice(0, MAX_OVERLAP)}${GAP}${whole.slice(-MAX_OVERLAP)}`;
-      text += part.replace(/\s+/g, (space) => (space.includes(TEXT_BREAK) ? TEXT_BREAK : " "));
+      text += part;
       seams.push(text.length);
     }
     this.unseen.push({ where: cut(where, MAX_LABEL), text, seams, ...(isPart ? { isPart } : {}) });
@@ -331,6 +332,7 @@ class Collector {
     const isOutOfDrawing = (inner: DomElement) => inner !== el && (isOutOfText(inner) || hiding.has(inner) || (NEVER_DRAWN.has(inner.tagName) && !isRawMarkup(inner)));
     this.addReading(label, el, (inner) => shown.has(inner));
     this.addReading(label, el, (inner) => shown.has(inner) || isOutOfLayers(inner));
+    this.addReading(label, el, (inner) => shown.has(inner) || (inner !== el && isOutOfText(inner)));
     this.addReading(label, el, (inner) => shown.has(inner) || isOutOfDrawing(inner));
     return shownInside;
   }
@@ -380,7 +382,7 @@ class Collector {
   /** Parsed once: hidden elements are read with what is in it, too. */
   private parseMarkup(html: string): DomNode | undefined {
     // The parser drops all text after a <frameset>, but whoever reads the source finds it.
-    const root = this.parsed.get(html) ?? loadHtml(html.replace(/<(\/?)frameset/gi, "<$1x-frameset"), this.copyBudget).root()[0];
+    const root = this.parsed.get(html) ?? loadHtml(/<frameset/i.test(html) ? html.replace(/<(\/?)frameset/gi, "<$1x-frameset").replace(/<frame(?=[\s/>])/gi, "<embed") : html, this.copyBudget).root()[0];
     if (root !== undefined) this.parsed.set(html, root);
     return root;
   }
@@ -392,8 +394,14 @@ class Collector {
    */
   private addReading(where: string, root: DomNode, isLeftOut: (el: DomElement) => boolean): void {
     this.add(where, textOf(root, (el) => isLeftOut(el) || isCode(el)), undefined, undefined, true);
-    const pieces = this.textWithKept(root, isLeftOut).split(EDGE);
-    if (pieces.length > 1) this.addJoined(where, pieces, true);
+    const all = this.textWithKept(root, isLeftOut);
+    const withoutData = this.textWithKept(root, (el) => isLeftOut(el) || el.tagName === "script");
+    for (const text of new Set([all, withoutData])) {
+      const pieces = text.split(EDGE);
+      if (pieces.length === 1) continue;
+      this.addJoined(where, pieces, true);
+      this.addJoined(where, pieces.map((piece) => `${piece} `), true);
+    }
   }
 
   /** As written, with an EDGE on both sides of every string that the parser kept. */
@@ -401,7 +409,8 @@ class Collector {
     const read = (data: string, parent: unknown) => {
       const text = data.replaceAll(EDGE, "");
       if (parent === null || !isElement(parent as DomNode) || !isKept(parent as DomElement)) return text;
-      const html = isRawMarkup(parent) ? withoutBreaks(text) : "";
+      if (!isRawMarkup(parent)) return `${EDGE}${textInData(text)}${EDGE}`;
+      const html = withoutBreaks(text);
       const page = depth < MAX_PAGE_DEPTH && /[<&]/.test(html) ? this.parseMarkup(html) : undefined;
       return `${EDGE}${page === undefined ? text : this.textWithKept(page, isLeftOut, depth + 1)}${EDGE}`;
     };
@@ -411,7 +420,7 @@ class Collector {
   /** Raw markup as a passage of its own. */
   private textInMarkup(html: string): string {
     const page = /[<&]/.test(html) ? this.parseMarkup(withoutBreaks(html)) : undefined;
-    return `${TEXT_BREAK}${page === undefined ? html : this.textWithKept(page, isOutOfText).replaceAll(EDGE, "")}${TEXT_BREAK}`;
+    return `${TEXT_BREAK}${page === undefined ? html : this.textWithKept(page, (el) => isOutOfText(el) || el.tagName === "script").replaceAll(EDGE, "")}${TEXT_BREAK}`;
   }
 
   /**
@@ -486,6 +495,11 @@ function isRawMarkup(node: unknown): boolean {
 /** Hidden for a reason of its own: it can stand in the middle of a phrase. */
 function isOutOfText(el: DomElement): boolean {
   return el.tagName === "template" || isHiddenByItself(el);
+}
+
+/** The text of a data script: no phrase runs from one JSON string to the next. */
+function textInData(data: string): string {
+  return jsonStrings(data)?.join(GAP) ?? decodeEntities(data.replace(TAG, ""));
 }
 
 /** The parser kept its content as one string that is not code. */
@@ -610,9 +624,12 @@ function textOf(root: DomNode, isLeftOut: (el: DomElement) => boolean): string {
  * a space: it stays inside a word.
  */
 function collapse(value: string, keepBreaks = false): string {
-  return value
-    .replace(/\s+/g, (space) => (keepBreaks && space.includes(TEXT_BREAK) ? TEXT_BREAK : /^\uFEFF+$/.test(space) ? "\uFEFF" : " "))
-    .trim();
+  return collapseInside(keepBreaks ? value : value.replaceAll(TEXT_BREAK, " ")).trim();
+}
+
+/** The same with breaks and with the spaces at both ends. */
+function collapseInside(value: string): string {
+  return value.replace(/\s+/g, (space) => (space.includes(TEXT_BREAK) ? TEXT_BREAK : /^\uFEFF+$/.test(space) ? "\uFEFF" : " "));
 }
 
 /** A page must not be able to write the parser's own marker. Its twin U+2028 means the same in text and in names. */

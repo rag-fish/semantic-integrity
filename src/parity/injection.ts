@@ -76,6 +76,10 @@ function firstMatch(pattern: RegExp | undefined, readings: Reading[], source: Pi
       const kind = markup === undefined || !touchesTag(markup.tags, start, end) ? "text" : "tags";
       if (end <= judgedUpTo[kind] || (seams !== undefined && !crossesSeam(seams, start, end))) continue;
       const around = passageAround(text, start, end, markup?.breaks ?? []);
+      if (seams !== undefined) {
+        around.start = Math.max(around.start, seams[firstWhere(seams, (seam) => seam > start) - 1] ?? 0);
+        around.end = Math.min(around.end, seams[firstWhere(seams, (seam) => seam >= end)] ?? text.length);
+      }
       const raw = text.slice(around.start, around.end);
       const written = markup?.isHtml === true && kind === "text" ? decodeEntities(raw.replace(TAG, "")) : raw;
       const passage = { written, squashed: squash(written) };
