@@ -4,7 +4,7 @@ All notable changes to this project are documented here. This project
 follows [Semantic Versioning](https://semver.org/); the JSON output has its
 own `schemaVersion` (see `docs/json-output.md`).
 
-## [0.2.1] — unreleased
+## [0.2.1] — 2026-12-05
 
 Tuning from offline (`--file`) runs on saved product pages of five brands.
 Each pattern is reproduced by a minimal synthetic fixture in
