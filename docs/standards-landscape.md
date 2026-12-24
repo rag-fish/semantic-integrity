@@ -13,7 +13,7 @@ changing an analyzer that depends on them.
 
 | Standard | Owner | Status (as published) | Statically checkable here | Used for |
 |---|---|---|---|---|
-| llms.txt | Jeremy Howard / Answer.AI (community) | Proposal v2.1, "open for community input" | Yes: `/llms.txt` structure and links | 2-pt metadata signal (existing) + non-scoring conformance findings |
+| llms.txt | Answer.AI (community) | Proposal v2.1, "open for community input" | Yes: `/llms.txt` structure and links | 2-pt metadata signal (existing) + non-scoring conformance findings |
 | llms-full.txt | — | **Not part of the llms.txt spec** | Presence only | Informational note only |
 | AI crawler tokens (robots.txt) | Each operator | Operator documentation | Yes: robots.txt rules per token | Non-scoring AI access report |
 | Robots Exclusion Protocol | IETF | RFC 9309, Standards Track (Sept 2022) | Yes | robots.txt parser semantics |
@@ -23,7 +23,7 @@ changing an analyzer that depends on them.
 
 ## llms.txt
 
-- **Owner:** Jeremy Howard (Answer.AI); the overview is hosted at
+- **Owner:** Answer.AI; the overview is hosted at
   <https://github.com/AnswerDotAI/llms-txt>. Published 2024-09-03. The page
   calls itself "v2.1 of the proposal" and the spec "open for community input".
   Page metadata shows date-modified 2026-11-28.

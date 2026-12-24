@@ -48,7 +48,7 @@ describe("prose gate for hidden layers", () => {
   });
 });
 
-describe("VTO-like hidden numeric payload (reproduces a live luxury product page)", () => {
+describe("VTO-like hidden numeric payload (reproduces a live product page)", () => {
   const report = analyzeParity({ parsed: parsePage(loadFixture("parity/vto-numeric-hidden.html")), llmsTxtNotes: [] });
 
   it("produces no quantity claims and a passing ratio", () => {
