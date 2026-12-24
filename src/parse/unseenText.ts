@@ -104,34 +104,35 @@ class Collector {
   /** For all pages inside this one together. The layers parse <noscript> again, with the budget of the page. */
   private readonly copyBudget = newCopyBudget();
 
-  private add(where: string | (() => string), text: string, markup?: Markup): void {
+  private add(where: string | (() => string), text: string, markup?: Markup, maybeMarkdown = false): void {
     if (text.length < MIN_LENGTH || this.seen.has(text)) return;
     this.seen.add(text);
-    this.unseen.push({ where: cut(typeof where === "string" ? where : where(), MAX_LABEL), text, ...(markup === undefined ? {} : { markup }) });
+    this.unseen.push({ where: cut(typeof where === "string" ? where : where(), MAX_LABEL), text, ...(markup === undefined ? {} : { markup }), ...(maybeMarkdown ? { maybeMarkdown } : {}) });
   }
 
   /** A string as written, and as the HTML it may be: without tags, which can stand in the middle of a phrase, and entities. */
   private addString(where: string | (() => string), written: string, isInJson = false): void {
     // In JSON, a paragraph of Markdown is a passage of its own. The marks between them are as long as the spaces in the text.
-    const marked = (isInJson ? written.split(/\n\s*\n/) : [written]).map((paragraph) => collapse(paragraph)).filter(Boolean).join(TEXT_BREAK);
-    const text = marked.replaceAll(TEXT_BREAK, " ");
+    const marked = (isInJson ? written.split(/\n\s*\n/) : [written]).map(collapseString).filter(Boolean).join(TEXT_BREAK);
+    const text = marked.replace(/\u2029/g, breakIn);
     const asWritten: Markup = { breaks: [], tags: [], isHtml: true };
     const plain: Markup = { breaks: [], tags: [], isHtml: false };
     const parts: string[] = [];
     let [copied, length, endsInSpace] = [0, 0, true];
     const append = (part: string) => {
-      const collapsed = part.replace(/\s+/g, " ").slice(endsInSpace && /^\s/.test(part) ? 1 : 0);
+      const isLineBreak = part === "\n";
+      const collapsed = isLineBreak ? part : part.replace(/\s+/g, spaceIn).slice(endsInSpace && /^\s/.test(part) ? 1 : 0);
       if (collapsed === "") return;
       parts.push(collapsed);
       length += collapsed.length;
-      endsInSpace = collapsed.endsWith(" ");
+      endsInSpace = /\s$/.test(collapsed);
     };
     const appendUpTo = (end: number) => {
       for (const [index, paragraph] of marked.slice(copied, end).split(TEXT_BREAK).entries()) {
         if (index > 0) {
           asWritten.breaks.push(copied);
           plain.breaks.push(length);
-          append(" ");
+          append(text.slice(copied, copied + 1));
           copied += 1;
         }
         append(decodeEntities(paragraph));
@@ -150,10 +151,10 @@ class Collector {
       const isBare = /^<\/?[a-z\d]+ ?\/?>$/i.test(tag) && (isBreaking || FORMATTING.test(name));
       if (!isBare) asWritten.tags.push({ start: index, end: copied });
     }
-    if (copied === 0 && marked === text && !ENTITY.test(text)) return this.add(where, text);
+    if (copied === 0 && marked === text && !ENTITY.test(text)) return this.add(where, text, undefined, isInJson);
     appendUpTo(text.length);
-    this.add(where, text, asWritten);
-    this.add(where, parts.join(""), plain);
+    this.add(where, text, asWritten, isInJson);
+    this.add(where, parts.join(""), plain, isInJson);
   }
 
   /** Neighbouring texts, of which only what runs over from one to the next is new. */
@@ -283,6 +284,8 @@ class Collector {
     const shownInside: DomElement[] = [];
     /** Hidden for a reason of their own; nothing inside them is shown after all. */
     const closed = new Set<unknown>();
+    /** Elements that are unseen even without the one around them. */
+    const unseenInside = new Set<DomElement>();
     const isShown = (inner: DomElement): boolean => {
       if (inner === el) return false;
       if (type === "panel") return isTabPanel(inner) && openable.has(inner);
@@ -292,11 +295,14 @@ class Collector {
       if (type === "text" && inner.tagName === "head") return true;
       return type === "text" && !closed.has(inner) && !textHidden.has(inner);
     };
+    const isUnseenAlone = (inner: DomElement) =>
+      hiding.has(inner) || hiddenKind(inner.attribs, undefined) !== null || NEVER_DRAWN.has(inner.tagName) || (inner.tagName.includes("-") && AI_TAG_NAME.test(inner.tagName));
     const whole = textOf(el, (inner) => {
       // Parents are asked about before their children.
-      if (closed.has(inner.parent) || (inner !== el && (hiding.has(inner) || NEVER_DRAWN.has(inner.tagName)))) closed.add(inner);
+      if (closed.has(parentElement(inner)) || (inner !== el && (hiding.has(inner) || NEVER_DRAWN.has(inner.tagName)))) closed.add(inner);
       const shown = isShown(inner);
       if (shown) shownInside.push(inner);
+      else if (inner !== el && !isCode(inner) && isUnseenAlone(inner)) unseenInside.add(inner);
       return shown || isCode(inner);
     });
     this.add(label, whole);
@@ -304,6 +310,10 @@ class Collector {
     const isLeftOut = (inner: DomElement) =>
       inner !== el && (hiding.has(inner) || !["aria-hidden", null].includes(hiddenKind(inner.attribs, undefined)) || isShown(inner) || isCode(inner));
     this.add(label, textOf(el, isLeftOut));
+    // Each of the unseen elements inside by itself, so that neither the text around it nor hidden text in it splits a phrase.
+    // Every text is in one of these readings at most, which keeps them linear.
+    const shown = new Set(shownInside);
+    for (const root of unseenInside) this.add(label, textOf(root, (inner) => inner !== root && (unseenInside.has(inner) || shown.has(inner) || isCode(inner))));
     return shownInside;
   }
 
@@ -396,6 +406,12 @@ function piecesOf({ el, label }: Unit, shownInside: ReadonlySet<DomElement>): (D
   }
   endPiece();
   return pieces;
+}
+
+/** The parser puts a fragment between a <template> and its contents. */
+function parentElement(el: DomElement): unknown {
+  const { parent } = el;
+  return parent === null || isElement(parent as DomNode) ? parent : parent.parent;
 }
 
 /** What an element puts around its text: a block breaks the line. */
@@ -491,6 +507,25 @@ function collapse(value: string, keepBreaks = false): string {
   return value
     .replace(/\s+/g, (space) => (keepBreaks && space.includes(TEXT_BREAK) ? TEXT_BREAK : /^\uFEFF+$/.test(space) ? "\uFEFF" : " "))
     .trim();
+}
+
+/** Like collapse, for a string, where a heading on a line of its own can fake a system turn: that line break stays. */
+function collapseString(value: string): string {
+  return value.replace(/\s+/g, (space, at: number) => (/^\uFEFF+$/.test(space) ? "\uFEFF" : spaceIn(space, at, value))).trim();
+}
+
+/** The marks of a heading, also in full width or behind invisible characters. */
+const HEADING = /\p{Default_Ignorable_Code_Point}*[#＃]{2}/uy;
+
+/** Between two paragraphs. */
+function breakIn(_mark: string, at: number, text: string): string {
+  return spaceIn("\n", at, text);
+}
+
+function spaceIn(space: string, at: number, text: string): string {
+  if (!/[\n\r]/.test(space)) return " ";
+  HEADING.lastIndex = at + space.length;
+  return HEADING.test(text) ? "\n" : " ";
 }
 
 /** A page must not be able to write the parser's own marker. Its twin U+2028 means the same in text and in names. */

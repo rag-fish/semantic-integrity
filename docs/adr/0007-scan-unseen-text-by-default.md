@@ -110,6 +110,8 @@ Some readings go wrong the other way and scan text that people do see:
   edges with its text in the middle, or with a width in percent
 - text that a repeating animation shows from time to time, or one that follows the scroll position (`animation-timeline`)
 - the content of a closed `<details>` that a sheet also hides while it is closed (`details:not([open]) > *`)
+- text that a script shows after the page has loaded, such as a paragraph that fades in on scroll (`.reveal`, `[data-aos]`)
+  or content under `[v-cloak]`: the audit runs no scripts
 - text that `all: unset` makes visible: the property is not read
 - text that a simple rule (`.x`, `#x`) hides and another rule shows again
 - text under a media query with conditions in parentheses inside others
@@ -130,7 +132,7 @@ pattern, such as a quoted attack in white on a dark layer.
 | 1 | Code: executable scripts (also those that a page speed plugin or a cookie banner runs later), `<style>`, and `style` and event handler attributes | Chat widgets ship their own prompts in scripts | An instruction in a script string or comment |
 | 2 | `value` and `placeholder` of a form field that is shown, where its type shows them | People see them | None, if the field is really shown |
 | 3 | Content people can open: `<details>`, tab panels as in addendum H, and elements that a shown, labelled control names in `aria-controls`, `data-target`, `data-bs-target`, `popovertarget` or `commandfor` | Quoting an attack in a tab or an FAQ is legitimate | A page can add a control that does nothing |
-| 4 | A passage that the shown text contains in full: the whole attribute, or the whole paragraph (in JSON strings, between blank lines), without its tags | The site says it to people too | An instruction split so that its telltale paragraph is also shown |
+| 4 | A passage that the shown text contains in full: the whole attribute, or the whole paragraph (in JSON strings, between blank lines), without its tags and, in JSON strings, its Markdown marks | The site says it to people too | An instruction split so that its telltale paragraph is also shown |
 
 Class names (`menu`, `md:…`), `role="dialog|menu|tooltip"` and
 `href="#id"` no longer spare anything on their own. Adding an exception needs an

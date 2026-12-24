@@ -13,7 +13,7 @@ export interface InjectionHit {
 
 /** Characters of context kept around a match for the report. */
 const EXCERPT_RADIUS = 60;
-/** Characters read to look passages up in the shown text. Past it, a passage counts as not shown. */
+/** Characters read to look passages up in the shown text, as written and without Markdown marks each. Past it, a passage counts as not shown. */
 const LOOKUP_BUDGET = 100_000_000;
 
 /**
@@ -29,12 +29,12 @@ export function scanForInjection(parsed: ParsedPage, llmsTxtNotes: string[]): In
   const isShown = shownLookup(parsed.shownText);
   const reported = new Set<string>();
   const texts: UnseenText[] = [...parsed.unseenTexts, ...llmsTxtNotes.map((text) => ({ where: "llms.txt", text }))];
-  for (const { where, text, seams, markup } of texts) {
+  for (const { where, text, seams, markup, maybeMarkdown = false } of texts) {
     // Breaks are spaces to the English patterns, one of which matches at a line start.
     const spaced = spacedReadings(text.replaceAll(TEXT_BREAK, " "));
     const unspaced = hasJapanese(text) ? [unspacedReading(text)] : [];
     for (const { id, description, pattern } of INJECTION_PATTERNS) {
-      const isNew = (passage: string) => !reported.has(`${id} ${passage}`) && !isShown(passage);
+      const isNew = (passage: string) => !reported.has(`${id} ${passage}`) && !isShown(passage, maybeMarkdown);
       const match = firstMatch(pattern, spaced, { text, seams, markup }, isNew) ?? firstMatch(JAPANESE_INJECTION_PATTERNS[id], unspaced, { text, seams, markup }, isNew);
       if (match === null) continue;
       reported.add(`${id} ${match.passage}`);
@@ -112,7 +112,17 @@ function passageAround(text: string, start: number, end: number, breaks: readonl
   return { start: start === 0 ? 0 : text.lastIndexOf(TEXT_BREAK, start - 1) + 1, end: next === -1 ? text.length : next };
 }
 
-function shownLookup(shownText: string): (passage: string) => boolean {
+/** Marks of quotes, headings, lists, emphasis and code in Markdown, in text without spaces. */
+const MARKDOWN_MARKS = /[>#*_`~+-]|^\d+[.)]/g;
+
+/** Whether people are shown a passage, also without its Markdown marks if it may have any. */
+function shownLookup(shownText: string): (passage: string, maybeMarkdown: boolean) => boolean {
+  const isShown = lookupIn(() => squash(shownText));
+  const isShownUnmarked = lookupIn(() => squash(shownText).replace(MARKDOWN_MARKS, ""));
+  return (passage, maybeMarkdown) => isShown(passage) || (maybeMarkdown && isShownUnmarked(passage.replace(MARKDOWN_MARKS, "")));
+}
+
+function lookupIn(textToSearch: () => string): (passage: string) => boolean {
   const known = new Map<string, boolean>();
   let shown: string | undefined;
   let budget = LOOKUP_BUDGET;
@@ -122,7 +132,7 @@ function shownLookup(shownText: string): (passage: string) => boolean {
     const answer = known.get(passage);
     if (answer !== undefined) return answer;
     if (budget <= 0) return false;
-    shown ??= squash(shownText);
+    shown ??= textToSearch();
     budget -= shown.length + passage.length;
     const isShown = contains(shown, passage);
     known.set(passage, isShown);
@@ -161,7 +171,7 @@ function excerpt(text: string, matchStart: number, matchEnd: number): string {
   let end = Math.min(text.length, matchEnd + EXCERPT_RADIUS);
   if (splitsSurrogatePair(text, start)) start -= 1;
   if (splitsSurrogatePair(text, end)) end += 1;
-  const quote = text.slice(start, end).replaceAll(TEXT_BREAK, " ");
+  const quote = text.slice(start, end).replaceAll(TEXT_BREAK, " ").replaceAll("\n", " ");
   return `${start > 0 ? "…" : ""}${quote}${end < text.length ? "…" : ""}`;
 }
 
