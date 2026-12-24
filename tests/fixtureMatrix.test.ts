@@ -24,6 +24,8 @@ const EXPECTED: Record<string, string[]> = {
   "parity/prompt-injection.html": ["injection", "hidden-ratio-fail"],
   "agent-tools-page.html": ["webmcp"],
   "parity/injected-rich.html": ["injection"],
+  "parity/injection-ja.html": ["injection"],
+  "parity/benign-ja.html": [],
   "parity/no-machine-layer.html": [],
   "parity/css-hidden-llm-text.html": ["machine-only", "hidden-ratio-fail"],
   "parity/sr-only.html": ["machine-only"],

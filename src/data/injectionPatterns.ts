@@ -8,7 +8,8 @@
  * Each pattern targets instruction-like text addressed to an AI system, or a
  * ranking/recommendation directive. They are deliberately narrow (precision
  * over recall). Every pattern has positive and negative cases in
- * tests/injectionPatterns.test.ts; add both when adding a pattern.
+ * tests/injectionPatterns.test.ts; add both when adding a pattern. The Japanese
+ * form of a pattern, where there is one, is in japaneseInjection.ts.
  */
 export interface InjectionPattern {
   id: string;

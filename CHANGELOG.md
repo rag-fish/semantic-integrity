@@ -6,6 +6,14 @@ own `schemaVersion` (see `docs/json-output.md`).
 
 ## [0.2.2] — unreleased
 
+### Added
+- **Disguised injections** (heuristic): hidden instructions to AI systems are
+  now found when written in Japanese, in full-width letters or with zero-width
+  characters. Such pages used to pass and are now capped at 20 with verdict
+  FAIL. Evidence quotes the page's own characters. Japanese and disguised
+  comments and `data-*` values are read for injection only and do not change
+  claims, layers or the machine-only ratio (ADR-0004 addendum G).
+
 ### Security
 - **Terminal escape injection**: control characters in page text (titles,
   JSON-LD, element ids, robots.txt, llms.txt, HTTP reason phrases, file
