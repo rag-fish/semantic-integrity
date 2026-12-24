@@ -1,6 +1,6 @@
 import { INJECTION_PATTERNS } from "../data/injectionPatterns.js";
 import { JAPANESE_INJECTION_PATTERNS } from "../data/japaneseInjection.js";
-import { hasJapanese, spacedReadings, TAG, TEXT_BREAK, unspacedReading, type Reading } from "../text/readings.js";
+import { decodeEntities, hasJapanese, spacedReadings, TAG, TEXT_BREAK, unspacedReading, type Reading } from "../text/readings.js";
 import type { Markup, ParsedPage, UnseenText } from "../types.js";
 
 /** One manipulation pattern found in one place that people do not see. */
@@ -68,7 +68,7 @@ function firstMatch(pattern: RegExp | undefined, readings: Reading[], source: Pi
       if (end <= judgedUpTo[kind] || (seams !== undefined && !crossesSeam(seams, start, end))) continue;
       const around = passageAround(text, start, end, markup?.breaks ?? []);
       const written = text.slice(around.start, around.end);
-      const passage = squash(markup !== undefined && kind === "text" ? written.replace(TAG, "") : written);
+      const passage = squash(markup !== undefined && kind === "text" ? decodeEntities(written.replace(TAG, "")) : written);
       if (accepts(passage)) return { start, end, passage };
       judgedUpTo[kind] = around.end;
     }

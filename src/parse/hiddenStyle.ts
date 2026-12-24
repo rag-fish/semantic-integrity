@@ -48,11 +48,18 @@ const MIN_PADDING = 10;
 /** Uncertain styles judged, before elements that have some count as hidden. */
 const UNCERTAIN_BUDGET = 200_000;
 
+interface JudgeOptions {
+  /** Elements that people can open: what hides them does not count. */
+  opened?: ReadonlySet<DomElement>;
+  /** Every sheet was read, so that a page without a background is white. */
+  isBackgroundKnown?: boolean;
+}
+
 /**
  * `elements` in document order: a parent is judged before its children.
- * `opened` are elements that people can open: what hides them does not count.
  */
-export function judgeStyles(elements: DomElement[], { stylesOf, animations }: Styles, opened: ReadonlySet<DomElement> = new Set()): StyleVerdicts {
+export function judgeStyles(elements: DomElement[], { stylesOf, animations }: Styles, { opened = new Set(), isBackgroundKnown = true }: JudgeOptions = {}): StyleVerdicts {
+  const [lightPage, darkPage] = isBackgroundKnown ? [PAGE_INK, DARK_PAGE_INK] : [{ ...PAGE_INK, back: null }, { ...DARK_PAGE_INK, back: null }];
   const hidden = new Map<DomElement, HiddenByStyle>();
   const textHidden = new Map<DomElement, HiddenByStyle>();
   const invisible = new Set<DomElement>();
@@ -84,7 +91,7 @@ export function judgeStyles(elements: DomElement[], { stylesOf, animations }: St
     const styles = budget < 0 && written.length > 1 ? UNREAD_STYLES : settled(written);
     const box = { flex: outer?.flex ?? null, isItem: outer?.isItem ?? false, isDrawn: isDrawn(el), isField: el.tagName === "input" || el.tagName === "textarea", layout: defaultLayout(el) };
     const reason = firstOf(styles, verdictIn(box));
-    const around = outer ?? (isDark || styles.some(asksForDark) ? DARK_PAGE_INK : PAGE_INK);
+    const around = outer ?? (isDark || styles.some(asksForDark) ? darkPage : lightPage);
     const possible = styles.map((style) => inkOf(el, style, around));
     let ink = possible.find(isUnseen) ?? possible[0] ?? PAGE_INK;
     // An indent that shows only in the blocks inside.

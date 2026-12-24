@@ -139,6 +139,7 @@ const PROPERTIES: ReadonlyMap<string, readonly string[]> = new Map([
     "width", "height", "max-height", "max-width", "min-height", "min-width", "flex-grow", "flex-basis", "overflow-x", "overflow-y", "filter", "fill", "fill-opacity", "stroke", "text-shadow", "color-scheme",
   ].map((name): [string, string[]] => [name, [name]]),
 ]);
+const LONGHANDS = [...new Set([...PROPERTIES.values()].flat())];
 /** SVG attributes that work like a declaration any rule overrides. */
 const PRESENTATION = ["display", "visibility", "opacity", "font-size", "fill", "fill-opacity", "stroke"];
 
@@ -257,12 +258,12 @@ function presentationOf(el: DomElement): Declarations {
 }
 
 /** The last valid one wins, unless it is less important. */
-function addDeclaration(into: Declarations, source: string): void {
+function addDeclaration(into: Declarations, source: string, resets = { left: 1 }): void {
   const colon = source.indexOf(":");
   if (colon === -1 || colon > 100) return;
   const isSpace = new RegExp(`^[\\s${COMMENT}]+|[\\s${COMMENT}]+$`, "g");
   const property = source.slice(0, colon).replace(isSpace, "").toLowerCase();
-  const names = PROPERTIES.get(property);
+  const names = property === "all" ? LONGHANDS : PROPERTIES.get(property);
   if (names === undefined) return;
   const written = source.slice(colon + 1).replaceAll(COMMENT, " ").replace(/\s+/g, " ").trim();
   const important = / ?! ?important$/i.test(written);
@@ -270,8 +271,11 @@ function addDeclaration(into: Declarations, source: string): void {
   // Keyframe names are the only values here that heed the case.
   const whole = names.includes("animation-name") ? value : value.toLowerCase();
   if (whole === "" || whole.includes("!") || whole.length > MAX_VALUE) return;
+  if (property === "all" && !/^(?:inherit|initial|unset|revert|revert-layer)$/i.test(whole)) return;
+  // Every "all" is as large as dozens of declarations. Without it, what hides the text stays.
+  if (property === "all" && --resets.left < 0) return;
   for (const name of names) {
-    const plain = longhand(property, name, whole);
+    const plain = property === "all" ? (GLOBAL_KEYWORD.test(whole) ? whole : null) : longhand(property, name, whole);
     const known = into.get(name);
     if (plain === null) {
       into.set(name + DOUBT, { value: whole, important });
@@ -522,9 +526,13 @@ interface Block {
 const HTML_COMMENT = new RegExp(`^(?:[\\s${COMMENT}]|<!--|-->)+`);
 const EVERY_SCREEN: readonly boolean[] = SCREENS.map(() => true);
 
+const MAX_RESETS = 20_000;
+
 class StyleSheets {
   readonly rules: StyleRule[] = [];
   readonly animations = new Map<string, Record<Frame, Map<string, string>>>();
+  private readonly resets = { left: MAX_RESETS };
+  private readonly standardAnimations = new Set<string>();
   hidesPlaceholders = false;
   /** Cascade layers by first appearance; later ones win. */
   private readonly layers = new Map<string, number>();
@@ -571,7 +579,7 @@ class StyleSheets {
         return;
       }
       if (isAtRule) this.readStatement(source, block);
-      else if (!block.skipped && block.selector !== null) addDeclaration(block.declarations, source);
+      else if (!block.skipped && block.selector !== null) addDeclaration(block.declarations, source, this.resets);
       if (char === "}") {
         this.flush(block);
         open.pop();
@@ -579,7 +587,7 @@ class StyleSheets {
     });
     // Browsers close what a sheet leaves open.
     const last = open.at(-1);
-    if (last !== undefined && last.selector !== null && !last.skipped) addDeclaration(last.declarations, css.slice(start));
+    if (last !== undefined && last.selector !== null && !last.skipped) addDeclaration(last.declarations, css.slice(start), this.resets);
     for (const block of open.reverse()) this.flush(block);
   }
 
@@ -639,6 +647,9 @@ class StyleSheets {
       case "-webkit-keyframes": {
         const name = condition.trim().replace(/["']/g, "");
         if (!outer.active.includes(true)) return { ...block, skipped: true };
+        // Browsers prefer the standard form, wherever it stands.
+        if (atRule.startsWith("-") && this.standardAnimations.has(name)) return { ...block, skipped: true };
+        if (!atRule.startsWith("-")) this.standardAnimations.add(name);
         // The last block of a name replaces the others. One that may not apply shows nothing.
         this.animations.set(name, { first: new Map(), last: new Map() });
         const isSure = !outer.approximate && !outer.active.includes(false);
@@ -765,6 +776,11 @@ function evaluateMedia(source: string): MediaResult {
   const active = SCREENS.map(([width, height]) =>
     queries.some((query) => {
       const [, prefix, rest = ""] = /^(?:(not|only) (?!\())?(.*)$/.exec(query) ?? [];
+      const choice = readChoice(query, width, height);
+      if (choice !== undefined) {
+        if (choice === null) approximate = true;
+        return choice ?? true;
+      }
       const parts = rest.split(" and ").map((part, index) => mediaFeature(part.trim(), index === 0, width, height));
       // Browsers read a query with a mistake as "never".
       if (parts.includes("invalid")) return false;
@@ -774,6 +790,16 @@ function evaluateMedia(source: string): MediaResult {
     }),
   );
   return { active, approximate };
+}
+
+/** "not (…)" and "(…) or (…)"; null when unknown, undefined for any other query. */
+function readChoice(query: string, width: number, height: number): boolean | null | undefined {
+  const isNot = /^not ?\((?!.*\) (?:and|or) )/.test(query);
+  const isOr = /^\(.*\) or \(/.test(query) && !query.includes(" and ");
+  if (!isNot && !isOr) return undefined;
+  const features = query.replace(/^not ?/, "").split(" or ").map((part) => mediaFeature(part.trim(), false, width, height));
+  if (isNot) return typeof features[0] === "boolean" ? !features[0] : features[0] === "invalid" ? false : null;
+  return features.includes(true) ? true : features.includes(null) ? null : false;
 }
 
 const SIZE_IN_QUERY = "(\\d+(?:\\.\\d+)?|\\.\\d+)(px|r?em)?";
@@ -791,6 +817,8 @@ const FEATURES: Readonly<Record<string, readonly [RegExp, RegExp]>> = {
   pointer: [/^(?:fine|)$/, /^(?:none|coarse)$/],
   "any-pointer": [/^(?:fine|)$/, /^(?:none|coarse)$/],
   "display-mode": [/^browser$/, /^(?:fullscreen|standalone|minimal-ui|picture-in-picture|window-controls-overlay)$/],
+  "forced-colors": [/^none$/, /^(?:active|)$/],
+  "inverted-colors": [/^none$/, /^(?:inverted|)$/],
   scripting: [/^(?:enabled|)$/, /^(?:none|initial-only)$/],
 };
 

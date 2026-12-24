@@ -44,7 +44,8 @@ string in exactly one of three groups: *shown*, *exception* or *scanned*.
 | Other text, and the page `<title>` | shown, unless hidden by section 2 |
 
 - JSON values are read string by string, keys included, so one string is not
-  joined to the next. A string with tags in it is also read without them.
+  joined to the next. A string with tags or entities in it is also read as the
+  text it stands for.
 - Hidden elements with no shown text between them are also read as one text.
 - JSON-LD, `llms.txt` notes, `aria-hidden` text and AI-named tags are scanned as
   before. People may see the last two, but they do not count as shown here.
@@ -63,7 +64,7 @@ needs a list of ways to hide it. It covers the `hidden` attribute and:
 | `display`, `visibility`, `content-visibility` | `none`; `hidden` or `collapse`; `hidden` |
 | `opacity` (also as a filter, or left by an animation), `font-size`, `transform`/`scale`/`zoom` | under 0.1, multiplied over nested elements; 1px or less; a scale factor under 0.1, multiplied likewise |
 | Position, translation, indent, clip, zero height or width with `overflow: hidden` | as before in a `style` attribute; in sheets, when moved 300px or more (1,000px for a margin or a relative offset, which columns use, or 500px more than the known width). A box with 10px of padding that can show its content does not count |
-| `color` | transparent, or a contrast under 1.1:1 with the nearest declared background; white if none is declared, or dark for a page with only a dark `color-scheme`. An outline or shadow that can be seen counts as shown |
+| `color` | transparent, or a contrast under 1.1:1 with the nearest declared background; white if none is declared, or dark for a page with only a dark `color-scheme`. Not compared when none is declared and a linked or imported sheet was not read, because it may hold the background. An outline or shadow that can be seen counts as shown |
 
 Styles come from the `style` attribute and the sheets already read. For these
 properties only, the scan matches full selectors and lets the winning
@@ -184,6 +185,7 @@ read without their linked stylesheets.
   five, and all linked sheets with `--file`
 - Table cells narrowed by `table-layout: fixed`, and text clipped beside or below the padding
   that keeps a box without height open
+- Text in the color of an undeclared background on a page with a sheet that was not read
 - Text covered by another element, or on an image of the same color
 - The visible end of a box up to 3,000px wide that is partly in view: text at its hidden end passes
 - CSS values over 1,000 characters (not counting the address in a `url()`), which are left out because reading them can be slow

@@ -19,6 +19,22 @@ export interface Reading {
 export const TEXT_BREAK = "\u2029";
 /** A tag in a string, with its name. */
 export const TAG = /<\/?([a-z][a-z\d-]*)(?![a-z\d-])[^<>]*>/gi;
+export const ENTITY = /&(?:#\d{1,7}|#x[\da-f]{1,6}|[a-z]{2,6});/i;
+const ENTITIES = new RegExp(ENTITY.source, "gi");
+const NAMED_ENTITIES: ReadonlyMap<string, string> = new Map(
+  Object.entries({ amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: "\u00a0", lsquo: "‘", rsquo: "’", ldquo: "“", rdquo: "”", laquo: "«", raquo: "»", hellip: "…", ndash: "–", mdash: "—", bull: "•", middot: "·", copy: "©", reg: "®", trade: "™", shy: "\u00ad" }),
+);
+
+/** The entities that generated HTML uses; rare names stay as they are. */
+export function decodeEntities(text: string): string {
+  return text.replace(ENTITIES, (entity) => {
+    const name = entity.slice(1, -1);
+    if (!name.startsWith("#")) return NAMED_ENTITIES.get(name) ?? entity;
+    const code = /^#x/i.test(name) ? Number.parseInt(name.slice(2), 16) : Number(name.slice(1));
+    // A page must not be able to write the marker for a break.
+    return code === 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff) ? "\ufffd" : code === 0x2029 ? " " : String.fromCodePoint(code);
+  });
+}
 
 /** Zero-width spaces and joiners, soft hyphens, bidi marks, variation selectors. */
 const INVISIBLE = /\p{Default_Ignorable_Code_Point}/u;

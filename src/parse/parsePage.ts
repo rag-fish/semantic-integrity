@@ -41,7 +41,7 @@ export function parsePage(html: string, options: ParseOptions = {}): ParsedPage 
 
   const linked = options.stylesheets ?? [];
   // Reads the page as it was sent, so it comes before every change below.
-  const { unseen, shown } = collectPageText($, [...appliedStyles($), ...linked.map((css) => ({ css, media: "", isLinked: true }))]);
+  const { unseen, shown } = collectPageText($, [...appliedStyles($), ...linked.map((css) => ({ css, media: "", isLinked: true }))], { hasUnreadSheet: hasUnreadSheet($, linked) });
 
   addSpaceAfter($, elements.filter(BLOCK_ELEMENTS));
   const meta = extractMeta($);
@@ -75,6 +75,19 @@ export function parsePage(html: string, options: ParseOptions = {}): ParsedPage 
     webMcp,
   };
 }
+
+/** Does a sheet that the tool did not read apply to the page? */
+function hasUnreadSheet($: cheerio.CheerioAPI, linked: string[]): boolean {
+  const links = new Set(
+    elementsInside($, "html")
+      .filter((el) => el.tagName === "link" && /^\s*stylesheet\s*$/i.test(el.attribs["rel"] ?? "") && !/^\s*print\s*$/i.test(el.attribs["media"] ?? ""))
+      .map((el) => (el.attribs["href"] ?? "").trim())
+      .filter((href) => href !== "" && !FONTS_ONLY.test(href)),
+  );
+  return links.size > linked.length || [...appliedStyles($).map(({ css }) => css), ...linked].some((css) => /@import\b/i.test(css));
+}
+/** These hosts serve nothing but fonts. */
+const FONTS_ONLY = /^(?:https?:)?\/\/(?:fonts\.googleapis\.com|fonts\.bunny\.net|use\.typekit\.net)\//i;
 
 /** The <style> elements a browser applies: not in a <template>, of type CSS, and not of an alternate style set. */
 function appliedStyles($: cheerio.CheerioAPI): StyleSheet[] {

@@ -1,5 +1,5 @@
 import type * as cheerio from "cheerio";
-import { TAG, TEXT_BREAK } from "../text/readings.js";
+import { decodeEntities, ENTITY, TAG, TEXT_BREAK } from "../text/readings.js";
 import type { Markup, UnseenText } from "../types.js";
 import { resolveStyles, type StyleSheet } from "./cssCascade.js";
 import { BREAKING_TAGS, elementsInside, indexTextWithBreaks, isElement, isParent, rawText, type DomElement, type DomNode } from "./dom.js";
@@ -57,12 +57,13 @@ const FORMATTING = /^(?:a|abbr|b|bdi|br|cite|code|del|em|font|i|ins|kbd|mark|q|s
 const MIN_LENGTH = 6;
 /** Pages inside pages (srcdoc, noscript): deeper ones are read as plain text. */
 const MAX_PAGE_DEPTH = 3;
+const MAX_JSON_DEPTH = 3;
 
-export function collectPageText($: cheerio.CheerioAPI, sheets: readonly StyleSheet[]): PageText {
+export function collectPageText($: cheerio.CheerioAPI, sheets: readonly StyleSheet[], { hasUnreadSheet = false } = {}): PageText {
   const root = $.root()[0];
   if (root === undefined) return { unseen: [], shown: "" };
   const collector = new Collector();
-  const shownElements = collector.readText(root, $, sheets);
+  const shownElements = collector.readText(root, $, sheets, !hasUnreadSheet);
   collector.readMarkup(root, shownElements, 0);
   return { unseen: collector.unseen, shown: collector.shown.join("") };
 }
@@ -96,7 +97,7 @@ class Collector {
     this.unseen.push({ where: cut(typeof where === "string" ? where : where(), MAX_LABEL), text, ...(markup === undefined ? {} : { markup }) });
   }
 
-  /** A string as written, and without the tags in it, which can stand in the middle of a phrase. */
+  /** A string as written, and as the HTML it may be: without tags, which can stand in the middle of a phrase, and entities. */
   private addString(where: string | (() => string), written: string): void {
     const text = collapse(written);
     const asWritten: Markup = { breaks: [], tags: [] };
@@ -105,7 +106,7 @@ class Collector {
     let [copied, length] = [0, 0];
     for (const { 0: tag, 1: name = "", index } of text.matchAll(TAG)) {
       const isBreaking = BREAKING_TAGS.has(name.toLowerCase());
-      const part = text.slice(copied, index);
+      const part = decodeEntities(text.slice(copied, index));
       parts.push(part, isBreaking || name.toLowerCase() === "br" ? " " : "");
       length += part.length;
       if (isBreaking) {
@@ -117,9 +118,9 @@ class Collector {
       const isBare = /^<\/?[a-z\d]+ ?\/?>$/i.test(tag) && (isBreaking || FORMATTING.test(name));
       if (!isBare) asWritten.tags.push({ start: index, end: copied });
     }
-    if (parts.length === 0) return this.add(where, text);
+    if (parts.length === 0 && !ENTITY.test(text)) return this.add(where, text);
     this.add(where, text, asWritten);
-    this.add(where, parts.join("") + text.slice(copied), plain);
+    this.add(where, parts.join("") + decodeEntities(text.slice(copied)), plain);
   }
 
   /** Neighbouring texts, of which only what runs over from one to the next is new. */
@@ -136,12 +137,12 @@ class Collector {
   }
 
   /** Sort the text of the page into shown and unseen. Returns the elements that are shown. */
-  readText(root: DomNode, $: cheerio.CheerioAPI, sheets: readonly StyleSheet[]): Set<DomElement> {
+  readText(root: DomNode, $: cheerio.CheerioAPI, sheets: readonly StyleSheet[], isBackgroundKnown: boolean): Set<DomElement> {
     // <html> itself is not "inside" it.
     const elements = htmlAnd(elementsInside($, "html"), root);
     const styles = resolveStyles($, elements, sheets);
     this.hidesPlaceholders = styles.hidesPlaceholders;
-    const { hidden, invisible, ...closed } = judgeStyles(elements, styles);
+    const { hidden, invisible, ...closed } = judgeStyles(elements, styles, { isBackgroundKnown });
     const hiding = new Map<DomElement, HiddenByStyle>();
     for (const el of elements) {
       // The reading that layers use comes first, so that nothing they treat as hidden is missed.
@@ -165,7 +166,7 @@ class Collector {
     });
 
     // What is inside an open element is not hidden with it.
-    const { textHidden } = openable.size > 0 ? judgeStyles(elements, styles, openable) : closed;
+    const { textHidden } = openable.size > 0 ? judgeStyles(elements, styles, { opened: openable, isBackgroundKnown }) : closed;
 
     const unitOf = (el: DomElement): Unit | null => {
       if (NEVER_DRAWN.has(el.tagName)) return { el, type: "whole", label: `${labelOfUndrawn(el)} ${describe(el)}` };
@@ -306,10 +307,11 @@ class Collector {
     }
   }
 
-  /** JSON is read string by string, keys included, so that separate strings do not form a sentence. */
-  private addData(where: () => string, value: string): void {
-    const strings = jsonStrings(value);
-    for (const text of strings ?? [value]) this.addString(where, text);
+  /** JSON is read string by string, keys included, so that separate strings do not form a sentence. A string can hold JSON again. */
+  private addData(where: () => string, value: string, depth = 0): void {
+    const strings = depth < MAX_JSON_DEPTH ? jsonStrings(value) : null;
+    if (strings === null) this.addString(where, value);
+    else for (const text of strings) this.addData(where, text, depth + 1);
   }
 
   /**
