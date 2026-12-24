@@ -1,5 +1,5 @@
 import * as cheerio from "cheerio";
-import type { HiddenBlock, HiddenBlockKind, ScanOnlyBlock } from "../types.js";
+import type { HiddenBlock, HiddenBlockKind, MetaTag, ScanOnlyBlock } from "../types.js";
 import { isProse } from "../text/prose.js";
 import { hasJapanese, spacedReadings, TEXT_BREAK } from "../text/readings.js";
 import type { CssHidingRules, HidingRule } from "./cssHiding.js";
@@ -142,6 +142,7 @@ export function extractHiddenBlocks($: cheerio.CheerioAPI, cssRules: CssHidingRu
     ...collectAiTags(inBody, collected, textOf),
     ...collectProseScripts(elements),
   ];
+  const panels = collectUncontrolledPanels(inBody, revealable, cssHidden, collected, textOf);
   // After templates are unwrapped, so that comments inside them are read.
   const comments = gateProse(collectComments($, elements), MIN_COMMENT_WORDS);
   const dataAttributes = gateProse(collectDataAttributes(inHtml), MIN_DATA_ATTRIBUTE_WORDS);
@@ -149,7 +150,7 @@ export function extractHiddenBlocks($: cheerio.CheerioAPI, cssRules: CssHidingRu
   removeElements(collected);
   return {
     hiddenBlocks: blocks.filter((block) => block.text.length > 0).map(markNonProse).map(limitUiChrome),
-    scanOnlyBlocks: [...comments.scanOnly, ...dataAttributes.scanOnly],
+    scanOnlyBlocks: [...panels, ...comments.scanOnly, ...dataAttributes.scanOnly],
   };
 }
 
@@ -183,16 +184,27 @@ function markNonProse(block: HiddenBlock): HiddenBlock {
   return { ...block, nonProse: true };
 }
 
-/** Lowercased name/property → content for every <meta>; the first occurrence wins. */
-export function extractMeta($: cheerio.CheerioAPI): Record<string, string> {
+export interface ExtractedMeta {
+  /** Lowercased name/property → content; the first occurrence wins. */
+  meta: Record<string, string>;
+  /** See ParsedPage.repeatedMeta. */
+  repeatedMeta: MetaTag[];
+}
+
+/** Read every <meta> with a name or property. */
+export function extractMeta($: cheerio.CheerioAPI): ExtractedMeta {
   // A Map, because a page can name a tag "constructor", which every plain object already has.
   const meta = new Map<string, string>();
+  const repeatedMeta: MetaTag[] = [];
   allElements($).filter("meta[name], meta[property]").each((_, el) => {
     const key = ($(el).attr("property") ?? $(el).attr("name") ?? "").trim().toLowerCase();
     const content = $(el).attr("content")?.trim();
-    if (key && content && !meta.has(key)) meta.set(key, content);
+    if (!key || !content) return;
+    const first = meta.get(key);
+    if (first === undefined) meta.set(key, content);
+    else if (content !== first) repeatedMeta.push({ key, content });
   });
-  return Object.fromEntries(meta);
+  return { meta: Object.fromEntries(meta), repeatedMeta };
 }
 
 /**
@@ -242,7 +254,7 @@ function findCssHidden(inBody: DomElement[], cssRules: CssHidingRules): CssHidde
 /** Shown at a breakpoint, or interactive UI a script opens. */
 function isShownSomewhere(el: DomElement, responsiveShowClasses: Set<string>): boolean {
   return (
-    /^(dialog|menu|tooltip|tabpanel)$/.test(el.attribs["role"] ?? "") ||
+    /^(dialog|menu|tooltip)$/.test(el.attribs["role"] ?? "") ||
     classesOf(el).some((c) => responsiveShowClasses.has(c) || BREAKPOINT_VARIANT.test(c) || INTERACTIVE_UI_CLASS.test(c))
   );
 }
@@ -285,13 +297,14 @@ function collectStyledHidden(
       insideCollected.add(el);
       continue;
     }
-    const kind = hiddenKind(el.attribs, cssHidden.get(el)?.kind);
+    // Tab panels are ordinary UI: a script shows the inactive ones. See collectUncontrolledPanels.
+    const css = isTabPanel(el) ? undefined : cssHidden.get(el);
+    const kind = hiddenKind(el.attribs, css?.kind);
     if (kind === null) continue;
-    const isRevealable = el.attribs["role"] === "tabpanel" || revealable.has(el.attribs["id"] ?? "");
+    const isRevealable = isTabPanel(el) || revealable.has(el.attribs["id"] ?? "");
     if (isRevealable && kind !== "aria-hidden") continue;
     if (kind === "aria-hidden" && !withinLimit(el)) continue;
-    const css = cssHidden.get(el);
-    const where = css !== undefined && kind === css.kind ? `${describe(el)} [css ${css.source}, heuristic]` : describe(el);
+    const where = css !== undefined && kind === css.kind ? describeCssHidden(el, css.source) : describe(el);
     if (REMOVED_KINDS.has(kind)) {
       collected.add(el);
       insideCollected.add(el);
@@ -300,6 +313,43 @@ function collectStyledHidden(
     blocks.push({ kind, ...textOf(el), where, ...(chrome ? { uiChrome: true } : {}) });
   }
   return blocks;
+}
+
+/**
+ * Hidden tab panels that no control on the page points to. Many sites wire
+ * their tabs in script, so such a panel stays in the visible layer, but the
+ * role alone does not show that people can open it: its text is scanned for
+ * injection. Panels with a control are not scanned, like other visible text.
+ */
+function collectUncontrolledPanels(
+  inBody: DomElement[],
+  revealable: Set<string>,
+  cssHidden: CssHidden,
+  collected: Collected,
+  textOf: TextOf,
+): ScanOnlyBlock[] {
+  const blocks: ScanOnlyBlock[] = [];
+  const isCollected = selfOrAncestor((el) => collected.has(el));
+  // A panel's text includes the panels inside it, so only the outermost is read.
+  const insidePanel = new Set<unknown>();
+  for (const el of inBody) {
+    if (insidePanel.has(el.parent)) {
+      insidePanel.add(el);
+      continue;
+    }
+    if (!isTabPanel(el) || revealable.has(el.attribs["id"] ?? "") || isCollected(el)) continue;
+    const css = cssHidden.get(el);
+    const kind = hiddenKind(el.attribs, undefined) ?? css?.kind ?? null;
+    // aria-hidden panels are blocks of their own already.
+    if (kind === null || kind === "aria-hidden") continue;
+    insidePanel.add(el);
+    blocks.push({ kind, ...textOf(el), where: css !== undefined && kind === css.kind ? describeCssHidden(el, css.source) : describe(el) });
+  }
+  return blocks;
+}
+
+function isTabPanel(el: DomElement): boolean {
+  return el.attribs["role"] === "tabpanel";
 }
 
 function hiddenKind(attribs: Record<string, string>, cssKind: HidingRule["kind"] | undefined): HiddenBlockKind | null {
@@ -430,6 +480,10 @@ function describe(el: DomElement): string {
   const id = el.attribs["id"] ? `#${el.attribs["id"]}` : "";
   const firstClass = el.attribs["class"]?.trim().split(/\s+/)[0];
   return `${el.tagName}${id}${firstClass ? `.${firstClass}` : ""}`;
+}
+
+function describeCssHidden(el: DomElement, source: string): string {
+  return `${describe(el)} [css ${source}, heuristic]`;
 }
 
 /** Add the scan text only where it says more than `text`: breaks, or a U+FEFF inside a word. */

@@ -175,6 +175,12 @@ export interface HiddenBlock {
   uiChrome?: boolean;
 }
 
+export interface MetaTag {
+  /** Lowercased name or property. */
+  key: string;
+  content: string;
+}
+
 export interface ScanOnlyBlock extends HiddenBlock {
   /**
    * Kept only because it contains Japanese. The English patterns skip it: they
@@ -216,12 +222,15 @@ export interface ParsedPage {
   hiddenBlocks: HiddenBlock[];
   /**
    * Comments and data-* values that do not pass the prose gate as written but
-   * may be readable text in disguise (full-width, zero-width) or Japanese.
+   * may be readable text in disguise (full-width, zero-width) or Japanese, and
+   * hidden tab panels that no control points to (their text is in visibleText).
    * Scanned for injection only: never a layer, a claim or part of the ratio.
    */
   scanOnlyBlocks: ScanOnlyBlock[];
   /** Lowercased <meta> name/property → content (first occurrence wins). */
   meta: Record<string, string>;
+  /** Later <meta> tags that give a name in `meta` another content. Scanned for injection only. */
+  repeatedMeta: MetaTag[];
   /** Parsed JSON-LD blocks. Untyped until validated by analyzers. */
   jsonLd: unknown[];
   /** Heuristic: a visible FAQ-like structure was detected. */

@@ -269,3 +269,30 @@ following order.
 invisible characters used both inside and between words of one phrase, a
 block element inside a Japanese phrase, and
 polite requests without an imperative.
+
+## Addendum H (0.2.2): tab panels without a control, repeated meta tags
+
+`role="tabpanel"` alone kept a hidden element in the visible layer, which the
+injection scan never reads. One attribute was enough to hide an instruction.
+A second `<meta>` with an existing name was dropped the same way, because the
+first one wins.
+
+**Decision (heuristic).**
+
+- A hidden tab panel stays in the visible layer: inactive tabs are content
+  people can reach, and many sites connect them in script. When nothing on the
+  page points to its id (`aria-controls`, `href="#id"`, `data-target`,
+  `data-bs-target`), its text is also scanned for injection.
+- The first `<meta>` of a name is still the page's value for every check.
+  Later ones with another content are scanned for injection.
+
+Neither adds a layer, a claim or words to the ratio, so a score changes only
+when an injection is found.
+
+**Precision.** A page that quotes an injection inside an inactive tab is not
+flagged when the tab has a control in the HTML, as the ARIA tabs pattern asks
+for. `aria-labelledby` on the panel does not count as a control: it would be
+as easy to add as the role.
+
+**Not covered.** A page can still add a link or `aria-controls` that names the
+hidden element, or a class name such as `menu` on an element hidden by CSS.

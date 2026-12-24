@@ -55,6 +55,7 @@ function machineTexts(parsed: ParsedPage, llmsTxtNotes: string[]): MachineText[]
     ...parsed.scanOnlyBlocks.map((block) => ({ ...blockText(block), japaneseOnly: block.japaneseOnly })),
     ...stringLeaves(parsed.jsonLd).map((text) => ({ layer: "json-ld", text: text.replaceAll(TEXT_BREAK, " ") })),
     ...Object.entries(parsed.meta).map(([key, text]) => ({ layer: `meta ${key}`, text })),
+    ...parsed.repeatedMeta.map(({ key, content }) => ({ layer: `meta ${key}`, text: content })),
     ...llmsTxtNotes.map((text) => ({ layer: "llms.txt", text })),
   ];
 }

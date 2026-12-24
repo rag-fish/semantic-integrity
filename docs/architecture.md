@@ -122,7 +122,8 @@ deliberately simple so its verdicts are explainable.
   supplied with `--file`/`--stdin` are "not checked", and their points
   leave the budget, so an offline score is not lowered by a guess.
   Panels a visible control can open (tabs, accordions) stay visible
-  (ADR-0004).
+  (ADR-0004). A hidden tab panel without such a control does too, but it is
+  scanned for injection (ADR-0004 addendum H).
 - **Fixed weights over ML.** Predictable and auditable, at the cost of nuance.
 
 ## Failure points & latency
