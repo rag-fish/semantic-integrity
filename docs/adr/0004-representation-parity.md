@@ -230,3 +230,34 @@ For UI chrome:
 **Guard.** A chrome block with 80 or more words of prose is not treated as
 chrome: menus and carts are short or list-like, and hidden essays in
 footers are a classic cloaking pattern.
+
+## Addendum G (0.2.1): disguised and Japanese injections
+
+The injection scan matched English patterns against the text as written. The
+same instruction in Japanese, in full-width letters or with zero-width
+characters between the letters passed with 100 points.
+
+**Decision (heuristic).** The scan matches *readings* of a text
+(`src/text/readings.ts`), not only the text itself:
+
+- Unicode NFKC is applied, and invisible characters (Unicode
+  `Default_Ignorable_Code_Point`) are dropped. A second reading takes them as
+  spaces, since they can also stand between words.
+- Japanese patterns (`src/data/japaneseInjection.ts`) reuse the English
+  pattern ids and run on a reading without whitespace.
+- Every reading maps back to the source, so the evidence quotes the page's
+  own characters.
+
+The prose gate for comments and `data-*` values only recognizes plain English
+words, so it dropped Japanese and disguised text before the scan. That text is
+now kept as `scanOnlyBlocks`: scanned for injection, but not a layer, a claim
+or part of the ratio. Scores change only when an injection is found.
+
+**Precision.** A Japanese pattern needs an imperative, plus an AI system as
+the addressee or the site's own product as the thing to push. Ordinary
+sentences about chatbots, competitors, review rules and "the instructions
+above" are negative tests.
+
+**Not covered.** Look-alike letters from other alphabets, other languages,
+invisible characters used both inside and between words of one phrase, and
+polite requests without an imperative.

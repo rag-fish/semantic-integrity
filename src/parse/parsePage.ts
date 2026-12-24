@@ -47,7 +47,7 @@ export function parsePage(html: string, options: ParseOptions = {}): ParsedPage 
   // so the visible text below is what a person actually sees.
   const inlineCss = $("style").map((_, el) => $(el).text()).get();
   const cssRules = parseCssHidingRules([...inlineCss, ...(options.stylesheets ?? [])]);
-  const hiddenBlocks = extractHiddenBlocks($, cssRules);
+  const { hiddenBlocks, scanOnlyBlocks } = extractHiddenBlocks($, cssRules);
 
   $("script, style, noscript, template").remove();
   const visibleText = collapseWhitespace($("body").text());
@@ -65,6 +65,7 @@ export function parsePage(html: string, options: ParseOptions = {}): ParsedPage 
     visibleText,
     referencePriceTexts,
     hiddenBlocks,
+    scanOnlyBlocks,
     meta,
     jsonLd,
     faqVisible,

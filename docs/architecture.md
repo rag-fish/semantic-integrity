@@ -34,7 +34,7 @@ flowchart TD
 | Network      | `fetch/*`                      | fetch HTML + site resources, validate URL; never throws for auxiliary probes | yes |
 | Parse        | `parse/*`                      | HTML → `ParsedPage` (incl. hidden layers); llms.txt and robots.txt parsers | no |
 | Parity       | `parity/*`                     | heuristic fact extraction, per-layer claims, injection scan | no |
-| Data         | `data/*`                       | sourced AI agent tokens; tested injection patterns | no |
+| Data         | `data/*`                       | sourced AI agent tokens; tested injection patterns (English, Japanese) | no |
 | Analyze      | `analyze/*`                    | independent analyzers → `AnalyzerReport` or non-scoring findings; page-type detection | no |
 | Score        | `score/score.ts`               | aggregate reports → `LLMReadinessScore` | no |
 | Report       | `report/*`                     | render text / JSON | no |

@@ -201,6 +201,12 @@ export interface ParsedPage {
    */
   referencePriceTexts: string[];
   hiddenBlocks: HiddenBlock[];
+  /**
+   * Comments and data-* values that do not pass the prose gate as written but
+   * may be readable text in disguise (full-width, zero-width) or Japanese.
+   * Scanned for injection only: never a layer, a claim or part of the ratio.
+   */
+  scanOnlyBlocks: HiddenBlock[];
   /** Lowercased <meta> name/property → content (first occurrence wins). */
   meta: Record<string, string>;
   /** Parsed JSON-LD blocks. Untyped until validated by analyzers. */

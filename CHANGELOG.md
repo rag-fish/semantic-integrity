@@ -10,6 +10,14 @@ Tuning from offline (`--file`) runs on saved product pages of five brands.
 Each pattern is reproduced by a minimal synthetic fixture in
 `tests/fixtures/realworld/`; no third-party HTML is in the repository.
 
+### Added
+- **Disguised injections** (heuristic): hidden instructions to AI systems are
+  now found when written in Japanese, in full-width letters or with zero-width
+  characters. Such pages used to pass and are now capped at 20 with verdict
+  FAIL. Evidence quotes the page's own characters. Japanese and disguised
+  comments and `data-*` values are read for injection only and do not change
+  claims, layers or the machine-only ratio (ADR-0004 addendum G).
+
 ### Fixed
 - **Price normalization** (heuristic): full-width yen signs, digits and
   punctuation (`￥５４，８００（税込）`) are normalized (Unicode NFKC) before

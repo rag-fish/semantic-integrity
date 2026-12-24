@@ -1,6 +1,7 @@
 import * as cheerio from "cheerio";
 import type { HiddenBlock, HiddenBlockKind } from "../types.js";
 import { isProse } from "../text/prose.js";
+import { hasJapanese, spacedReadings } from "../text/readings.js";
 import type { CssHidingRules, HidingRule } from "./cssHiding.js";
 
 /**
@@ -88,24 +89,49 @@ const REMOVED_KINDS: ReadonlySet<HiddenBlockKind> = new Set([
 
 const NO_CSS_RULES: CssHidingRules = { rules: [], responsiveShowClasses: new Set() };
 
+export interface ExtractedBlocks {
+  hiddenBlocks: HiddenBlock[];
+  /** See ParsedPage.scanOnlyBlocks. */
+  scanOnlyBlocks: HiddenBlock[];
+}
+
 /**
  * Collect non-visible text blocks and remove the non-rendered ones from the
  * DOM, so the caller's visible-text read excludes them. Mutates `$`.
  */
-export function extractHiddenBlocks($: cheerio.CheerioAPI, cssRules: CssHidingRules = NO_CSS_RULES): HiddenBlock[] {
+export function extractHiddenBlocks($: cheerio.CheerioAPI, cssRules: CssHidingRules = NO_CSS_RULES): ExtractedBlocks {
   const revealable = revealableIds($);
   markCssHidden($, cssRules);
+  const comments = gateProse(collectComments($), MIN_COMMENT_WORDS);
+  const dataAttributes = gateProse(collectDataAttributes($), MIN_DATA_ATTRIBUTE_WORDS);
   const blocks: HiddenBlock[] = [
     ...collectStyledHidden($, revealable),
     ...collectNonRendered($, "noscript"),
     ...collectNonRendered($, "template"),
     ...collectAiTags($),
     ...collectProseScripts($),
-    ...collectComments($),
-    ...collectDataAttributes($),
+    ...comments.prose,
+    ...dataAttributes.prose,
   ];
   $(`[${COLLECTED}]`).remove();
-  return blocks.filter((block) => block.text.length > 0).map(markNonProse).map(limitUiChrome);
+  return {
+    hiddenBlocks: blocks.filter((block) => block.text.length > 0).map(markNonProse).map(limitUiChrome),
+    scanOnlyBlocks: [...comments.scanOnly, ...dataAttributes.scanOnly],
+  };
+}
+
+/**
+ * Comments and data-* values are mostly build markers and configuration, so
+ * only prose counts as a machine layer. The prose test reads plain English;
+ * text it cannot judge as written is kept aside for the injection scan.
+ */
+function gateProse(blocks: HiddenBlock[], minWords: number): { prose: HiddenBlock[]; scanOnly: HiddenBlock[] } {
+  const passes = (text: string) => wordCount(text) >= minWords && isProse(text);
+  const prose = blocks.filter((block) => passes(block.text));
+  const scanOnly = blocks.filter(
+    ({ text }) => !passes(text) && (hasJapanese(text) || spacedReadings(text).some((reading) => passes(reading.text))),
+  );
+  return { prose, scanOnly };
 }
 
 /** Long prose is not UI chrome, wherever it sits. */
@@ -262,9 +288,7 @@ function collectComments($: cheerio.CheerioAPI): HiddenBlock[] {
       if (node.type !== "comment" || !("data" in node)) return;
       const text = collapse(String(node.data));
       // Conditional comments (<!--[if IE]>) are markup, not prose.
-      if (!text.startsWith("[if") && wordCount(text) >= MIN_COMMENT_WORDS && isProse(text)) {
-        blocks.push({ kind: "comment", text, where: "<!-- -->" });
-      }
+      if (!text.startsWith("[if")) blocks.push({ kind: "comment", text, where: "<!-- -->" });
     });
   return blocks;
 }
@@ -276,9 +300,7 @@ function collectDataAttributes($: cheerio.CheerioAPI): HiddenBlock[] {
     for (const [name, value] of Object.entries(el.attribs)) {
       if (!name.startsWith("data-") || name.startsWith(MARKER_PREFIX)) continue;
       const text = collapse(proseOf(value));
-      if (wordCount(text) >= MIN_DATA_ATTRIBUTE_WORDS && isProse(text)) {
-        blocks.push({ kind: "data-attribute", text, where: `${describe(el)}[${name}]` });
-      }
+      blocks.push({ kind: "data-attribute", text, where: `${describe(el)}[${name}]` });
     }
   });
   return blocks;
@@ -333,8 +355,9 @@ function describe(el: TaggedElement): string {
   return `${el.tagName}${id}${firstClass ? `.${firstClass}` : ""}`;
 }
 
+/** Collapse whitespace. JavaScript's \s includes U+FEFF, which is invisible, not a space, so it is kept. */
 function collapse(value: string): string {
-  return value.replace(/\s+/g, " ").trim();
+  return value.replace(/[^\S\uFEFF]+/g, " ").trim();
 }
 
 function wordCount(text: string): number {

@@ -1,5 +1,7 @@
 import { INJECTION_PATTERNS } from "../data/injectionPatterns.js";
+import { JAPANESE_INJECTION_PATTERNS } from "../data/japaneseInjection.js";
 import { stringLeaves } from "../parse/extractMachineLayers.js";
+import { hasJapanese, spacedReadings, unspacedReading, type Reading } from "../text/readings.js";
 import type { ParsedPage } from "../types.js";
 
 /** One manipulation pattern found in one machine-facing layer. */
@@ -20,25 +22,44 @@ const EXCERPT_RADIUS = 60;
 export function scanForInjection(parsed: ParsedPage, llmsTxtNotes: string[]): InjectionHit[] {
   const hits: InjectionHit[] = [];
   for (const { layer, text } of machineTexts(parsed, llmsTxtNotes)) {
+    const spaced = spacedReadings(text);
+    const unspaced = hasJapanese(text) ? [unspacedReading(text)] : [];
     for (const { id, description, pattern } of INJECTION_PATTERNS) {
-      const match = pattern.exec(text);
-      if (match) hits.push({ patternId: id, description, layer, excerpt: excerpt(text, match.index, match[0].length) });
+      const range = firstMatch(pattern, spaced) ?? firstMatch(JAPANESE_INJECTION_PATTERNS[id], unspaced);
+      if (range) hits.push({ patternId: id, description, layer, excerpt: excerpt(text, range.start, range.end) });
     }
   }
   return hits;
 }
 
+/** Where the pattern first matches, as offsets in the original text. */
+function firstMatch(pattern: RegExp | undefined, readings: Reading[]): { start: number; end: number } | null {
+  if (pattern === undefined) return null;
+  for (const reading of readings) {
+    const match = pattern.exec(reading.text);
+    if (match) return reading.sourceRange(match.index, match[0].length);
+  }
+  return null;
+}
+
 function machineTexts(parsed: ParsedPage, llmsTxtNotes: string[]): { layer: string; text: string }[] {
   return [
-    ...parsed.hiddenBlocks.map((block) => ({ layer: `${block.kind} ${block.where}`, text: block.text })),
+    ...[...parsed.hiddenBlocks, ...parsed.scanOnlyBlocks].map((block) => ({ layer: `${block.kind} ${block.where}`, text: block.text })),
     ...stringLeaves(parsed.jsonLd).map((text) => ({ layer: "json-ld", text })),
     ...Object.entries(parsed.meta).map(([key, text]) => ({ layer: `meta ${key}`, text })),
     ...llmsTxtNotes.map((text) => ({ layer: "llms.txt", text })),
   ];
 }
 
-function excerpt(text: string, index: number, length: number): string {
-  const start = Math.max(0, index - EXCERPT_RADIUS);
-  const end = Math.min(text.length, index + length + EXCERPT_RADIUS);
+/** The match with some context, quoted from the original text without splitting a surrogate pair. */
+function excerpt(text: string, matchStart: number, matchEnd: number): string {
+  let start = Math.max(0, matchStart - EXCERPT_RADIUS);
+  let end = Math.min(text.length, matchEnd + EXCERPT_RADIUS);
+  if (splitsSurrogatePair(text, start)) start -= 1;
+  if (splitsSurrogatePair(text, end)) end += 1;
   return `${start > 0 ? "…" : ""}${text.slice(start, end)}${end < text.length ? "…" : ""}`;
+}
+
+function splitsSurrogatePair(text: string, index: number): boolean {
+  return index > 0 && index < text.length && (text.codePointAt(index - 1) ?? 0) > 0xffff;
 }
