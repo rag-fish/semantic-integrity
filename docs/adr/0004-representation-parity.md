@@ -287,8 +287,8 @@ first one wins.
 - Panels are not scanned either when their widget, the nearest element around
   them that contains tabs, has a shown and labelled `role="tab"` for every
   panel. Docusaurus and others write no ids or `aria-controls` in the HTML.
-  Tabs and panels already paired by a control are not counted, and tabs inside
-  a hidden element only count for the panels in it.
+  Panels with a control are not counted, nor are tabs that point to an element
+  on the page. Tabs inside a hidden element only count for the panels in it.
 - The first `<meta>` of a name is still the page's value for every check.
   Later ones with another content are scanned for injection.
 
@@ -303,7 +303,9 @@ this: a page can add a visible tab to pass, as it can add a link.
 A panel with `aria-hidden="true"` is scanned as an `aria-hidden` block, as
 before, even with a control, unless an attribute or inline style hides it.
 
-**Not covered.** A page can still add a link or `aria-controls` that names the
-hidden element, add a visible tab for its panel, or give an element hidden by CSS a class such as `menu` or the
+**Not covered.** The scan asks whether the HTML has a tab or control, not
+whether it works. A page can still add a link or `aria-controls` that names the
+hidden element, anywhere in the HTML; add a tab, or have spare ones such as
+filter tabs around the panel; use a label that shows nothing; or give an element hidden by CSS a class such as `menu` or the
 role `dialog`, `menu` or `tooltip`. Meta tags with an empty `property`, or with
 only `itemprop` or `http-equiv`, are not read.

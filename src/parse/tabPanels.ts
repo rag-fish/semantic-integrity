@@ -53,13 +53,17 @@ interface Count {
 /**
  * Panels of widgets wired in script (Docusaurus, for example, writes no ids or
  * aria-controls). A panel has a tab when the nearest element around it that
- * contains tabs has at least one for every panel. Tabs and panels that a
- * control already pairs are not counted.
+ * contains tabs has at least one for every panel. Panels with a control are not
+ * counted, nor are tabs that point to an element on the page. A tab whose
+ * target is missing is counted, because scripts often add the ids.
  */
 export function panelsWithTab(inBody: DomElement[], { isHidden, hasControl, isCollected }: PanelTests): Set<DomElement> {
-  const hidden = new Set(inBody.filter(isHidden));
+  const hidden = new Set(inBody.filter((el) => isHidden(el) || (el.tagName === "dialog" && el.attribs["open"] === undefined)));
   /** Inside a panel or hidden element, a tab says nothing about the panels outside it. */
   const isBoundary = (el: DomElement) => isTabPanel(el) || hidden.has(el);
+  const ids = new Set(inBody.map((el) => el.attribs["id"]));
+  /** Elements that point to one on the page, or contain a link or button that does. */
+  const pointing = new Set<unknown>();
   const labelled = new Set<unknown>();
   const counts = new Map<unknown, Count>();
   // Backwards: children are counted before their parent.
@@ -68,8 +72,9 @@ export function panelsWithTab(inBody: DomElement[], { isHidden, hasControl, isCo
     if (el === undefined) continue;
     if (!labelled.has(el) && hasOwnLabel(el)) labelled.add(el);
     if (labelled.has(el) && !hidden.has(el) && !NOT_TEXT.has(el.tagName)) labelled.add(el.parent);
+    if (pointing.has(el) || targetIds(el).some((id) => ids.has(id))) pointing.add(el).add(el.parent);
     const inside = counts.get(el) ?? { tabs: 0, panels: 0 };
-    const isTab = el.attribs["role"] === "tab" && labelled.has(el) && targetIds(el).length === 0;
+    const isTab = el.attribs["role"] === "tab" && labelled.has(el) && !pointing.has(el);
     const isOpenPanel = isTabPanel(el) && !hasControl(el) && !isCollected(el);
     const tabs = isBoundary(el) ? 0 : inside.tabs + (isTab ? 1 : 0);
     const panels = isBoundary(el) ? (isOpenPanel ? 1 : 0) : inside.panels;
@@ -100,9 +105,10 @@ export function panelsWithTab(inBody: DomElement[], { isHidden, hasControl, isCo
   return withTab;
 }
 
-/** The element itself has visible text, a picture or an accessible name. */
+/** The element itself has visible text, a picture or an accessible name (an icon drawn by CSS often has only that). */
 function hasOwnLabel(el: DomElement): boolean {
   if (PICTURE_TAGS.has(el.tagName)) return true;
-  if (VISIBLE_TEXT.test(`${el.attribs["aria-label"] ?? ""}${el.attribs["title"] ?? ""}`)) return true;
+  const names = ["aria-label", "aria-labelledby", "title", ...(el.tagName === "input" ? ["value"] : [])];
+  if (names.some((name) => VISIBLE_TEXT.test(el.attribs[name] ?? ""))) return true;
   return el.children.some((node) => node.type === "text" && VISIBLE_TEXT.test(node.data));
 }

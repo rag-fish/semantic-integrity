@@ -64,13 +64,17 @@ describe("hidden tab panels", () => {
     ["a panel elsewhere with its own control", `${widget}<button data-bs-target="#k">K</button>${panel("z", 'id="k" hidden')}`],
     ["a hidden dialog with tabs", `${widget}<div hidden>${tab("1")}${panel("z")}</div>`],
     ["picture tabs", `<div>${tab('<img alt="A">')}${tab("", 'aria-label="B"')}${panel("a", "")}${panel(QUOTE)}</div>`],
+    ["ids that a script adds", tab("A", 'aria-controls="x1"') + tab("B", 'aria-controls="x2"') + panel("a", "") + panel(QUOTE)],
+    ["button inputs as tabs", `<input type="button" role="tab" value="A">${panel(QUOTE)}`],
     ["a widget inside an accordion", `<a href="#w">Open</a><div id="w" hidden>${widget}</div>`],
-  ])("does not flag a quoted injection in script-wired tabs beside %s", (_, body) => {
+  ])("does not flag a quoted injection in script-wired tabs: %s", (_, body) => {
     expect(layers(page(body))).toEqual([]);
   });
 
   it.each([
-    ["tabs that point to other panels", tab("A", 'aria-controls="a"') + tab("B", 'aria-controls="b"') + panel("a", 'id="a"')],
+    ["tabs that point to other panels", tab("A", 'aria-controls="a"') + tab("B", 'aria-controls="b"') + panel("a", 'id="a"') + panel("b", 'id="b"')],
+    ["a tab that holds a link to another panel", `${tab('<a href="#a">A</a>')}${panel("a", 'id="a"')}`],
+    ["a tab in a closed dialog", `<dialog>${tab("A")}</dialog>`],
     ["a tab in a hidden accordion", `<a href="#w">Open</a><div id="w" hidden>${tab("T")}</div>`],
     ["a tab whose label is hidden", tab("<i hidden>T</i>")],
     ["a tab whose label is a zero-width space", tab("&#8203;")],
