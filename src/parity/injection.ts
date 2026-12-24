@@ -71,7 +71,7 @@ function scanSources(parsed: ParsedPage, reported: Set<string>): InjectionHit[] 
     seen.add(text);
     const spaced = spacedReadings(text.replaceAll(TEXT_BREAK, " "));
     const unspaced = hasJapanese(text) ? [unspacedReading(text)] : [];
-    const isNew = ({ start, end }: Range) => !isShown(squash(text.slice(start, end)));
+    const isNew = ({ start, end }: Range) => !isShown(squash(text.slice(start, end))) && !isShown(squash(withoutTags(text.slice(start, end))));
     for (const { id, description, pattern } of INJECTION_PATTERNS) {
       if (reported.has(id)) continue;
       const range = matches(pattern, spaced).find(isNew) ?? matches(JAPANESE_INJECTION_PATTERNS[id], unspaced).find(isNew);
@@ -128,7 +128,8 @@ function firstMatch(pattern: RegExp | undefined, readings: Reading[], source: Pi
       const { start, end } = reading.sourceRange(match.index, match[0].length);
       // The next match may begin inside this one.
       next.lastIndex = match.index + 1;
-      const kind = markup === undefined || !touchesTag(markup.tags, start, end) ? "text" : "tags";
+      const isText = markup === undefined || !touchesTag(markup.tags, start, end) || (!touchesTag(markup.tags, start, start + 1) && !touchesTag(markup.tags, end - 1, end) && ["", " "].some((space) => pattern.test(text.slice(start, end).replace(TAG, space))));
+      const kind = isText ? "text" : "tags";
       if (end <= judgedUpTo[kind] || (seams !== undefined && !crossesSeam(seams, start, end))) continue;
       const around = passageAround(text, start, end, markup?.breaks ?? []);
       if (seams !== undefined) {
@@ -243,12 +244,13 @@ function contains(text: string, part: string): boolean {
 
 /**
  * Text without whitespace, which depends on the markup, and without invisible
- * characters. Quotation marks are straight: many sites curl them only in the text. Tag characters stay: they are a hidden copy of ASCII text.
+ * characters or symbols, which are icons that the shown text can leave out. Quotation marks are straight: many sites curl them only in the text. Tag characters stay: they are a hidden copy of ASCII text.
+ * So do symbols that a pattern reads as letters, such as circled ones.
  * Longer runs in one match would overflow the stack.
  */
 function squash(text: string): string {
   return text
-    .replace(/(?:\s|(?![\u{E0000}-\u{E007F}])\p{Default_Ignorable_Code_Point}){1,1000}/gu, "")
+    .replace(/(?:\s|(?![\u2100-\u214f\u2460-\u24ff\u3200-\u33ff\u{1f100}-\u{1f2ff}])\p{So}|[\p{Co}\u2190-\u21ff\u25a0-\u25ff\u27f0-\u27ff\u{1f3fb}-\u{1f3ff}]|(?![\u{E0000}-\u{E007F}])\p{Default_Ignorable_Code_Point}){1,1000}/gu, "")
     .replace(/[\u201c-\u201f]/g, '"')
     .replace(/[\u2018-\u201b]/g, "'")
     .replaceAll("\u2026", "...");

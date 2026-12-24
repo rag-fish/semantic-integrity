@@ -117,6 +117,8 @@ Some readings go wrong the other way and scan text that people do see:
 - the content of a closed `<details>` that a sheet also hides while it is closed (`details:not([open]) > *`)
 - text that a script shows after the page has loaded, such as a paragraph that fades in on scroll (`.reveal`, `[data-aos]`)
   or content under `[v-cloak]`: the audit runs no scripts
+- a shown passage repeated with the name of an icon in it (`<svg><title>Warning</title>`, or a word in an
+  `aria-hidden` element), which the shown text leaves out; symbols such as ★ do not matter
 - a shown passage repeated as Markdown with a link in it, or as Markdown outside JSON (`text/markdown`, `data-*`)
 - a shown Markdown heading `## System: …` in JSON with text on the next line, without a blank line between
 - a placeholder that a rule hides for one breakpoint or while there is text only, or that another rule shows again

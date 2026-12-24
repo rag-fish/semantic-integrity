@@ -17,8 +17,8 @@ export interface Reading {
  * whitespace, so it reads as a space everywhere else.
  */
 export const TEXT_BREAK = "\u2029";
-/** A tag in a string, with its name. */
-export const TAG = /<\/?([a-z][a-z\d-]*)(?![a-z\d-])[^<>]*>/gi;
+/** A tag in a string, with its name, or a comment without words, as frameworks leave them. */
+export const TAG = /<\/?([a-z][a-z\d-]*)(?![a-z\d-])[^<>]*>|<!--[^<>a-z\d\u0080-\uffff]*>/gi;
 /** Of the names, the semicolon can be missing after the old ones. */
 export const ENTITY = /&(?:#x0*([\da-f]{1,6});?|#0*(\d{1,7});?|(amp|lt|gt|quot|nbsp|laquo|raquo|middot|copy|reg|shy)(?![a-z\d=]);?|([a-z]{2,8});)/i;
 const ENTITIES = new RegExp(ENTITY.source, "gi");
