@@ -98,9 +98,13 @@ export function indexText($: cheerio.CheerioAPI): (node: DomNode | undefined) =>
 
 /**
  * Like indexText for the nodes below `root`, but as written and with a
- * TEXT_BREAK around every block element, for the injection scan.
+ * TEXT_BREAK around every block element, for the injection scan. Elements that
+ * `isLeftOut` accepts keep their breaks but not their contents.
  */
-export function indexTextWithBreaks(root: DomNode | undefined): (node: DomNode | undefined) => string {
+export function indexTextWithBreaks(
+  root: DomNode | undefined,
+  isLeftOut: (el: DomElement) => boolean = () => false,
+): (node: DomNode | undefined) => string {
   const ranges = new Map<DomNode, { start: number; end: number }>();
   const parts: string[] = [];
   let length = 0;
@@ -119,7 +123,7 @@ export function indexTextWithBreaks(root: DomNode | undefined): (node: DomNode |
       ranges.set(node, range);
       add(edge);
       stack.push({ closes: range, edge });
-      pushReversed(stack, node.children);
+      if (!isElement(node) || !isLeftOut(node)) pushReversed(stack, node.children);
     } else if (node.type === "text") {
       add(node.data);
     }

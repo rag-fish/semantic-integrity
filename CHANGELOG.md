@@ -31,7 +31,8 @@ own `schemaVersion` (see `docs/json-output.md`).
 - **Tab panels and repeated meta tags**: hidden AI instructions passed when
   the hidden element carried `role="tabpanel"`, or when they sat in the second
   of two meta tags with the same name. A hidden tab panel that no control on
-  the page points to is now scanned for injection, and so is every meta tag.
+  the page points to is now scanned for injection, and so is every
+  repeat of a meta name or property.
   Panels still count as visible text and the first meta tag still wins, so
   scores change only when an injection is found (ADR-0004 addendum H).
 

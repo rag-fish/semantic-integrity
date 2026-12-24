@@ -281,8 +281,9 @@ first one wins.
 
 - A hidden tab panel stays in the visible layer: inactive tabs are content
   people can reach, and many sites connect them in script. When nothing on the
-  page points to its id (`aria-controls`, `href="#id"`, `data-target`,
-  `data-bs-target`), its text is also scanned for injection.
+  page points to its id (`aria-controls`, `data-target`, `data-bs-target`, or
+  a link whose fragment is the id), its text is also scanned for injection.
+  Scripts, styles and hidden parts with a control of their own are left out.
 - The first `<meta>` of a name is still the page's value for every check.
   Later ones with another content are scanned for injection.
 
@@ -294,5 +295,10 @@ flagged when the tab has a control in the HTML, as the ARIA tabs pattern asks
 for. `aria-labelledby` on the panel does not count as a control: it would be
 as easy to add as the role.
 
+A panel with `aria-hidden="true"` is scanned as an `aria-hidden` block, as
+before, even with a control, unless an attribute or inline style hides it.
+
 **Not covered.** A page can still add a link or `aria-controls` that names the
-hidden element, or a class name such as `menu` on an element hidden by CSS.
+hidden element, or give an element hidden by CSS a class such as `menu` or the
+role `dialog`, `menu` or `tooltip`. Meta tags with an empty `property`, or with
+only `itemprop` or `http-equiv`, are not read.

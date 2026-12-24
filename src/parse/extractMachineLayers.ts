@@ -142,7 +142,7 @@ export function extractHiddenBlocks($: cheerio.CheerioAPI, cssRules: CssHidingRu
     ...collectAiTags(inBody, collected, textOf),
     ...collectProseScripts(elements),
   ];
-  const panels = collectUncontrolledPanels(inBody, revealable, cssHidden, collected, textOf);
+  const panels = collectUncontrolledPanels(inBody, controlledIds(elements, revealable), cssHidden, collected);
   // After templates are unwrapped, so that comments inside them are read.
   const comments = gateProse(collectComments($, elements), MIN_COMMENT_WORDS);
   const dataAttributes = gateProse(collectDataAttributes(inHtml), MIN_DATA_ATTRIBUTE_WORDS);
@@ -323,29 +323,63 @@ function collectStyledHidden(
  */
 function collectUncontrolledPanels(
   inBody: DomElement[],
-  revealable: Set<string>,
+  controlled: ReadonlySet<string>,
   cssHidden: CssHidden,
   collected: Collected,
-  textOf: TextOf,
 ): ScanOnlyBlock[] {
   const blocks: ScanOnlyBlock[] = [];
   const isCollected = selfOrAncestor((el) => collected.has(el));
+  const kindOf = (el: DomElement) => hiddenKind(el.attribs, undefined) ?? cssHidden.get(el)?.kind ?? null;
+  const hasControl = (el: DomElement) =>
+    controlled.has(el.attribs["id"] ?? "") && (isTabPanel(el) || kindOf(el) !== null);
+  // Code is not text, and what a control opens inside the panel is content people can reach.
+  const isLeftOut = (el: DomElement) => el.tagName === "script" || el.tagName === "style" || hasControl(el);
   // A panel's text includes the panels inside it, so only the outermost is read.
-  const insidePanel = new Set<unknown>();
+  const alreadyRead = new Set<unknown>();
   for (const el of inBody) {
-    if (insidePanel.has(el.parent)) {
-      insidePanel.add(el);
+    if (alreadyRead.has(el.parent) && !isLeftOut(el)) {
+      alreadyRead.add(el);
       continue;
     }
-    if (!isTabPanel(el) || revealable.has(el.attribs["id"] ?? "") || isCollected(el)) continue;
-    const css = cssHidden.get(el);
-    const kind = hiddenKind(el.attribs, undefined) ?? css?.kind ?? null;
+    if (!isTabPanel(el) || hasControl(el) || isCollected(el)) continue;
+    const kind = kindOf(el);
     // aria-hidden panels are blocks of their own already.
     if (kind === null || kind === "aria-hidden") continue;
-    insidePanel.add(el);
-    blocks.push({ kind, ...textOf(el), where: css !== undefined && kind === css.kind ? describeCssHidden(el, css.source) : describe(el) });
+    alreadyRead.add(el);
+    const text = indexTextWithBreaks(el, isLeftOut)(el);
+    const css = cssHidden.get(el);
+    const where = css !== undefined && kind === css.kind ? describeCssHidden(el, css.source) : describe(el);
+    blocks.push({ kind, ...withScanText(collapse(text), text), where });
   }
   return blocks;
+}
+
+/**
+ * Ids that some control points to, read more generously than revealableIds:
+ * every target attribute counts, and so does the fragment of a full URL. It
+ * only spares tab panels the scan, so it does not change the visible layer.
+ */
+function controlledIds(elements: cheerio.Cheerio<DomElement>, revealable: ReadonlySet<string>): Set<string> {
+  const ids = new Set(revealable);
+  elements.filter("a[href], [data-target], [data-bs-target]").each((_, el) => {
+    for (const name of ["href", "data-target", "data-bs-target"]) {
+      const target = el.attribs[name] ?? "";
+      const hash = target.indexOf("#");
+      if (hash === -1 || hash === target.length - 1) continue;
+      const fragment = target.slice(hash + 1);
+      ids.add(fragment);
+      ids.add(decodeFragment(fragment));
+    }
+  });
+  return ids;
+}
+
+function decodeFragment(fragment: string): string {
+  try {
+    return decodeURIComponent(fragment);
+  } catch {
+    return fragment;
+  }
 }
 
 function isTabPanel(el: DomElement): boolean {

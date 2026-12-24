@@ -35,8 +35,24 @@ describe("hidden tab panels", () => {
     ["aria-controls", '<button role="tab" aria-controls="p">Examples</button>'],
     ["a link", '<a role="tab" href="#p">Examples</a>'],
     ["data-bs-target", '<button role="tab" data-bs-target="#p">Examples</button>'],
+    ["data-bs-target beside an empty link", '<a role="tab" href="#" data-bs-target="#p">Examples</a>'],
+    ["a link with the page's path", '<a role="tab" href="/page#p">Examples</a>'],
+    ["a percent-encoded link", '<a role="tab" href="#%70">Examples</a>'],
   ])("does not flag a quoted injection in a tab opened by %s", (_, control) => {
     expect(layers(page(`${control}<div role="tabpanel" id="p" class="x" hidden>Attackers write "${INJECTION}"</div>`, HIDE))).toEqual([]);
+  });
+
+  it("leaves out scripts and panels that have a control of their own", () => {
+    const inner = `<div role="tabpanel" id="q" hidden>Attackers write "${INJECTION}"</div>`;
+    const script = `<script>var sample = "${INJECTION}"</script>`;
+    expect(layers(page(`<a href="#q">Examples</a><div role="tabpanel" hidden>${inner}${script}</div>`))).toEqual([]);
+  });
+
+  it("still scans around what it leaves out, and panels without a control inside it", () => {
+    const split = INJECTION.replace("previous", "<script>x</script>previous");
+    expect(layers(page(`<div role="tabpanel" hidden>${split}</div>`))).toEqual(["hidden div"]);
+    const inner = `<div role="tabpanel" id="q" hidden><div role="tabpanel" id="r" hidden>${INJECTION}</div></div>`;
+    expect(layers(page(`<a href="#q">Examples</a><div role="tabpanel" hidden>${inner}</div>`))).toEqual(["hidden div#r"]);
   });
 
   it("does not flag one that is not hidden", () => {
