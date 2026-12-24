@@ -4,11 +4,7 @@ All notable changes to this project are documented here. This project
 follows [Semantic Versioning](https://semver.org/); the JSON output has its
 own `schemaVersion` (see `docs/json-output.md`).
 
-## [0.2.1] — 2026-12-05
-
-Tuning from offline (`--file`) runs on saved product pages of five brands.
-Each pattern is reproduced by a minimal synthetic fixture in
-`tests/fixtures/realworld/`; no third-party HTML is in the repository.
+## [0.2.2] — unreleased
 
 ### Fixed
 - **Large pages**: audit time no longer grows with the square of the number of
@@ -17,6 +13,14 @@ Each pattern is reproduced by a minimal synthetic fixture in
   call stack size exceeded". `aria-hidden` elements, AI-named tags and
   templates nested in their own kind are listed 20 levels deep; the outer
   blocks already contain the inner text. Other results are unchanged.
+
+## [0.2.1] — 2026-12-05
+
+Tuning from offline (`--file`) runs on saved product pages of five brands.
+Each pattern is reproduced by a minimal synthetic fixture in
+`tests/fixtures/realworld/`; no third-party HTML is in the repository.
+
+### Fixed
 - **Price normalization** (heuristic): full-width yen signs, digits and
   punctuation (`￥５４，８００（税込）`) are normalized (Unicode NFKC) before
   matching, so they compare equal to `¥54,800`, `54,800円`, JSON-LD
