@@ -188,8 +188,12 @@ export interface UnseenText {
   seams?: number[];
   /** For a string with tags in it. */
   markup?: Markup;
-  /** From JSON, where it may be the Markdown source of a text people see. */
-  maybeMarkdown?: boolean;
+  /**
+   * Not the text of an element. Its line breaks are spaces, so where a line
+   * starts is not known. A string in JSON may be the Markdown source of a text
+   * people see.
+   */
+  source?: "string" | "json";
 }
 
 /** Offsets in a text with tags, or without the tags it had; both in ascending order. */

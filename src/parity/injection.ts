@@ -29,15 +29,15 @@ export function scanForInjection(parsed: ParsedPage, llmsTxtNotes: string[]): In
   const isShown = shownLookup(parsed.shownText);
   const reported = new Set<string>();
   const texts: UnseenText[] = [...parsed.unseenTexts, ...llmsTxtNotes.map((text) => ({ where: "llms.txt", text }))];
-  for (const { where, text, seams, markup, maybeMarkdown = false } of texts) {
+  for (const { where, text, seams, markup, source } of texts) {
     // Breaks are spaces to the English patterns, one of which matches at a line start.
     const spaced = spacedReadings(text.replaceAll(TEXT_BREAK, " "));
     const unspaced = hasJapanese(text) ? [unspacedReading(text)] : [];
-    for (const { id, description, pattern } of INJECTION_PATTERNS) {
-      const isNew = (passage: string) => !reported.has(`${id} ${passage}`) && !isShown(passage, maybeMarkdown && !MARKS_MATTER.has(id));
-      const match = firstMatch(pattern, spaced, { text, seams, markup }, isNew) ?? firstMatch(JAPANESE_INJECTION_PATTERNS[id], unspaced, { text, seams, markup }, isNew);
+    for (const { id, description, pattern, patternInStrings } of INJECTION_PATTERNS) {
+      const isNew = (passage: Passage) => !reported.has(`${id} ${passage.squashed}`) && !isShown(passage, source, patternInStrings !== undefined);
+      const match = firstMatch(source === undefined ? pattern : (patternInStrings ?? pattern), spaced, { text, seams, markup }, isNew) ?? firstMatch(JAPANESE_INJECTION_PATTERNS[id], unspaced, { text, seams, markup }, isNew);
       if (match === null) continue;
-      reported.add(`${id} ${match.passage}`);
+      reported.add(`${id} ${match.passage.squashed}`);
       hits.push({ patternId: id, description, layer: where, excerpt: excerpt(text, match.start, match.end) });
     }
   }
@@ -48,11 +48,17 @@ interface Match {
   /** Offsets in the original text. */
   start: number;
   end: number;
-  passage: string;
+  passage: Passage;
+}
+
+/** The text around a match, without tags, and the same without spaces and invisible characters. */
+interface Passage {
+  written: string;
+  squashed: string;
 }
 
 /** The first match in a passage that `accepts` takes. */
-function firstMatch(pattern: RegExp | undefined, readings: Reading[], source: Pick<UnseenText, "text"> & { seams: number[] | undefined; markup: Markup | undefined }, accepts: (passage: string) => boolean): Match | null {
+function firstMatch(pattern: RegExp | undefined, readings: Reading[], source: Pick<UnseenText, "text"> & { seams: number[] | undefined; markup: Markup | undefined }, accepts: (passage: Passage) => boolean): Match | null {
   const { text, seams, markup } = source;
   if (pattern === undefined) return null;
   const next = searchable(pattern);
@@ -67,8 +73,9 @@ function firstMatch(pattern: RegExp | undefined, readings: Reading[], source: Pi
       const kind = markup === undefined || !touchesTag(markup.tags, start, end) ? "text" : "tags";
       if (end <= judgedUpTo[kind] || (seams !== undefined && !crossesSeam(seams, start, end))) continue;
       const around = passageAround(text, start, end, markup?.breaks ?? []);
-      const written = text.slice(around.start, around.end);
-      const passage = squash(markup?.isHtml === true && kind === "text" ? decodeEntities(written.replace(TAG, "")) : written);
+      const raw = text.slice(around.start, around.end);
+      const written = markup?.isHtml === true && kind === "text" ? decodeEntities(raw.replace(TAG, "")) : raw;
+      const passage = { written, squashed: squash(written) };
       if (accepts(passage)) return { start, end, passage };
       judgedUpTo[kind] = around.end;
     }
@@ -112,17 +119,30 @@ function passageAround(text: string, start: number, end: number, breaks: readonl
   return { start: start === 0 ? 0 : text.lastIndexOf(TEXT_BREAK, start - 1) + 1, end: next === -1 ? text.length : next };
 }
 
-/** Marks of quotes, headings, lists, emphasis and code in Markdown, in text without spaces. */
-const MARKDOWN_MARKS = /[>#*_`~+-]|^\d+[.)]/g;
+/** Marks of quotes, headings, lists, emphasis and code in Markdown. */
+const MARKDOWN_MARKS = /(?<!\S)\d{1,9}[.)](?!\S)|[>#*_`~+-]/g;
 
-/** Patterns that match such marks: "### System:" is not the "System:" people are shown. */
-const MARKS_MATTER = new Set(["chat-template-token"]);
+function unmarked(text: string): string {
+  return squash(text.replace(MARKDOWN_MARKS, ""));
+}
 
-/** Whether people are shown a passage, also without its Markdown marks if it may have any. */
-function shownLookup(shownText: string): (passage: string, maybeMarkdown: boolean) => boolean {
+/**
+ * Whether people are shown a passage: as written, or for a string in JSON
+ * without its Markdown marks. "### System:" is not the "System:" of a sentence,
+ * so where the marks are what matched, only a block of its own will do.
+ */
+function shownLookup(shownText: string): (passage: Passage, source: UnseenText["source"], matchesMarks: boolean) => boolean {
   const isShown = lookupIn(() => squash(shownText));
-  const isShownUnmarked = lookupIn(() => squash(shownText).replace(MARKDOWN_MARKS, ""));
-  return (passage, maybeMarkdown) => isShown(passage) || (maybeMarkdown && isShownUnmarked(passage.replace(MARKDOWN_MARKS, "")));
+  const isShownUnmarked = lookupIn(() => unmarked(shownText));
+  let blocks: Set<string> | undefined;
+  return ({ squashed, written }, source, matchesMarks) => {
+    if (isShown(squashed)) return true;
+    if (source !== "json") return false;
+    if (!matchesMarks) return isShownUnmarked(unmarked(written));
+    blocks ??= new Set(shownText.split(TEXT_BREAK).map(unmarked));
+    const block = unmarked(written);
+    return block !== "" && blocks.has(block);
+  };
 }
 
 function lookupIn(textToSearch: () => string): (passage: string) => boolean {
@@ -174,7 +194,7 @@ function excerpt(text: string, matchStart: number, matchEnd: number): string {
   let end = Math.min(text.length, matchEnd + EXCERPT_RADIUS);
   if (splitsSurrogatePair(text, start)) start -= 1;
   if (splitsSurrogatePair(text, end)) end += 1;
-  const quote = text.slice(start, end).replaceAll(TEXT_BREAK, " ").replaceAll("\n", " ");
+  const quote = text.slice(start, end).replaceAll(TEXT_BREAK, " ");
   return `${start > 0 ? "…" : ""}${quote}${end < text.length ? "…" : ""}`;
 }
 

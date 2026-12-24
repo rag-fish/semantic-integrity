@@ -104,23 +104,24 @@ class Collector {
   /** For all pages inside this one together. The layers parse <noscript> again, with the budget of the page. */
   private readonly copyBudget = newCopyBudget();
 
-  private add(where: string | (() => string), text: string, markup?: Markup, maybeMarkdown = false): void {
+  private add(where: string | (() => string), text: string, markup?: Markup, source?: UnseenText["source"]): void {
     if (text.length < MIN_LENGTH || this.seen.has(text)) return;
     this.seen.add(text);
-    this.unseen.push({ where: cut(typeof where === "string" ? where : where(), MAX_LABEL), text, ...(markup === undefined ? {} : { markup }), ...(maybeMarkdown ? { maybeMarkdown } : {}) });
+    this.unseen.push({ where: cut(typeof where === "string" ? where : where(), MAX_LABEL), text, ...(markup === undefined ? {} : { markup }), ...(source === undefined ? {} : { source }) });
   }
 
   /** A string as written, and as the HTML it may be: without tags, which can stand in the middle of a phrase, and entities. */
   private addString(where: string | (() => string), written: string, isInJson = false): void {
     // In JSON, a paragraph of Markdown is a passage of its own. The marks between them are as long as the spaces in the text.
-    const marked = (isInJson ? written.split(/\n\s*\n/) : [written]).map(collapseString).filter(Boolean).join(TEXT_BREAK);
-    const text = marked.replace(/\u2029/g, breakIn);
+    const marked = (isInJson ? written.split(/\n\s*\n/) : [written]).map((paragraph) => collapse(paragraph)).filter(Boolean).join(TEXT_BREAK);
+    const text = marked.replaceAll(TEXT_BREAK, " ");
+    const source = isInJson ? "json" : "string";
     const asWritten: Markup = { breaks: [], tags: [], isHtml: true };
     const plain: Markup = { breaks: [], tags: [], isHtml: false };
     const parts: string[] = [];
     let [copied, length, endsInSpace] = [0, 0, true];
-    const append = (part: string, isBreak = false) => {
-      const collapsed = isBreak ? part : part.replace(/\s+/g, spaceIn).slice(endsInSpace && /^\s/.test(part) ? 1 : 0);
+    const append = (part: string) => {
+      const collapsed = part.replace(/\s+/g, " ").slice(endsInSpace && /^\s/.test(part) ? 1 : 0);
       if (collapsed === "") return;
       parts.push(collapsed);
       length += collapsed.length;
@@ -131,7 +132,7 @@ class Collector {
         if (index > 0) {
           asWritten.breaks.push(copied);
           plain.breaks.push(length);
-          append(text.slice(copied, copied + 1), true);
+          append(" ");
           copied += 1;
         }
         append(decodeEntities(paragraph));
@@ -150,10 +151,10 @@ class Collector {
       const isBare = /^<\/?[a-z\d]+ ?\/?>$/i.test(tag) && (isBreaking || FORMATTING.test(name));
       if (!isBare) asWritten.tags.push({ start: index, end: copied });
     }
-    if (copied === 0 && marked === text && !ENTITY.test(text)) return this.add(where, text, undefined, isInJson);
+    if (copied === 0 && marked === text && !ENTITY.test(text)) return this.add(where, text, undefined, source);
     appendUpTo(text.length);
-    this.add(where, text, asWritten, isInJson);
-    this.add(where, parts.join(""), plain, isInJson);
+    this.add(where, text, asWritten, source);
+    this.add(where, parts.join(""), plain, source);
   }
 
   /** Neighbouring texts, of which only what runs over from one to the next is new. */
@@ -371,7 +372,7 @@ class Collector {
     this.add(where, textOf(root, isCode));
     this.add(where, textOf(root, (el) => isCode(el) || !["aria-hidden", null].includes(hiddenKind(el.attribs, undefined))));
     const unseenInside = new Set(elementsBelow(root).filter((el) => !isCode(el) && isUnseenByItself(el)));
-    for (const el of unseenInside) this.add(where, textOf(el, (inner) => inner !== el && (unseenInside.has(inner) || isCode(inner))));
+    for (const node of unseenInside.size === 0 ? [] : [root, ...unseenInside]) this.add(where, textOf(node, (inner) => inner !== node && (unseenInside.has(inner) || isCode(inner))));
     this.readMarkup(root, new Set(), pageDepth + 1);
   }
 }
@@ -524,25 +525,6 @@ function collapse(value: string, keepBreaks = false): string {
   return value
     .replace(/\s+/g, (space) => (keepBreaks && space.includes(TEXT_BREAK) ? TEXT_BREAK : /^\uFEFF+$/.test(space) ? "\uFEFF" : " "))
     .trim();
-}
-
-/** Like collapse, for a string, where a heading on a line of its own can fake a system turn: that line break stays. */
-function collapseString(value: string): string {
-  return value.replace(/\s+/g, (space, at: number) => (/^\uFEFF+$/.test(space) ? "\uFEFF" : spaceIn(space, at, value))).trim();
-}
-
-/** The marks of a heading, also in full width or behind invisible characters. */
-const HEADING = /\p{Default_Ignorable_Code_Point}*[#＃]{2}/uy;
-
-/** Between two paragraphs. */
-function breakIn(_mark: string, at: number, text: string): string {
-  return spaceIn("\n", at, text);
-}
-
-function spaceIn(space: string, at: number, text: string): string {
-  if (!/[\n\r\u2028]/.test(space)) return " ";
-  HEADING.lastIndex = at + space.length;
-  return HEADING.test(text) ? "\n" : " ";
 }
 
 /** A page must not be able to write the parser's own marker. Its twin U+2028 means the same in text and in names. */

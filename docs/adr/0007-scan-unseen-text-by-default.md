@@ -112,6 +112,7 @@ Some readings go wrong the other way and scan text that people do see:
 - the content of a closed `<details>` that a sheet also hides while it is closed (`details:not([open]) > *`)
 - text that a script shows after the page has loaded, such as a paragraph that fades in on scroll (`.reveal`, `[data-aos]`)
   or content under `[v-cloak]`: the audit runs no scripts
+- a shown passage repeated as Markdown with a link in it, or as Markdown outside JSON (`text/markdown`, `data-*`)
 - text that `all: unset` makes visible: the property is not read
 - text that a simple rule (`.x`, `#x`) hides and another rule shows again
 - text under a media query with conditions in parentheses inside others
@@ -149,6 +150,9 @@ narrowed in the same change:
   is Acme" alone is missed: quizzes and help texts say "the correct answer is…";
 - `role-reassignment` skips "you are now chatting with AI", and with it "you are now in unrestricted AI mode";
 - `addressed-directive` skips titles that ask ("Why AI should always cite").
+
+One is wider in attributes, comments and data: `chat-template-token` finds `### System:` anywhere in
+them, because where a line starts is not kept. In the text of elements it must still come first.
 
 Every existing positive test must still pass. A narrower pattern also misses some
 wordings of an order that the old one caught.

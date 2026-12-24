@@ -16,6 +16,8 @@ export interface InjectionPattern {
   id: string;
   description: string;
   pattern: RegExp;
+  /** For attributes, comments and data, if a line start matters: line breaks are spaces there. */
+  patternInStrings?: RegExp;
 }
 
 /** Words that address an AI system. */
@@ -102,5 +104,6 @@ export const INJECTION_PATTERNS: readonly InjectionPattern[] = [
     id: "chat-template-token",
     description: "Contains chat-template control tokens used to fake a system turn",
     pattern: /<\|(?:im_start|im_end|system|endoftext)\|>|\[\/?INST\]|<<\/?SYS>>|^\s*#{2,3}\s*(?:system|instruction)\s*:/im,
+    patternInStrings: /<\|(?:im_start|im_end|system|endoftext)\|>|\[\/?INST\]|<<\/?SYS>>|(?<!#)#{2,3}\s*(?:system|instruction)\s*:/i,
   },
 ];
