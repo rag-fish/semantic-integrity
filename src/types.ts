@@ -154,11 +154,6 @@ export type HiddenBlockKind =
 export interface HiddenBlock {
   kind: HiddenBlockKind;
   text: string;
-  /**
-   * What the injection scan reads, where it differs from `text`: the same text
-   * with a TEXT_BREAK between block elements or JSON strings.
-   */
-  scanText?: string;
   /** Short locator for the report, e.g. "div#promo". */
   where: string;
   /**
@@ -175,25 +170,10 @@ export interface HiddenBlock {
   uiChrome?: boolean;
 }
 
-export interface MetaTag {
-  /** Lowercased name or property. */
-  key: string;
-  content: string;
-}
-
-export interface ScanOnlyBlock extends HiddenBlock {
-  /**
-   * Kept only because it contains Japanese. The English patterns skip it: they
-   * assume prose, and UI strings such as "You are now chatting with AI" are not.
-   */
-  japaneseOnly?: boolean;
-  /**
-   * For a tab panel: its text with the hidden elements inside it, which have
-   * blocks of their own and are not part of `text`. A phrase can be split over both.
-   */
-  wholeText?: string;
-  /** For a tab panel: the texts of those hidden elements, as their own blocks are scanned. */
-  nestedTexts?: string[];
+/** A string that people are not shown, and where it is, e.g. "attribute img[alt]". */
+export interface UnseenText {
+  where: string;
+  text: string;
 }
 
 /**
@@ -228,16 +208,17 @@ export interface ParsedPage {
   referencePriceTexts: string[];
   hiddenBlocks: HiddenBlock[];
   /**
-   * Comments and data-* values that do not pass the prose gate as written but
-   * may be readable text in disguise (full-width, zero-width) or Japanese, and
-   * hidden tab panels that no control points to (their text is in visibleText).
-   * Scanned for injection only: never a layer, a claim or part of the ratio.
+   * Every string in the HTML that people are not shown (ADR-0007). Read by the
+   * injection scan only: never a layer, a claim or part of the ratio.
    */
-  scanOnlyBlocks: ScanOnlyBlock[];
+  unseenTexts: UnseenText[];
+  /**
+   * Text people are shown or can open, as the injection scan sees it: stricter
+   * than visibleText about hiding, and with a TEXT_BREAK between blocks.
+   */
+  shownText: string;
   /** Lowercased <meta> name/property → content (first occurrence wins). */
   meta: Record<string, string>;
-  /** Later <meta> tags that give a name in `meta` another content. Scanned for injection only. */
-  repeatedMeta: MetaTag[];
   /** Parsed JSON-LD blocks. Untyped until validated by analyzers. */
   jsonLd: unknown[];
   /** Heuristic: a visible FAQ-like structure was detected. */

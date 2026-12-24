@@ -1,13 +1,11 @@
 import * as cheerio from "cheerio";
-import type { HiddenBlock, HiddenBlockKind, MetaTag, ScanOnlyBlock } from "../types.js";
+import type { HiddenBlock, HiddenBlockKind } from "../types.js";
 import { isProse } from "../text/prose.js";
-import { hasJapanese, spacedReadings, TEXT_BREAK } from "../text/readings.js";
 import type { CssHidingRules, HidingRule } from "./cssHiding.js";
 import {
   allElements,
   elementsInside,
   indexText,
-  indexTextWithBreaks,
   isDeeperThan,
   nestingLimit,
   rawText,
@@ -16,7 +14,7 @@ import {
   unwrapTemplate,
   type DomElement,
 } from "./dom.js";
-import { isTabPanel, panelsWithTab, targetIds } from "./tabPanels.js";
+import { isTabPanel } from "./tabPanels.js";
 
 /**
  * Extraction of machine-facing layers that people do not see (ADR-0004).
@@ -58,7 +56,7 @@ const MIN_GATED_WORDS = 8;
 const GATED_KINDS: ReadonlySet<HiddenBlockKind> = new Set(["hidden", "offscreen", "css-hidden", "sr-only"]);
 
 /** Custom element names that suggest text written for AI systems. */
-const AI_TAG_NAME = /(^|[-_])(llm|llms|llmo|ai|gpt|genai|geo|aeo|machine|bot|agent|assistant)([-_]|$)/;
+export const AI_TAG_NAME = /(^|[-_])(llm|llms|llmo|ai|gpt|genai|geo|aeo|machine|bot|agent|assistant)([-_]|$)/;
 
 /** Non-executable script types that carry prose for machines. */
 const PROSE_SCRIPT_TYPE = /plain|markdown|llm/;
@@ -108,68 +106,43 @@ const MAX_REPARSE_DEPTH = 500;
  */
 const MAX_NESTED_BLOCKS = 20;
 
-/** Text of a block: `text` for the report and claims, `scanText` for the injection scan. */
-type Texts = Pick<HiddenBlock, "text" | "scanText">;
-type TextOf = (el: DomElement) => Texts;
+type TextOf = (el: DomElement) => string;
 
 const NO_CSS_RULES: CssHidingRules = { rules: [], responsiveShowClasses: new Set() };
-
-export interface ExtractedBlocks {
-  hiddenBlocks: HiddenBlock[];
-  /** See ParsedPage.scanOnlyBlocks. */
-  scanOnlyBlocks: ScanOnlyBlock[];
-}
 
 /**
  * Collect non-visible text blocks and remove the non-rendered ones from the
  * DOM, so the caller's visible-text read excludes them. Mutates `$`.
  */
-export function extractHiddenBlocks($: cheerio.CheerioAPI, cssRules: CssHidingRules = NO_CSS_RULES): ExtractedBlocks {
+export function extractHiddenBlocks($: cheerio.CheerioAPI, cssRules: CssHidingRules = NO_CSS_RULES): HiddenBlock[] {
   const elements = allElements($);
   const inBody = elementsInside($, "body");
   // Read before templates are unwrapped: their contents are not in the page.
   const inHtml = elementsInside($, "html");
-  const revealable = revealableIds(elements);
   const cssHidden = findCssHidden(inBody, cssRules);
   const collected: Collected = new Set();
   // Collecting does not change the page text, so one text index serves every step.
-  const collapsed = indexText($);
-  const withBreaks = indexTextWithBreaks($.root()[0]);
-  const textOf: TextOf = (el) => withScanText(collapsed(el), withBreaks(el));
+  const textOf: TextOf = indexText($);
   const elementBlocks = [
-    ...collectStyledHidden(inBody, revealable, cssHidden, collected, textOf),
+    ...collectStyledHidden(inBody, revealableIds(elements), cssHidden, collected, textOf),
     ...collectNonRendered($, elements, "noscript", collected, textOf),
     ...collectNonRendered($, elements, "template", collected, textOf),
     ...collectAiTags(inBody, collected, textOf),
     ...collectProseScripts(elements),
   ];
-  const panels = collectUncontrolledPanels(inBody, controlledIds(elements, revealable), cssHidden, collected);
-  // After templates are unwrapped, so that comments inside them are read.
-  const comments = gateProse(collectComments($, elements), MIN_COMMENT_WORDS);
-  const dataAttributes = gateProse(collectDataAttributes(inHtml), MIN_DATA_ATTRIBUTE_WORDS);
-  const blocks: HiddenBlock[] = [...elementBlocks, ...comments.prose, ...dataAttributes.prose];
+  // Comments and data-* values are mostly build markers and configuration, so only prose is a layer.
+  // Read after templates are unwrapped, so that comments inside them are found.
+  const comments = collectComments($, elements).filter((block) => isLongProse(block.text, MIN_COMMENT_WORDS));
+  const dataAttributes = collectDataAttributes(inHtml).filter((block) => isLongProse(block.text, MIN_DATA_ATTRIBUTE_WORDS));
   removeElements(collected);
-  return {
-    hiddenBlocks: blocks.filter((block) => block.text.length > 0).map(markNonProse).map(limitUiChrome),
-    scanOnlyBlocks: [...panels, ...comments.scanOnly, ...dataAttributes.scanOnly],
-  };
+  return [...elementBlocks, ...comments, ...dataAttributes]
+    .filter((block) => block.text.length > 0)
+    .map(markNonProse)
+    .map(limitUiChrome);
 }
 
-/**
- * Comments and data-* values are mostly build markers and configuration, so
- * only prose counts as a machine layer. The prose test reads plain English;
- * text it cannot judge as written is kept aside for the injection scan.
- */
-function gateProse(blocks: HiddenBlock[], minWords: number): { prose: HiddenBlock[]; scanOnly: ScanOnlyBlock[] } {
-  const passes = (text: string) => wordCount(text) >= minWords && isProse(text);
-  const prose: HiddenBlock[] = [];
-  const scanOnly: ScanOnlyBlock[] = [];
-  for (const block of blocks) {
-    if (passes(block.text)) prose.push(block);
-    else if (spacedReadings(block.text).some((reading) => passes(reading.text))) scanOnly.push(block);
-    else if (hasJapanese(block.text)) scanOnly.push({ ...block, japaneseOnly: true });
-  }
-  return { prose, scanOnly };
+function isLongProse(text: string, minWords: number): boolean {
+  return wordCount(text) >= minWords && isProse(text);
 }
 
 /** Long prose is not UI chrome, wherever it sits. */
@@ -185,30 +158,16 @@ function markNonProse(block: HiddenBlock): HiddenBlock {
   return { ...block, nonProse: true };
 }
 
-export interface ExtractedMeta {
-  /** Lowercased name/property → content; the first occurrence wins. */
-  meta: Record<string, string>;
-  /** See ParsedPage.repeatedMeta. */
-  repeatedMeta: MetaTag[];
-}
-
-/** Read every <meta> with a name or property. */
-export function extractMeta($: cheerio.CheerioAPI): ExtractedMeta {
+/** Lowercased name/property → content of every <meta>; the first occurrence wins. */
+export function extractMeta($: cheerio.CheerioAPI): Record<string, string> {
   // A Map, because a page can name a tag "constructor", which every plain object already has.
   const meta = new Map<string, string>();
-  const repeatedMeta: MetaTag[] = [];
-  const seen = new Set<string>();
   allElements($).filter("meta[name], meta[property]").each((_, el) => {
     const key = ($(el).attr("property") ?? $(el).attr("name") ?? "").trim().toLowerCase();
     const content = $(el).attr("content")?.trim();
-    if (!key || !content) return;
-    const tag = JSON.stringify([key, content]);
-    if (seen.has(tag)) return;
-    seen.add(tag);
-    if (meta.has(key)) repeatedMeta.push({ key, content });
-    else meta.set(key, content);
+    if (key && content && !meta.has(key)) meta.set(key, content);
   });
-  return { meta: Object.fromEntries(meta), repeatedMeta };
+  return Object.fromEntries(meta);
 }
 
 /**
@@ -301,7 +260,7 @@ function collectStyledHidden(
       insideCollected.add(el);
       continue;
     }
-    // Tab panels are ordinary UI: a script shows the inactive ones. See collectUncontrolledPanels.
+    // Tab panels are ordinary UI: a script shows the inactive ones.
     const css = isTabPanel(el) ? undefined : cssHidden.get(el);
     const kind = hiddenKind(el.attribs, css?.kind);
     if (kind === null) continue;
@@ -314,81 +273,13 @@ function collectStyledHidden(
       insideCollected.add(el);
     }
     const chrome = CHROME_CANDIDATE_KINDS.has(kind) && inUiChrome(el);
-    blocks.push({ kind, ...textOf(el), where, ...(chrome ? { uiChrome: true } : {}) });
+    blocks.push({ kind, text: textOf(el), where, ...(chrome ? { uiChrome: true } : {}) });
   }
   return blocks;
 }
 
-/**
- * Hidden tab panels that no control on the page points to. Many sites wire
- * their tabs in script, so such a panel stays in the visible layer, but the
- * role alone does not show that people can open it: its text is scanned for
- * injection. Panels with a control, or a tab each, are not scanned, like
- * other visible text.
- */
-function collectUncontrolledPanels(
-  inBody: DomElement[],
-  controlled: ReadonlySet<string>,
-  cssHidden: CssHidden,
-  collected: Collected,
-): ScanOnlyBlock[] {
-  const blocks: ScanOnlyBlock[] = [];
-  const isCollected = selfOrAncestor((el) => collected.has(el));
-  const kindOf = (el: DomElement) => hiddenKind(el.attribs, cssHidden.get(el)?.kind);
-  // Sighted people see an element that is only aria-hidden.
-  const isHidden = (el: DomElement) => ![null, "aria-hidden"].includes(kindOf(el));
-  const isReadAloud = (el: DomElement) => ["sr-only", "offscreen"].includes(kindOf(el) ?? "");
-  const hasControl = (el: DomElement) => controlled.has(el.attribs["id"] ?? "");
-  const withTab = panelsWithTab(inBody, { isHidden, isReadAloud, hasControl, isCollected });
-  const canBeOpened = (el: DomElement) => withTab.has(el) || (hasControl(el) && (isTabPanel(el) || isHidden(el)));
-  // Code is not text, and what people can open inside the panel is content they can reach.
-  const isLeftOut = (el: DomElement) => el.tagName === "script" || el.tagName === "style" || canBeOpened(el);
-  // The panel each element's text is read with; a panel is read with the outermost one around it.
-  const readWith = new Map<unknown, ScanOnlyBlock>();
-  for (const el of inBody) {
-    const outer = readWith.get(el.parent);
-    if (outer !== undefined && !isLeftOut(el)) {
-      if (collected.has(el)) outer.nestedTexts?.push(scanTextOf(el, () => false));
-      else readWith.set(el, outer);
-      continue;
-    }
-    const kind = kindOf(el);
-    if (!isTabPanel(el) || kind === null || !isHidden(el) || canBeOpened(el) || isCollected(el)) continue;
-    // collectStyledHidden made these a block already.
-    if (hiddenKind(el.attribs, undefined) === "aria-hidden") continue;
-    const css = cssHidden.get(el);
-    const where = css !== undefined && kind === css.kind ? describeCssHidden(el, css.source) : describe(el);
-    const block: ScanOnlyBlock = {
-      kind,
-      text: scanTextOf(el, (inner) => isLeftOut(inner) || collected.has(inner)),
-      where,
-      wholeText: scanTextOf(el, isLeftOut),
-      nestedTexts: [],
-    };
-    readWith.set(el, block);
-    blocks.push(block);
-  }
-  return blocks;
-}
-
-function scanTextOf(el: DomElement, isLeftOut: (el: DomElement) => boolean): string {
-  return collapseForScan(indexTextWithBreaks(el, isLeftOut)(el));
-}
-
-/**
- * Ids that some control points to, read more generously than revealableIds:
- * every target attribute counts, and so does the fragment of a full URL. It
- * only spares tab panels the scan, so it does not change the visible layer.
- */
-function controlledIds(elements: cheerio.Cheerio<DomElement>, revealable: ReadonlySet<string>): Set<string> {
-  const ids = new Set(revealable);
-  elements.filter("a[href], [data-target], [data-bs-target]").each((_, el) => {
-    for (const id of targetIds(el)) ids.add(id);
-  });
-  return ids;
-}
-
-function hiddenKind(attribs: Record<string, string>, cssKind: HidingRule["kind"] | undefined): HiddenBlockKind | null {
+/** How an element is hidden by its own attributes, or else by a CSS rule. */
+export function hiddenKind(attribs: Record<string, string>, cssKind: HidingRule["kind"] | undefined): HiddenBlockKind | null {
   const style = (attribs["style"] ?? "").toLowerCase().replace(/\s+/g, "");
   if (attribs["hidden"] !== undefined) return "hidden";
   if (/(^|;)(display:none|visibility:hidden)/.test(style)) return "hidden";
@@ -414,16 +305,16 @@ function collectNonRendered(
     if (tag === "template") unwrapTemplate(el);
     if (!withinLimit(el)) return;
     // noscript/template contents may be raw markup; re-parse to get the text.
-    const texts = isDeeperThan(el, MAX_REPARSE_DEPTH) ? textOf(el) : markupTexts($(el).html() ?? "");
+    const text = isDeeperThan(el, MAX_REPARSE_DEPTH) ? textOf(el) : markupText($(el).html() ?? "");
     collected.add(el);
-    blocks.push({ kind: tag, ...texts, where: describe(el), ...(tag === "template" ? { uiChrome: true } : {}) });
+    blocks.push({ kind: tag, text, where: describe(el), ...(tag === "template" ? { uiChrome: true } : {}) });
   });
   return blocks;
 }
 
-function markupTexts(html: string): Texts {
+function markupText(html: string): string {
   const root = cheerio.load(html).root()[0];
-  return withScanText(root === undefined ? "" : collapse(rawText(root)), indexTextWithBreaks(root)(root));
+  return root === undefined ? "" : collapse(rawText(root));
 }
 
 function collectAiTags(inBody: DomElement[], collected: Collected, textOf: TextOf): HiddenBlock[] {
@@ -431,14 +322,14 @@ function collectAiTags(inBody: DomElement[], collected: Collected, textOf: TextO
   const withinLimit = nestingLimit(MAX_NESTED_BLOCKS);
   return inBody
     .filter((el) => el.tagName.includes("-") && AI_TAG_NAME.test(el.tagName) && !isCollected(el) && withinLimit(el))
-    .map((el) => ({ kind: "custom-tag", ...textOf(el), where: describe(el) }));
+    .map((el) => ({ kind: "custom-tag", text: textOf(el), where: describe(el) }));
 }
 
 function collectProseScripts(elements: cheerio.Cheerio<DomElement>): HiddenBlock[] {
   const blocks: HiddenBlock[] = [];
   elements.filter("script[type]").each((_, el) => {
     if (!PROSE_SCRIPT_TYPE.test((el.attribs["type"] ?? "").toLowerCase())) return;
-    blocks.push({ kind: "script-text", ...withScanText(collapse(rawText(el)), rawText(el)), where: describe(el) });
+    blocks.push({ kind: "script-text", text: collapse(rawText(el)), where: describe(el) });
   });
   return blocks;
 }
@@ -450,7 +341,7 @@ function collectComments($: cheerio.CheerioAPI, elements: cheerio.Cheerio<DomEle
       if (node.type !== "comment") continue;
       const text = collapse(node.data);
       // Conditional comments (<!--[if IE]>) are markup, not prose.
-      if (!text.startsWith("[if")) blocks.push({ kind: "comment", ...withScanText(text, node.data), where: "<!-- -->" });
+      if (!text.startsWith("[if")) blocks.push({ kind: "comment", text, where: "<!-- -->" });
     }
   }
   return blocks;
@@ -464,8 +355,7 @@ function collectDataAttributes(elements: DomElement[]): HiddenBlock[] {
     // Described once: a hostile element can have a huge class list and many attributes.
     const element = describe(el);
     for (const [name, value] of values) {
-      const strings = proseOf(value);
-      blocks.push({ kind: "data-attribute", ...withScanText(collapse(strings), strings), where: `${element}[${name}]` });
+      blocks.push({ kind: "data-attribute", text: collapse(proseOf(value)), where: `${element}[${name}]` });
     }
   }
   return blocks;
@@ -476,14 +366,14 @@ function proseOf(value: string): string {
   const trimmed = value.trim();
   if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) return value;
   try {
-    return stringLeaves(JSON.parse(trimmed)).map((leaf) => leaf.replaceAll(TEXT_BREAK, " ")).join(TEXT_BREAK);
+    return stringLeaves(JSON.parse(trimmed)).join(" ");
   } catch {
     return value;
   }
 }
 
 /** Every string value inside a parsed JSON value, depth first. */
-export function stringLeaves(value: unknown): string[] {
+function stringLeaves(value: unknown): string[] {
   const leaves: string[] = [];
   const stack: unknown[] = [value];
   while (stack.length > 0) {
@@ -512,7 +402,7 @@ function isChromeName(name: string): boolean {
 }
 
 /** Short locator such as `div#promo.sr` for the report. */
-function describe(el: DomElement): string {
+export function describe(el: DomElement): string {
   const id = el.attribs["id"] ? `#${el.attribs["id"]}` : "";
   const firstClass = el.attribs["class"]?.trim().split(/\s+/)[0];
   return `${el.tagName}${id}${firstClass ? `.${firstClass}` : ""}`;
@@ -520,17 +410,6 @@ function describe(el: DomElement): string {
 
 function describeCssHidden(el: DomElement, source: string): string {
   return `${describe(el)} [css ${source}, heuristic]`;
-}
-
-/** Add the scan text only where it says more than `text`: breaks, or a U+FEFF inside a word. */
-function withScanText(text: string, rawWithBreaks: string): Texts {
-  const scanText = collapseForScan(rawWithBreaks);
-  return scanText === text ? { text } : { text, scanText };
-}
-
-/** Collapse whitespace, keeping breaks. JavaScript's \s includes U+FEFF, which is invisible, not a space. */
-function collapseForScan(value: string): string {
-  return value.replace(/[^\S\uFEFF]+/g, (space) => (space.includes(TEXT_BREAK) ? TEXT_BREAK : " ")).trim();
 }
 
 function collapse(value: string): string {

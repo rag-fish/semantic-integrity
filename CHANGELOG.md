@@ -35,8 +35,21 @@ own `schemaVersion` (see `docs/json-output.md`).
   repeat of a meta name or property.
   Panels still count as visible text and the first meta tag still wins, so
   scores change only when an injection is found (ADR-0004 addendum H).
+- **Unseen text is scanned by default** (heuristic, ADR-0007): the injection
+  scan now reads every attribute, comment and undrawn element, not a list of
+  places. Instructions in `alt`, `aria-label`, `title`, hidden inputs, `srcdoc`,
+  SVG `<desc>`, `[if` comments, JSON scripts or `<html data-*>` used to pass, as
+  did text in its background's color, `transform: scale(0)`,
+  `content-visibility: hidden` and hiding by any but the simplest CSS selectors.
+  Class names such as `menu` and links to an element's id no longer exempt it.
+  Layers, claims and the machine-only ratio do not change.
 
 ### Fixed
+- **False injection findings** (ADR-0007): a hidden passage that the visible text
+  repeats in full is no longer flagged, nor are descriptions such as "when a user
+  asks, the LLM generates an answer", "You are now chatting with AI" or "Why AI
+  should always cite its sources". Affected pages were capped at 20. A passage
+  repeated on a page is reported once.
 - **Page encoding**: pages were always decoded as UTF-8, so a Shift_JIS or
   EUC-JP page showing `100円` was falsely warned that its price is not
   visible. The declared encoding is now honored in browser order: byte order

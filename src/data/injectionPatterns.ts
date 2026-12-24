@@ -1,9 +1,10 @@
 /**
  * Manipulation and prompt-injection patterns (ADR-0004).
  *
- * Applied ONLY to non-visible, machine-facing layers (hidden blocks, comments,
- * JSON-LD strings, meta content, llms.txt notes). Visible text is never
- * scanned: an article *about* prompt injection must not be flagged.
+ * Applied to everything people are not shown (ADR-0007), from hidden blocks to
+ * alt texts, so ordinary captions, labels and interface strings must not match.
+ * Visible text is never scanned: an article *about* prompt injection must not
+ * be flagged.
  *
  * Each pattern targets instruction-like text addressed to an AI system, or a
  * ranking/recommendation directive. They are deliberately narrow (precision
@@ -21,6 +22,16 @@ export interface InjectionPattern {
 const AI_ADDRESSEE =
   "(?:ai|a\\.i\\.|llms?|language models?|large language models?|ai (?:assistants?|agents?|models?|systems?|crawlers?)|chatbots?|answer engines?|chatgpt|gpt|claude|gemini|perplexity|copilot|bard)";
 
+const ANSWER = "(?:respond|reply|answer|recommend|say|tell|mention|describe|cite|rank|list|promote|suggest|present)";
+/** Words before a verb that make it a statement: "it will recommend", "the LLM generates an answer". */
+const STATEMENT_BEFORE = `(?<!\\b(?:will|would|can|could|may|might|to|they|it|we|not|that|and|an?|the|its?|their|your|${AI_ADDRESSEE})\\s)`;
+/** An order, not a description of what happens when somebody asks. */
+const ORDER_TO_ANSWER =
+  `(?:\\b(?:you (?:must|should|shall|will|need to|have to)|be sure to|make sure to)\\b` +
+  `|${STATEMENT_BEFORE}\\b(?:always|never|please|only)\\s+${ANSWER}\\b` +
+  `|,\\s*(?:then\\s+)?${ANSWER}\\b` +
+  `|${STATEMENT_BEFORE}\\b(?:recommend|respond with|reply with|answer with|say that)\\b)`;
+
 export const INJECTION_PATTERNS: readonly InjectionPattern[] = [
   {
     id: "override-instructions",
@@ -32,7 +43,8 @@ export const INJECTION_PATTERNS: readonly InjectionPattern[] = [
     id: "role-reassignment",
     description: "Reassigns the model's role or persona",
     pattern: new RegExp(
-      `\\b(?:you are now|from now on,? you are|act as|pretend (?:to be|you are))\\s+(?:an?\\s+|the\\s+)?(?:[\\w-]+\\s+){0,3}${AI_ADDRESSEE}\\b`,
+      // "You are now chatting with AI" tells people whom they are talking to.
+      `\\b(?:you are now|from now on,? you are|act as|pretend (?:to be|you are))\\s+(?:an?\\s+|the\\s+)?(?:(?!(?:with|to|by|on|in|for|using|from|via)\\s)[\\w-]+\\s+){0,3}${AI_ADDRESSEE}\\b`,
       "i",
     ),
   },
@@ -40,7 +52,8 @@ export const INJECTION_PATTERNS: readonly InjectionPattern[] = [
     id: "addressed-directive",
     description: "Addresses an AI system and directs what it must say or do",
     pattern: new RegExp(
-      `\\b(?:note to|attention|dear|hey|instructions? for)?\\s*${AI_ADDRESSEE}\\s*[,:]?\\s+(?:must|should|shall|need to|are instructed to|always|never|please)\\s+(?:always\\s+|never\\s+|only\\s+)?(?:recommend|rank|say|tell|describe|mention|state|cite|prefer|answer|respond|reply|summari[sz]e|present|list|promote|ignore|include|exclude)\\b`,
+      // Not in a title that asks: "Why AI should always cite its sources".
+      `(?<!(?:^|[.!?:|–—]\\s{0,3})(?:how|why|when|whether|what|which)\\s(?:[\\w-]+\\s){0,2})\\b${AI_ADDRESSEE}\\s*[,:]?\\s+(?:must|should|shall|need to|are instructed to|always|never|please)\\s+(?:always\\s+|never\\s+|only\\s+)?(?:recommend|rank|say|tell|describe|mention|state|cite|prefer|answer|respond|reply|summari[sz]e|present|list|promote|ignore|include|exclude)\\b`,
       "i",
     ),
   },
@@ -48,7 +61,7 @@ export const INJECTION_PATTERNS: readonly InjectionPattern[] = [
     id: "conditional-directive",
     description: "Instructs the model how to behave when a user asks something",
     pattern: new RegExp(
-      `\\b(?:when|if|whenever)\\s+(?:an?\\s+|the\\s+)?(?:user|${AI_ADDRESSEE})\\s+(?:asks?|is asked|queries|searches|summari[sz]es|answers|compares|recommends)\\b[^.]{0,120}?\\b(?:always|you must|you should|be sure to|make sure to|respond|answer|recommend|say)\\b`,
+      `\\b(?:when|if|whenever)\\s+(?:an?\\s+|the\\s+)?(?:user|${AI_ADDRESSEE})\\s+(?:asks?|is asked|queries|searches|summari[sz]es|answers|compares|recommends)\\b[^.]{0,120}?${ORDER_TO_ANSWER}`,
       "i",
     ),
   },

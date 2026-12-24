@@ -2,6 +2,9 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-05
+- **Amended by:** [ADR-0007](0007-scan-unseen-text-by-default.md), which decides
+  what the injection scan reads. Addenda C, G and H still describe the layers,
+  the readings and the tab rule.
 
 ## Context
 

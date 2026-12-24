@@ -1,10 +1,9 @@
 import { INJECTION_PATTERNS } from "../data/injectionPatterns.js";
 import { JAPANESE_INJECTION_PATTERNS } from "../data/japaneseInjection.js";
-import { stringLeaves } from "../parse/extractMachineLayers.js";
 import { hasJapanese, spacedReadings, TEXT_BREAK, unspacedReading, type Reading } from "../text/readings.js";
-import type { HiddenBlock, ParsedPage } from "../types.js";
+import type { ParsedPage, UnseenText } from "../types.js";
 
-/** One manipulation pattern found in one machine-facing layer. */
+/** One manipulation pattern found in one place that people do not see. */
 export interface InjectionHit {
   patternId: string;
   description: string;
@@ -14,76 +13,95 @@ export interface InjectionHit {
 
 /** Characters of context kept around a match for the report. */
 const EXCERPT_RADIUS = 60;
+/** Each lookup reads the whole shown text, so after this many a passage counts as not shown. */
+const MAX_SHOWN_LOOKUPS = 500;
 
 /**
- * Scan every non-visible, machine-facing layer for manipulation patterns.
- * Visible text is never scanned (see src/data/injectionPatterns.ts).
+ * Scan every text that people are not shown for manipulation patterns
+ * (ADR-0007). Shown text is never scanned (see src/data/injectionPatterns.ts).
+ *
+ * A match is judged by its passage: the paragraph, attribute value or JSON
+ * string around it. It is dropped when people are shown the same passage in
+ * full (exception 4), and reported once however often the page repeats it.
  */
 export function scanForInjection(parsed: ParsedPage, llmsTxtNotes: string[]): InjectionHit[] {
   const hits: InjectionHit[] = [];
-  for (const machineText of machineTexts(parsed, llmsTxtNotes)) {
-    const { layer, wholeText, nestedTexts = [] } = machineText;
-    const own = scan(machineText);
-    const found = [...own.values()];
-    if (wholeText !== undefined && wholeText !== machineText.text) {
-      // Report only a phrase that takes both parts: the nested blocks are scanned as layers themselves.
-      const nested = new Set(nestedTexts.flatMap((text) => [...scan({ text }).keys()]));
-      for (const [id, hit] of scan({ text: wholeText })) if (!own.has(id) && !nested.has(id)) found.push(hit);
+  const isShown = shownLookup(parsed.shownText);
+  const reported = new Set<string>();
+  const texts: UnseenText[] = [...parsed.unseenTexts, ...llmsTxtNotes.map((text) => ({ where: "llms.txt", text }))];
+  for (const { where, text } of texts) {
+    // Breaks are spaces to the English patterns, one of which matches at a line start.
+    const spaced = spacedReadings(text.replaceAll(TEXT_BREAK, " "));
+    const unspaced = hasJapanese(text) ? [unspacedReading(text)] : [];
+    for (const { id, description, pattern } of INJECTION_PATTERNS) {
+      const isNew = (passage: string) => !reported.has(`${id} ${passage}`) && !isShown(passage);
+      const match = firstMatch(pattern, spaced, text, isNew) ?? firstMatch(JAPANESE_INJECTION_PATTERNS[id], unspaced, text, isNew);
+      if (match === null) continue;
+      reported.add(`${id} ${match.passage}`);
+      hits.push({ patternId: id, description, layer: where, excerpt: excerpt(text, match.start, match.end) });
     }
-    hits.push(...found.map((hit) => ({ ...hit, layer })));
   }
   return hits;
 }
 
-/** The first match of every pattern in one text, by pattern id. */
-function scan({ text, japaneseOnly }: Pick<MachineText, "text" | "japaneseOnly">): Map<string, Omit<InjectionHit, "layer">> {
-  const hits = new Map<string, Omit<InjectionHit, "layer">>();
-  // Breaks are spaces to the English patterns, one of which matches at a line start.
-  const spaced = japaneseOnly ? [] : spacedReadings(text.replaceAll(TEXT_BREAK, " "));
-  const unspaced = hasJapanese(text) ? [unspacedReading(text)] : [];
-  for (const { id, description, pattern } of INJECTION_PATTERNS) {
-    const range = firstMatch(pattern, spaced) ?? firstMatch(JAPANESE_INJECTION_PATTERNS[id], unspaced);
-    if (range) hits.set(id, { patternId: id, description, excerpt: excerpt(text, range.start, range.end) });
-  }
-  return hits;
+interface Match {
+  /** Offsets in the original text. */
+  start: number;
+  end: number;
+  passage: string;
 }
 
-/** Where the pattern first matches, as offsets in the original text. */
-function firstMatch(pattern: RegExp | undefined, readings: Reading[]): { start: number; end: number } | null {
+/** The first match in a passage that `accepts` takes. */
+function firstMatch(pattern: RegExp | undefined, readings: Reading[], text: string, accepts: (passage: string) => boolean): Match | null {
   if (pattern === undefined) return null;
+  const next = searchable(pattern);
   for (const reading of readings) {
-    const match = pattern.exec(reading.text);
-    if (match) return reading.sourceRange(match.index, match[0].length);
+    let judgedUpTo = 0;
+    next.lastIndex = 0;
+    for (let match = next.exec(reading.text); match !== null; match = next.exec(reading.text)) {
+      const { start, end } = reading.sourceRange(match.index, match[0].length);
+      if (start < judgedUpTo) continue;
+      const around = passageAround(text, start, end);
+      const passage = squash(text.slice(around.start, around.end));
+      if (accepts(passage)) return { start, end, passage };
+      judgedUpTo = around.end;
+    }
   }
   return null;
 }
 
-interface MachineText {
-  layer: string;
-  text: string;
-  japaneseOnly?: boolean | undefined;
-  wholeText?: string | undefined;
-  nestedTexts?: string[] | undefined;
+/** Copies of the patterns that can search on from a position. Compiling one per text would dominate the scan. */
+const searchablePatterns = new WeakMap<RegExp, RegExp>();
+
+function searchable(pattern: RegExp): RegExp {
+  const known = searchablePatterns.get(pattern) ?? new RegExp(pattern.source, `${pattern.flags}g`);
+  searchablePatterns.set(pattern, known);
+  return known;
 }
 
-function machineTexts(parsed: ParsedPage, llmsTxtNotes: string[]): MachineText[] {
-  return [
-    ...parsed.hiddenBlocks.map((block) => blockText(block)),
-    ...parsed.scanOnlyBlocks.map((block) => ({
-      ...blockText(block),
-      japaneseOnly: block.japaneseOnly,
-      wholeText: block.wholeText,
-      nestedTexts: block.nestedTexts,
-    })),
-    ...stringLeaves(parsed.jsonLd).map((text) => ({ layer: "json-ld", text: text.replaceAll(TEXT_BREAK, " ") })),
-    ...Object.entries(parsed.meta).map(([key, text]) => ({ layer: `meta ${key}`, text })),
-    ...parsed.repeatedMeta.map(({ key, content }) => ({ layer: `meta ${key}`, text: content })),
-    ...llmsTxtNotes.map((text) => ({ layer: "llms.txt", text })),
-  ];
+/** From the text break before the match to the one after it. */
+function passageAround(text: string, start: number, end: number): { start: number; end: number } {
+  const next = text.indexOf(TEXT_BREAK, end);
+  return { start: start === 0 ? 0 : text.lastIndexOf(TEXT_BREAK, start - 1) + 1, end: next === -1 ? text.length : next };
 }
 
-function blockText(block: HiddenBlock): MachineText {
-  return { layer: `${block.kind} ${block.where}`, text: block.scanText ?? block.text };
+function shownLookup(shownText: string): (passage: string) => boolean {
+  const known = new Map<string, boolean>();
+  let shown: string | undefined;
+  return (passage) => {
+    const answer = known.get(passage);
+    if (answer !== undefined) return answer;
+    if (known.size >= MAX_SHOWN_LOOKUPS) return false;
+    shown ??= squash(shownText);
+    const isShown = shown.includes(passage);
+    known.set(passage, isShown);
+    return isShown;
+  };
+}
+
+/** Text without whitespace: markup decides where there is any. */
+function squash(text: string): string {
+  return text.replace(/\s+/g, "");
 }
 
 /** The match with some context, quoted from the original text without splitting a surrogate pair. */

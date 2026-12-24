@@ -118,9 +118,15 @@ function untag(tags: string): string {
 
 /** The source characters behind one character of a reading. */
 function sourceSpan(edits: Edit[], index: number): { start: number; end: number } {
-  let last = edits.length - 1;
-  while (last >= 0 && (edits[last]?.readingStart ?? 0) > index) last -= 1;
-  const edit = edits[last];
+  let low = 0;
+  let high = edits.length;
+  // The last edit that starts at or before the index.
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if ((edits[middle]?.readingStart ?? 0) > index) high = middle;
+    else low = middle + 1;
+  }
+  const edit = edits[low - 1];
   if (edit === undefined) return { start: index, end: index + 1 };
   if (index < edit.readingEnd) return { start: edit.sourceStart, end: edit.sourceEnd };
   const start = edit.sourceEnd + (index - edit.readingEnd);
