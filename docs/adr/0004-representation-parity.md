@@ -140,7 +140,7 @@ injection but never counted in the machine-only text ratio.
 
 ## Addendum D (2026-12-05): prose gate for hidden elements
 
-A smoke run on a live luxury product page found a virtual try-on widget that
+A smoke run on a live product page found a virtual try-on widget that
 ships face-mesh coordinates ("23.4709L 29.3391V 42mP …") as text inside a
 CSS-hidden container. Every token parsed as a quantity: about 160
 machine-only claim warnings, plus a machine-only ratio of over 500%. The
