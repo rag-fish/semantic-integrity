@@ -1,6 +1,6 @@
 {
   "name": "semantic-integrity",
-  "version": "0.2.0",
+  "version": "0.2.2",
   "description": "Audit whether every machine-facing layer of a webpage tells AI the same facts it tells people (Representation Parity), plus AEO/GEO readiness.",
   "license": "MIT",
   "type": "module",

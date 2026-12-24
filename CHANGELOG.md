@@ -4,11 +4,7 @@ All notable changes to this project are documented here. This project
 follows [Semantic Versioning](https://semver.org/); the JSON output has its
 own `schemaVersion` (see `docs/json-output.md`).
 
-## [0.2.1] — unreleased
-
-Tuning from offline (`--file`) runs on saved product pages of five brands.
-Each pattern is reproduced by a minimal synthetic fixture in
-`tests/fixtures/realworld/`; no third-party HTML is in the repository.
+## [0.2.2] — unreleased
 
 ### Fixed
 - **Page encoding**: pages were always decoded as UTF-8, so a Shift_JIS or
@@ -18,6 +14,14 @@ Each pattern is reproduced by a minimal synthetic fixture in
   labels are skipped. `--file`, `--stdin` and batches follow the same rules
   without the header, so a file re-encoded to UTF-8 must not keep an old
   `<meta charset>`.
+
+## [0.2.1] — 2026-12-05
+
+Tuning from offline (`--file`) runs on saved product pages of five brands.
+Each pattern is reproduced by a minimal synthetic fixture in
+`tests/fixtures/realworld/`; no third-party HTML is in the repository.
+
+### Fixed
 - **Price normalization** (heuristic): full-width yen signs, digits and
   punctuation (`￥５４，８００（税込）`) are normalized (Unicode NFKC) before
   matching, so they compare equal to `¥54,800`, `54,800円`, JSON-LD
