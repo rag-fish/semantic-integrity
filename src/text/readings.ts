@@ -24,8 +24,8 @@ const INVISIBLE = /\p{Default_Ignorable_Code_Point}/u;
 const UNCHANGED = "\\x21-\\x7E\\u3001-\\u3029\\u3041-\\u3096\\u30A1-\\u30FC\\u4E00-\\u9FFF";
 /** A combining mark, perhaps behind invisible characters that a reading drops. */
 const MARK = "(?:\\p{Default_Ignorable_Code_Point}{0,4}[\\p{M}\\uFF9E\\uFF9F])";
-/** A whole run of tag characters: invisible copies of ASCII, U+E0020 to U+E007E. */
-const TAG_RUN = "[\\u{E0020}-\\u{E007E}]+";
+/** A run of tag characters (invisible copies of ASCII, U+E0020 to U+E007E), perhaps with other invisible ones between. */
+const TAG_RUN = "[\\u{E0020}-\\u{E007E}]\\p{Default_Ignorable_Code_Point}*";
 /**
  * What a reading may change: a character with its combining marks (half-width
  * "ｶﾞ" composes to "ガ"). Marks are capped because NFKC is quadratic in an
@@ -108,9 +108,12 @@ function read(source: string, replace: (char: string, start: number, end: number
   };
 }
 
-/** Decode tag characters to the ASCII they mirror. */
+/** Decode tag characters to the ASCII they mirror and drop the rest of the run. */
 function untag(tags: string): string {
-  return Array.from(tags, (tag) => String.fromCodePoint((tag.codePointAt(0) ?? 0) - 0xe0000)).join("");
+  return Array.from(tags, (tag) => {
+    const code = (tag.codePointAt(0) ?? 0) - 0xe0000;
+    return code >= 0x20 && code <= 0x7e ? String.fromCodePoint(code) : "";
+  }).join("");
 }
 
 /** The source characters behind one character of a reading. */

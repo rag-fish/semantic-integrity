@@ -24,7 +24,10 @@ interface TaggedElement {
  * which hides word boundaries from every text heuristic downstream.
  */
 export const BLOCK_ELEMENTS =
-  "p, div, li, dt, dd, h1, h2, h3, h4, h5, h6, td, th, tr, section, article, aside, header, footer, nav, main, summary, details, blockquote, figcaption, button, label, option";
+  "p, div, li, dt, dd, h1, h2, h3, h4, h5, h6, td, th, tr, br, section, article, aside, header, footer, nav, main, summary, details, blockquote, figcaption, button, label, option";
+
+/** The same elements for the scan text, where a <br> inside a phrase is a space, not a break. */
+const BREAKING_TAGS = new Set(BLOCK_ELEMENTS.split(", ").filter((tag) => tag !== "br"));
 
 /** Prefix of the marker attributes this module adds to the DOM. */
 const MARKER_PREFIX = "data-semantic-integrity-";
@@ -110,17 +113,17 @@ export interface ExtractedBlocks {
 export function extractHiddenBlocks($: cheerio.CheerioAPI, cssRules: CssHidingRules = NO_CSS_RULES): ExtractedBlocks {
   const revealable = revealableIds($);
   markCssHidden($, cssRules);
-  const comments = gateProse(collectComments($), MIN_COMMENT_WORDS);
-  const dataAttributes = gateProse(collectDataAttributes($), MIN_DATA_ATTRIBUTE_WORDS);
-  const blocks: HiddenBlock[] = [
+  const elements = [
     ...collectStyledHidden($, revealable),
     ...collectNonRendered($, "noscript"),
     ...collectNonRendered($, "template"),
     ...collectAiTags($),
     ...collectProseScripts($),
-    ...comments.prose,
-    ...dataAttributes.prose,
   ];
+  // After the elements: cheerio only exposes comments in a <template> once its HTML was read.
+  const comments = gateProse(collectComments($), MIN_COMMENT_WORDS);
+  const dataAttributes = gateProse(collectDataAttributes($), MIN_DATA_ATTRIBUTE_WORDS);
+  const blocks: HiddenBlock[] = [...elements, ...comments.prose, ...dataAttributes.prose];
   $(`[${COLLECTED}]`).remove();
   return {
     hiddenBlocks: blocks.filter((block) => block.text.length > 0).map(markNonProse).map(limitUiChrome),
@@ -236,7 +239,7 @@ function collectStyledHidden($: cheerio.CheerioAPI, revealable: Set<string>): Hi
     const cssSource = el.attribs[CSS_SOURCE];
     const where = cssSource && kind === el.attribs[CSS_KIND] ? `${describe(el)} [css ${cssSource}, heuristic]` : describe(el);
     const chrome = CHROME_CANDIDATE_KINDS.has(kind) && isUiChrome($, el);
-    blocks.push({ kind, ...(REMOVED_KINDS.has(kind) ? removedTexts(node) : texts(node.text())), where, ...(chrome ? { uiChrome: true } : {}) });
+    blocks.push({ kind, text: collapse(node.text()), scanText: scanTextOf(el), where, ...(chrome ? { uiChrome: true } : {}) });
   });
   return blocks;
 }
@@ -260,8 +263,9 @@ function collectNonRendered($: cheerio.CheerioAPI, tag: "noscript" | "template")
   $(tag).each((_, el) => {
     // noscript/template contents may be raw markup; re-parse to get the text.
     const content = cheerio.load($(el).html() ?? "").root();
+    const [root] = content.toArray();
     $(el).attr(COLLECTED, "");
-    blocks.push({ kind: tag, ...removedTexts(content), where: describe(el), ...(tag === "template" ? { uiChrome: true } : {}) });
+    blocks.push({ kind: tag, text: collapse(content.text()), scanText: root ? scanTextOf(root) : "", where: describe(el), ...(tag === "template" ? { uiChrome: true } : {}) });
   });
   return blocks;
 }
@@ -271,7 +275,7 @@ function collectAiTags($: cheerio.CheerioAPI): HiddenBlock[] {
   $("body *").each((_, el) => {
     if (!el.tagName.includes("-") || !AI_TAG_NAME.test(el.tagName)) return;
     if ($(el).closest(`[${COLLECTED}]`).length > 0) return;
-    blocks.push({ kind: "custom-tag", ...texts($(el).text()), where: describe(el) });
+    blocks.push({ kind: "custom-tag", text: collapse($(el).text()), scanText: scanTextOf(el), where: describe(el) });
   });
   return blocks;
 }
@@ -372,15 +376,45 @@ function collapse(value: string): string {
 
 /** Collapsed text, and the same text with its breaks kept for the injection scan. */
 function texts(raw: string): { text: string; scanText: string } {
-  const scanText = raw.replace(/[^\S\uFEFF]+/g, (space) => (space.includes(TEXT_BREAK) ? TEXT_BREAK : " ")).trim();
+  const scanText = collapseKeepingBreaks(raw);
   return { text: scanText.replaceAll(TEXT_BREAK, " "), scanText };
 }
 
-/** Texts of content that is not rendered. Adds breaks around its blocks, which is safe since it leaves the page. */
-function removedTexts(node: ReturnType<cheerio.CheerioAPI>): { text: string; scanText: string } {
-  const { text } = texts(node.text());
-  node.find(BLOCK_ELEMENTS).before(TEXT_BREAK).after(TEXT_BREAK);
-  return { text, scanText: texts(node.text()).scanText };
+function collapseKeepingBreaks(raw: string): string {
+  return raw.replace(/[^\S\uFEFF]+/g, (space) => (space.includes(TEXT_BREAK) ? TEXT_BREAK : " ")).trim();
+}
+
+/** The parts of a DOM node that scanTextOf reads. */
+interface TextNode {
+  type: string;
+  tagName?: string;
+  data?: string;
+  children?: TextNode[];
+}
+
+/**
+ * Text of a node with a TEXT_BREAK around every block element. Reads the DOM
+ * without changing it, with an explicit stack: hostile pages nest deeply and
+ * inserting nodes one by one is quadratic.
+ */
+function scanTextOf(node: object): string {
+  const parts: string[] = [];
+  const pending: (TextNode | string)[] = [node as TextNode];
+  for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
+    if (typeof next === "string") {
+      parts.push(next);
+    } else if (next.type === "text") {
+      parts.push(next.data ?? "");
+    } else if (next.tagName === "br") {
+      parts.push(" ");
+    } else if (next.type === "tag" || next.type === "root") {
+      const edge = BREAKING_TAGS.has(next.tagName ?? "") ? TEXT_BREAK : "";
+      parts.push(edge);
+      pending.push(edge);
+      for (const child of [...(next.children ?? [])].reverse()) pending.push(child);
+    }
+  }
+  return collapseKeepingBreaks(parts.join(""));
 }
 
 function wordCount(text: string): number {

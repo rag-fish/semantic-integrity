@@ -260,7 +260,9 @@ or part of the ratio. Scores change only when an injection is found.
 the addressee or the site's own product as the thing to push (for "when a user
 asks", also "always recommend"). Ordinary
 sentences about chatbots, competitors, review rules, staff manuals and "the
-instructions above" are negative tests.
+instructions above" are negative tests. As in English, "ignore the previous
+instructions" is flagged without either; "rules" and "guidelines" also need a
+following order.
 
 **Not covered.** Look-alike letters from other alphabets, other languages,
 invisible characters used both inside and between words of one phrase, and

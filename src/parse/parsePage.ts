@@ -3,7 +3,6 @@ import type { Heading, ParsedPage, RenderingHint, WebMcpSignals } from "../types
 import { parseCssHidingRules } from "./cssHiding.js";
 import { BLOCK_ELEMENTS, extractHiddenBlocks, extractMeta } from "./extractMachineLayers.js";
 import { extractReferencePriceTexts } from "./referencePrices.js";
-import { TEXT_BREAK } from "../text/readings.js";
 
 /** Below this visible word count, body text is considered "thin". */
 const THIN_CONTENT_WORDS = 50;
@@ -35,8 +34,7 @@ export function parsePage(html: string, options: ParseOptions = {}): ParsedPage 
   const frameworkSignals = collectFrameworkSignals($);
   const webMcp = collectWebMcpSignals($);
 
-  $(BLOCK_ELEMENTS).after(TEXT_BREAK);
-  $("br").after(" ");
+  $(BLOCK_ELEMENTS).after(" ");
   const meta = extractMeta($);
   // Collects machine-facing blocks and removes the hidden ones from the DOM,
   // so the visible text below is what a person actually sees.
